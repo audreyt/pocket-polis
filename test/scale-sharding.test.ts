@@ -904,4 +904,98 @@ describe("Multilingual APIs, rate limiting, caps, duplicate rejection, and admin
     const mathCacheReads = getMetaSpy.mock.calls.filter(([k]) => k === "mathCache");
     expect(mathCacheReads).toHaveLength(0);
   });
+
+  it("Live Vote-Only transition: POST /admin/settings(allowSubmissions:false) purges all 30-locale caches and returns structured codes", async () => {
+    const h = createHarness();
+    const deleteSpy = vi.fn().mockResolvedValue(true);
+    const matchSpy = vi.fn().mockResolvedValue(null);
+    const putSpy = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("caches", {
+      default: { delete: deleteSpy, match: matchSpy, put: putSpy },
+    });
+
+    try {
+      const createRes = await worker.fetch(
+        new Request("https://example.test/api/conversations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: "Live Vote-Only Test",
+            seedStatements: ["Seed 1"],
+            allowSubmissions: true,
+            autoApprove: false,
+          }),
+        }),
+        h.env,
+        h.execCtx,
+      );
+      const { conversationId: cid, adminToken } = (await createRes.json()) as {
+        conversationId: string;
+        adminToken: string;
+      };
+
+      const toggleRes = await worker.fetch(
+        new Request(`https://example.test/api/conversations/${cid}/admin/settings`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${adminToken}`,
+          },
+          body: JSON.stringify({ allowSubmissions: false }),
+        }),
+        h.env,
+        h.execCtx,
+      );
+      expect(toggleRes.status).toBe(200);
+
+      const deletedUrls = deleteSpy.mock.calls.map(([req]) => (req as Request).url);
+      expect(deletedUrls).toContain(`https://example.test/api/conversations/${cid}`);
+      expect(deletedUrls).toContain(`https://example.test/api/conversations/${cid}/statements-public`);
+      for (const loc of CANONICAL_LOCALES) {
+        const enc = encodeURIComponent(loc);
+        expect(deletedUrls).toContain(`https://example.test/api/conversations/${cid}?lang=${enc}`);
+        expect(deletedUrls).toContain(`https://example.test/api/conversations/${cid}/statements-public?lang=${enc}`);
+      }
+
+      const subDisabledRes = await worker.fetch(
+        new Request(`https://example.test/api/conversations/${cid}/statements`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.55" },
+          body: JSON.stringify({ pid: crypto.randomUUID(), text: "Attempt while paused" }),
+        }),
+        h.env,
+        h.execCtx,
+      );
+      expect(subDisabledRes.status).toBe(400);
+      expect(((await subDisabledRes.json()) as any).code).toBe("submissions_disabled");
+
+      const closeRes = await worker.fetch(
+        new Request(`https://example.test/api/conversations/${cid}/admin/settings`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${adminToken}`,
+          },
+          body: JSON.stringify({ status: "closed" }),
+        }),
+        h.env,
+        h.execCtx,
+      );
+      expect(closeRes.status).toBe(200);
+
+      const closedSubRes = await worker.fetch(
+        new Request(`https://example.test/api/conversations/${cid}/statements`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.55" },
+          body: JSON.stringify({ pid: crypto.randomUUID(), text: "Attempt while closed" }),
+        }),
+        h.env,
+        h.execCtx,
+      );
+      expect(closedSubRes.status).toBe(400);
+      expect(((await closedSubRes.json()) as any).code).toBe("conversation_closed");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

@@ -334,6 +334,9 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
       const stub = await getConversation(env, conversationId);
       if (!stub) return toolError("conversation not found");
       const result = await stub.updateSettings(adminToken ?? "", settings, access.globalAdmin);
+      if (result.ok && access.origin) {
+        await invalidateConversationPublicCache(access.origin, conversationId);
+      }
       return result.ok ? toolResult(result) : toolError(result.error);
     },
   );

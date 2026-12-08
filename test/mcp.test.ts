@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { invalidateConversationPublicCache } from "../src/cache";
+import { CANONICAL_LOCALES, invalidateConversationPublicCache } from "../src/cache";
 import { isGlobalMcpAdmin, MCP_TOOL_NAMES } from "../src/mcp";
 
 afterEach(() => {
@@ -38,27 +38,34 @@ describe("MCP authorization and surface", () => {
     expect(new Set(MCP_TOOL_NAMES).size).toBe(MCP_TOOL_NAMES.length);
   });
 
-  it("invalidates synthesis-related public cache entries after MCP moderation", async () => {
+  it("invalidates base and all 30 canonical localized public cache entries after moderation/settings changes", async () => {
     const deleteEntry = vi.fn().mockResolvedValue(true);
     vi.stubGlobal("caches", { default: { delete: deleteEntry } });
 
     await invalidateConversationPublicCache("https://example.test", "conv123456");
 
-    expect(deleteEntry).toHaveBeenCalledTimes(3);
-    expect(deleteEntry.mock.calls.map(([request]) => (request as Request).url)).toEqual([
+    const urls = deleteEntry.mock.calls.map(([request]) => (request as Request).url);
+    expect(deleteEntry).toHaveBeenCalledTimes(4 + CANONICAL_LOCALES.length * 2);
+    expect(urls.slice(0, 4)).toEqual([
       "https://example.test/api/conversations/conv123456/synthesis",
       "https://example.test/api/conversations/conv123456/results",
       "https://example.test/api/conversations/conv123456/statements-public",
+      "https://example.test/api/conversations/conv123456",
     ]);
+    for (const loc of CANONICAL_LOCALES) {
+      const encoded = encodeURIComponent(loc);
+      expect(urls).toContain(`https://example.test/api/conversations/conv123456?lang=${encoded}`);
+      expect(urls).toContain(`https://example.test/api/conversations/conv123456/statements-public?lang=${encoded}`);
+    }
   });
 
-  it("invalidates canonical localized public cache variants when langs/sids provided", async () => {
+  it("invalidates translatedPairs /translate keys in addition to base and 30-locale keys", async () => {
     const deleteEntry = vi.fn().mockResolvedValue(true);
     vi.stubGlobal("caches", { default: { delete: deleteEntry } });
 
     await invalidateConversationPublicCache("https://example.test", "conv123456", {
       langs: ["zh", "ar"],
-      sids: [7],
+      translatedPairs: [{ sid: 7, lang: "zh" }, { sid: 7, lang: "ar" }],
     });
 
     const urls = deleteEntry.mock.calls.map(([request]) => (request as Request).url);

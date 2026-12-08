@@ -918,9 +918,13 @@ export class Conversation extends DurableObject<Env> {
     | { ok: false; error: string; code?: string; status?: number }
   > {
     const settings = this.settings();
-    if (!settings) return { ok: false, error: "not found", status: 404 };
-    if (settings.status !== "open") return { ok: false, error: "conversation closed", status: 400 };
-    if (!settings.allowSubmissions) return { ok: false, error: "submissions disabled", status: 400 };
+    if (!settings) return { ok: false, error: "not found", code: "not_found", status: 404 };
+    if (settings.status !== "open") {
+      return { ok: false, error: "conversation closed", code: "conversation_closed", status: 400 };
+    }
+    if (!settings.allowSubmissions) {
+      return { ok: false, error: "submissions disabled", code: "submissions_disabled", status: 400 };
+    }
     const trimmed = text.trim();
     if (!trimmed) return { ok: false, error: "empty statement", status: 400 };
     if (trimmed.length > MAX_STATEMENT_LENGTH) {

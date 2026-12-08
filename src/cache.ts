@@ -112,9 +112,10 @@ export function isRtlLocale(code: string | null | undefined): boolean {
 }
 
 /**
- * Best-effort invalidation for public responses whose content can become unsafe or stale
- * after statement moderation. Cache API operations are local to the serving data center,
- * matching the existing Worker cache strategy.
+ * Best-effort invalidation for public responses whose content can become unsafe, closed,
+ * or stale after moderation, settings changes, or translation updates.
+ * Always purges base endpoints plus all 30 canonical `?lang=` variants for conversation info
+ * and `statements-public`, ordering core + primary locales first for Free-tier subrequest resilience.
  */
 export async function invalidateConversationPublicCache(
   origin: string,
@@ -124,32 +125,50 @@ export async function invalidateConversationPublicCache(
   const cache = typeof caches !== "undefined" && caches.default ? caches.default : null;
   if (!cache) return;
 
-  const urls = PUBLIC_CONVERSATION_CACHE_SUFFIXES.map(
-    (suffix) => `${origin}/api/conversations/${conversationId}/${suffix}`,
-  );
-  if (extra) {
-    urls.push(`${origin}/api/conversations/${conversationId}`);
-    const langs = [...new Set((extra.langs ?? []).map((l) => canonicalizeLocale(l)).filter(Boolean))] as CanonicalLocale[];
-    for (const lang of langs) {
+  const base = `${origin}/api/conversations/${conversationId}`;
+  const urls: string[] = [
+    ...PUBLIC_CONVERSATION_CACHE_SUFFIXES.map((suffix) => `${base}/${suffix}`),
+    base,
+  ];
+
+  const orderedLangs = new Set<CanonicalLocale>(["en", "zh-TW"]);
+  for (const raw of extra?.langs ?? []) {
+    const loc = canonicalizeLocale(raw);
+    if (loc) orderedLangs.add(loc);
+  }
+  for (const loc of CANONICAL_LOCALES) {
+    orderedLangs.add(loc);
+  }
+
+  for (const lang of orderedLangs) {
+    const encoded = encodeURIComponent(lang);
+    urls.push(`${base}?lang=${encoded}`);
+    urls.push(`${base}/statements-public?lang=${encoded}`);
+  }
+
+  if (extra?.sids && extra.sids.length > 0) {
+    const translateLangs = (extra.langs ?? [])
+      .map((l) => canonicalizeLocale(l))
+      .filter((l): l is CanonicalLocale => l !== null);
+    for (const lang of new Set(translateLangs)) {
       const encoded = encodeURIComponent(lang);
-      urls.push(`${origin}/api/conversations/${conversationId}?lang=${encoded}`);
-      urls.push(`${origin}/api/conversations/${conversationId}/statements-public?lang=${encoded}`);
-      for (const sid of extra.sids ?? []) {
-        urls.push(`${origin}/api/conversations/${conversationId}/translate?sid=${sid}&lang=${encoded}`);
-      }
-    }
-    for (const pair of extra.translatedPairs ?? []) {
-      const loc = canonicalizeLocale(pair.lang);
-      if (loc) {
-        urls.push(
-          `${origin}/api/conversations/${conversationId}/translate?sid=${pair.sid}&lang=${encodeURIComponent(loc)}`,
-        );
+      for (const sid of extra.sids) {
+        urls.push(`${base}/translate?sid=${sid}&lang=${encoded}`);
       }
     }
   }
 
+  for (const pair of extra?.translatedPairs ?? []) {
+    const loc = canonicalizeLocale(pair.lang);
+    if (loc) {
+      urls.push(`${base}/translate?sid=${pair.sid}&lang=${encodeURIComponent(loc)}`);
+    }
+  }
+
   try {
-    await Promise.all(urls.map((u) => cache.delete(new Request(u, { method: "GET" }))));
+    await Promise.all(
+      urls.map((u) => cache.delete(new Request(u, { method: "GET" })).catch(() => false)),
+    );
   } catch {
     // Cache invalidation must not turn a successful Durable Object mutation into an error.
   }
