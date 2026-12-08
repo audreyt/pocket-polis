@@ -1,8 +1,46 @@
-// 極簡雙語系統：HTML 內是 zh-Hant 預設文字，en 由字典覆蓋。
-// 語言優先序：?lang= → localStorage → 瀏覽器語言（zh* → zh，其餘 en）。
+// 多語系系統：zh-TW 與 en 內嵌於 STRINGS 以便零閃爍啟動，其餘 28 語依需要非同步載入 /locales/<lang>.json。
+// 語言優先序：?lang= → localStorage → 瀏覽器語言（BCP-47 智慧比對，zh → zh-TW）。
 const STORAGE_KEY = "polis-serverless:lang";
 
-// key: [zh, en]。{名稱} 為變數插槽。
+export const LOCALES = [
+  { code: "en", name: "English", nativeName: "English", dir: "ltr" },
+  { code: "zh-TW", name: "Traditional Chinese", nativeName: "繁體中文", dir: "ltr" },
+  { code: "zh-CN", name: "Simplified Chinese", nativeName: "简体中文", dir: "ltr" },
+  { "code": "ja", name: "Japanese", nativeName: "日本語", dir: "ltr" },
+  { code: "ko", name: "Korean", nativeName: "한국어", dir: "ltr" },
+  { code: "vi", name: "Vietnamese", nativeName: "Tiếng Việt", dir: "ltr" },
+  { code: "th", name: "Thai", nativeName: "ไทย", dir: "ltr" },
+  { code: "id", name: "Indonesian", nativeName: "Bahasa Indonesia", dir: "ltr" },
+  { code: "ms", name: "Malay", nativeName: "Bahasa Melayu", dir: "ltr" },
+  { code: "tl", name: "Tagalog", nativeName: "Tagalog", dir: "ltr" },
+  { code: "hi", name: "Hindi", nativeName: "हिन्दी", dir: "ltr" },
+  { code: "bn", name: "Bengali", nativeName: "বাংলা", dir: "ltr" },
+  { code: "ta", name: "Tamil", nativeName: "தமிழ்", dir: "ltr" },
+  { code: "ur", name: "Urdu", nativeName: "اردو", dir: "rtl" },
+  { code: "ar", name: "Arabic", nativeName: "العربية", dir: "rtl" },
+  { code: "fa", name: "Persian", nativeName: "فارسی", dir: "rtl" },
+  { code: "he", name: "Hebrew", nativeName: "עברית", dir: "rtl" },
+  { code: "es", name: "Spanish", nativeName: "Español", dir: "ltr" },
+  { code: "pt-BR", name: "Portuguese (Brazil)", nativeName: "Português (Brasil)", dir: "ltr" },
+  { code: "fr", name: "French", nativeName: "Français", dir: "ltr" },
+  { code: "de", name: "German", nativeName: "Deutsch", dir: "ltr" },
+  { code: "it", name: "Italian", nativeName: "Italiano", dir: "ltr" },
+  { code: "nl", name: "Dutch", nativeName: "Nederlands", dir: "ltr" },
+  { code: "pl", name: "Polish", nativeName: "Polski", dir: "ltr" },
+  { code: "uk", name: "Ukrainian", nativeName: "Українська", dir: "ltr" },
+  { code: "ru", name: "Russian", nativeName: "Русский", dir: "ltr" },
+  { code: "tr", name: "Turkish", nativeName: "Türkçe", dir: "ltr" },
+  { code: "sv", name: "Swedish", nativeName: "Svenska", dir: "ltr" },
+  { code: "sw", name: "Swahili", nativeName: "Kiswahili", dir: "ltr" },
+  { code: "am", name: "Amharic", nativeName: "አማርኛ", dir: "ltr" },
+];
+
+export const SUPPORTED_LOCALES = LOCALES.map((l) => l.code);
+
+const LOCALE_BY_LOWER = new Map(LOCALES.map((l) => [l.code.toLowerCase(), l]));
+const RTL_SET = new Set(LOCALES.filter((l) => l.dir === "rtl").map((l) => l.code));
+
+// key: [zh-TW, en]。{名稱} 為變數插槽。
 export const STRINGS = {
   "app.loading": ["載入中⋯", "Loading…"],
   "app.sourceLink": ["原始碼", "Source"],
@@ -13,6 +51,8 @@ export const STRINGS = {
   ],
   "nav.zhName": ["口袋審議", ""],
   "app.altBanner": ["這場討論有另一個語言版本，點此前往", "This conversation is also available in another language. Open it"],
+  "app.switchLang": ["切換語言", "Switch language"],
+  "app.copyManual": ["請手動複製：", "Copy manually:"],
 
   // 參與頁
   "p.title": ["參與討論", "Join the conversation"],
@@ -20,7 +60,7 @@ export const STRINGS = {
   "p.agree": ["同意", "Agree"],
   "p.disagree": ["不同意", "Disagree"],
   "p.pass": ["略過／不確定", "Pass / Unsure"],
-  "p.progress": ["已投 {voted} / {total} 句", "Voted on {voted} of {total}"],
+  "p.progress": ["已投 {voted} / {total} 則", "Voted on {voted} of {total}"],
   "p.progressNote": [
     "投過的意見不會再出現；每一票都會即時更新意見地圖。",
     "Statements you've voted on won't repeat; every vote updates the map instantly.",
@@ -45,10 +85,19 @@ export const STRINGS = {
   "p.voteFail": ["投票失敗：{msg}", "Vote failed: {msg}"],
   "p.closed": ["這場討論已結束，結果仍然可以看。", "This conversation has ended; the results remain viewable."],
   "p.footerAnon": [
-    "參與是匿名的：你的瀏覽器只保存一個隨機代號，用來避免重複計票。",
+    "匿名參與：瀏覽器只保存一個隨機代號，避免重複計票。",
     "Participation is anonymous: your browser keeps only a random code to prevent double counting.",
   ],
   "p.footerReport": ["結果頁", "Results"],
+  "p.showOriginal": ["顯示原文", "Show original"],
+  "p.showTranslation": ["顯示譯文", "Show translation"],
+  "p.translatedFrom": ["譯自 {lang}", "Translated from {lang}"],
+  "p.syncSaved": ["所有投票已儲存", "All votes saved"],
+  "p.syncSyncing": ["正在同步 {n} 筆投票⋯", "Syncing {n} votes…"],
+  "p.syncRetrying": ["已暫存於本機；重試中⋯", "Saved locally; retrying…"],
+  "p.rateLimited": ["送出過於頻繁，請稍候再試。", "You're submitting a bit too fast. Please wait a moment and try again."],
+  "p.duplicateStatement": ["已有相似的意見。", "A similar statement already exists."],
+  "p.submissionsPaused": ["現場活動期間暫停提出新意見，你可以繼續為所有意見投票。", "New statement submissions are paused during the live session — you can keep voting on all statements."],
 
   // 結果頁
   "r.title": ["結果", "Results"],
@@ -56,7 +105,7 @@ export const STRINGS = {
   "r.participants": ["參與者", "Participants"],
   "r.votes": ["票", "Votes"],
   "r.statements": ["意見", "Statements"],
-  "r.groups": ["意見群", "Opinion groups"],
+  "r.groups": ["意見群體", "Opinion groups"],
   "r.aiTitle": ["AI 審議共識與群體洞察", "AI Deliberation Synthesis & Insights"],
   "r.aiLoading": ["AI 正在歸納審議共識與群體畫像⋯", "AI is analyzing deliberation consensus and group perspectives…"],
   "r.aiPending": ["AI 正在背景分析多方觀點與議題焦點，請稍候⋯", "AI is analyzing deliberation perspectives in the background…"],
@@ -65,7 +114,7 @@ export const STRINGS = {
   "r.aiModelTag": ["模型：Gemma 4 26B", "Model: Gemma 4 26B"],
   "r.aiModelDeterministic": ["統計摘要（非生成模型）", "Statistical summary (no generative model)"],
   "r.aiGeneratedAt": ["生成於 {time}", "Generated at {time}"],
-  "r.aiStale": ["先前分析快照（陳述已更新）", "Previous snapshot (statements updated)"],
+  "r.aiStale": ["先前分析快照（意見已更新）", "Previous snapshot (statements updated)"],
   "r.aiStaleNotice": [
     "自上次分析產出後已有新投票或意見，下方展示先前產出時之完整分析（每 24 小時至多重新綜整一次）：",
     "New votes or statements have been added since last analysis. Showing prior snapshot (refreshes at most once every 24h):",
@@ -78,17 +127,17 @@ export const STRINGS = {
   "r.clearFilter": ["清除篩選", "Clear filter"],
   "r.backToAll": ["顯示全部意見", "Show all statements"],
   "r.filterByTheme": ["看此主題意見", "View statements"],
-  "r.themesTitle": ["議題分類與核心焦點", "Thematic Directory & Key Issues"],
+  "r.themesTitle": ["主題分類與核心焦點", "Thematic Directory & Key Issues"],
   "r.themesHint": ["將所有意見依主題歸類，點選主題可查看該焦點下的所有意見與投票率。", "All statements grouped into thematic areas. Click a theme to inspect assigned statements and voting breakdowns."],
   "r.allThemes": ["全部主題", "All themes"],
   "r.themeStatements": ["{n} 則意見", "{n} statements"],
-  "r.consensusTensionTitle": ["跨群共識與關鍵張力", "Common Ground & Deliberation Tensions"],
-  "r.commonGroundSubtitle": ["跨群共通價值與共識原則", "Shared Values & Common Ground Principles"],
-  "r.tensionsSubtitle": ["群間分歧點與推進對話提問", "Differences in Perspective & Bridging Questions"],
-  "r.tensionsHint": ["立場差異最顯著的張力所在，以及有助於促進共識的對話切入點。", "Where perspectives diverge most strongly, alongside constructive questions to bridge the divide."],
+  "r.consensusTensionTitle": ["共通點與關鍵張力", "Common Ground & Deliberation Tensions"],
+  "r.commonGroundSubtitle": ["共享價值與共通點原則", "Shared Values & Common Ground Principles"],
+  "r.tensionsSubtitle": ["觀點差異與匯聚型提問", "Differences in Perspective & Bridging Questions"],
+  "r.tensionsHint": ["立場差異最顯著的張力所在，以及可作為匯聚型提問的對話切入點。", "Where perspectives diverge most strongly, alongside constructive questions to bridge the divide."],
   "r.tensionsEmpty": ["目前各意見群體間尚未形成顯著的張力或對立焦點。", "No significant cross-group tensions identified yet."],
   "r.groupPerspective": ["第 {label} 群觀點：", "Group {label} perspective:"],
-  "r.bridgingQuestionLabel": ["促進共識的提問：", "Bridging question: "],
+  "r.bridgingQuestionLabel": ["匯聚型提問：", "Bridging question: "],
   "r.groupPortraitsTitle": ["各群視角畫像", "Group Perspective Portraits"],
   "r.mapTitle": ["意見地圖", "Opinion map"],
   "r.mapHint": [
@@ -96,13 +145,14 @@ export const STRINGS = {
     "Each dot is one participant: the more similarly two people voted, the closer they sit, and colors mark groups of like-minded voters. Participants with too few votes yet don't appear.",
   ],
   "r.mapEmpty": ["投票的人夠多之後，這裡會長出意見地圖。", "The map appears once enough people have voted."],
+  "r.mapDownsampled": ["地圖顯示 {shown} / {total} 位參與者", "Showing {shown} of {total} participants on map"],
   "r.youNote": ["標著「你」的深色圓點，就是你的位置。", "The dark dot labeled \"You\" is where you are."],
-  "r.consensusTitle": ["跨群共識", "Common ground"],
+  "r.consensusTitle": ["共通點", "Common ground"],
   "r.consensusHint": [
-    "每一群都傾向同一邊的意見，也就是立場不同的人仍然共享的看法。",
+    "各群對這些意見傾向同一邊，也就是不同立場之間的共通點。",
     "Statements every group leans the same way on — what people share despite their differences.",
   ],
-  "r.consensusEmpty": ["還沒有跨群共識的意見（或投票數還不夠）。", "No common ground yet (or not enough votes)."],
+  "r.consensusEmpty": ["還沒有形成共通點（或投票數還不夠）。", "No common ground yet (or not enough votes)."],
   "r.mostlyAgree": ["多數同意", "Mostly agree"],
   "r.mostlyDisagree": ["多數不同意", "Mostly disagree"],
   "r.groupsTitle": ["各群最有代表性的意見", "What makes each group distinct"],
@@ -110,16 +160,16 @@ export const STRINGS = {
     "這些意見最能區分這個群和其他群（差異經過統計檢定確認）。",
     "The statements that most distinguish each group from the others (statistically tested).",
   ],
-  "r.groupsEmpty": ["夠多人投夠多票之後（4 人以上），會自動分出意見群。", "Groups appear automatically once 4+ people have voted enough."],
-  "r.singleGroup": ["尚未形成可區分的意見群，所有達標者以一個大群呈現；這不代表每則意見都一致同意。", "No distinguishable opinion groups have formed. All eligible participants are shown as one group; this does not imply unanimous agreement on every statement."],
-  "r.groupLabel": ["群 {label} · {size} 人", "Group {label} · {size} people"],
-  "r.groupChip": ["{label} 群 · {size}", "Group {label} · {size}"],
+  "r.groupsEmpty": ["夠多人投夠多票之後（4 人以上），會自動分出意見群體。", "Groups appear automatically once 4+ people have voted enough."],
+  "r.singleGroup": ["尚未形成可區分的意見群體，所有達標者以一個大群呈現；這不代表每則意見都一致同意。", "No distinguishable opinion groups have formed. All eligible participants are shown as one group; this does not imply unanimous agreement on every statement."],
+  "r.groupLabel": ["第 {label} 群 · {size} 人", "Group {label} · {size} people"],
+  "r.groupChip": ["第 {label} 群 · {size}", "Group {label} · {size}"],
   "r.you": ["你", "You"],
   "r.repLine": ["{p}% {dir}（其他群的 {x} 倍）", "{p}% {dir} ({x}× the other groups)"],
   "r.agreeWord": ["同意", "agree"],
   "r.disagreeWord": ["不同意", "disagree"],
   "r.groupNone": ["還沒有顯著的代表性意見。", "No distinctive statements yet."],
-  "r.groupTooSmall": ["人數過少，為保護匿名不顯示這一群的投票統計與代表性意見。", "Too few people in this group; its vote statistics and distinctive statements are withheld to protect anonymity."],
+  "r.groupTooSmall": ["人數過少，為保護匿名性，不顯示這一群的投票統計與代表性意見。", "Too few people in this group; its vote statistics and distinctive statements are withheld to protect anonymity."],
   "r.allTitle": ["全部意見", "All statements"],
   "r.allHint": ["所有經審核通過的意見陳述及其全體投票分布。", "All approved statements and their overall voting distributions."],
   "r.allEmpty": ["還沒有意見。", "No statements yet."],
@@ -130,7 +180,7 @@ export const STRINGS = {
   "r.participate": ["去投票", "Vote now"],
   "r.refresh": ["重新整理結果", "Refresh"],
   "r.computedAt": [
-    "最後更新：{time}（已有 {n} 人投滿 {m} 句、進入地圖）",
+    "最後更新：{time}（已有 {n} 人投滿 {m} 則、進入地圖）",
     "Last updated {time} ({n} participants with {m}+ votes are on the map)",
   ],
   "r.methodNote": ["分群方法說明", "How the clustering works"],
@@ -141,6 +191,13 @@ export const STRINGS = {
     "Same format as the comments.csv from a pol.is report, ready for AI sensemaking tools; authors are anonymized as sequence numbers.",
   ],
   "r.exportSensemaker": ["試試 vTaiwan Sensemaker →", "Try vTaiwan Sensemaker →"],
+  "r.translationNotice": ["部分內容已翻譯為目前語言，可點擊切換查看原文。", "Some statements are translated into your selected language; toggle to inspect originals."],
+  "r.translatedNotice": ["譯自 {lang}", "Translated from {lang}"],
+  "r.showOriginal": ["顯示原文", "Show original"],
+  "r.showTranslation": ["顯示譯文", "Show translation"],
+  "r.presentMode": ["簡報模式", "Present mode"],
+  "r.exitPresentMode": ["退出簡報模式", "Exit present mode"],
+
   // 管理頁
   "a.title": ["管理頁", "Host controls"],
   "a.manage": ["管理：{title}", "Hosting: {title}"],
@@ -198,71 +255,207 @@ export const STRINGS = {
     "管理金鑰只存在此分頁的 sessionStorage，關閉分頁即清除。",
     "The host key lives only in this tab's sessionStorage and is cleared when the tab closes.",
   ],
+  "a.statsParticipants": ["參與者", "Participants"],
+  "a.statsVotes": ["投票數", "Votes"],
+  "a.statsApproved": ["公開中", "Published"],
+  "a.statsPending": ["待核准", "Pending"],
+  "a.statsRejected": ["已退回", "Rejected"],
+  "a.statsShards": ["投票分片", "Shards"],
+  "a.statsMathAt": ["地圖更新", "Map updated"],
+  "a.statsSynthesis": ["AI 綜整", "AI synthesis"],
+  "a.statsNever": ["尚未計算", "Not yet"],
+  "a.autoRefresh": ["自動更新（每 10 秒）", "Auto-refresh (10s)"],
+  "a.searchPlaceholder": ["搜尋意見內容⋯", "Filter statements…"],
+  "a.selectAll": ["全選顯示項目", "Select all visible"],
+  "a.approveSelected": ["核准所選", "Approve selected"],
+  "a.rejectSelected": ["退回所選", "Reject selected"],
+  "a.nearDuplicate": ["疑似重複", "Near-duplicate"],
+  "a.regenSynthesis": ["重新產生 AI 綜整", "Regenerate AI synthesis"],
+  "a.regenQueued": ["已排入重新綜整佇列。", "AI synthesis refresh queued."],
+  "a.bulkFail": ["批次操作失敗：{msg}", "Bulk action failed: {msg}"],
+  "a.shortcutsHint": ["快捷鍵：j/k 移動、a 核准、r 退回", "Shortcuts: j/k navigate · a approve · r reject"],
+  "a.downloadQr": ["下載 QR Code（SVG）", "Download QR (SVG)"],
+  "a.liveVoteOnlyOn": ["切換為現場純投票模式", "Switch to Live Vote-Only Mode"],
+  "a.liveVoteOnlyOff": ["恢復開放參與者提案", "Resume Participant Submissions"],
 };
+
+export function normalizeLocale(raw) {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.trim().replaceAll("_", "-").toLowerCase();
+  if (!cleaned) return null;
+
+  if (cleaned === "zh") return "zh-TW";
+  const exact = LOCALE_BY_LOWER.get(cleaned);
+  if (exact) return exact.code;
+
+  if (cleaned.startsWith("zh-")) {
+    if (cleaned.includes("hant") || cleaned.includes("-tw") || cleaned.includes("-hk") || cleaned.includes("-mo")) {
+      return "zh-TW";
+    }
+    if (cleaned.includes("hans") || cleaned.includes("-cn") || cleaned.includes("-sg") || cleaned.includes("-my")) {
+      return "zh-CN";
+    }
+    return "zh-TW";
+  }
+
+  const base = cleaned.split("-")[0];
+  if (base === "zh") return "zh-TW";
+  if (base === "pt") return "pt-BR";
+  if (base === "fil") return "tl";
+  if (base === "iw") return "he";
+  if (base === "in") return "id";
+
+  const baseMatch = LOCALE_BY_LOWER.get(base);
+  return baseMatch ? baseMatch.code : null;
+}
+
+export function isRtl(code) {
+  const canonical = normalizeLocale(code);
+  return canonical ? RTL_SET.has(canonical) : false;
+}
 
 export function currentLang() {
   const fromQuery = typeof location !== "undefined" ? new URLSearchParams(location.search).get("lang") : null;
-  if (fromQuery === "en" || fromQuery === "zh") {
+  const queryMatched = normalizeLocale(fromQuery);
+  if (queryMatched) {
     try {
-      localStorage.setItem(STORAGE_KEY, fromQuery);
+      if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, queryMatched);
     } catch {
       /* ignore */
     }
-    return fromQuery;
+    return queryMatched;
   }
   try {
     const stored = typeof localStorage !== "undefined" ? localStorage.getItem(STORAGE_KEY) : null;
-    if (stored === "en" || stored === "zh") return stored;
+    const storedMatched = normalizeLocale(stored);
+    if (storedMatched) return storedMatched;
   } catch {
     /* ignore */
   }
-  const navLang = typeof navigator !== "undefined" && typeof navigator.language === "string" ? navigator.language : "zh";
-  return navLang.toLowerCase().startsWith("zh") ? "zh" : "en";
+  const navList =
+    typeof navigator !== "undefined"
+      ? Array.isArray(navigator.languages) && navigator.languages.length > 0
+        ? navigator.languages
+        : typeof navigator.language === "string"
+          ? [navigator.language]
+          : []
+      : [];
+  for (const candidate of navList) {
+    const matched = normalizeLocale(candidate);
+    if (matched) return matched;
+  }
+  if (typeof location !== "undefined" && (location.pathname === "/en" || location.pathname.startsWith("/en/"))) {
+    return "en";
+  }
+  if (navList.length > 0) return "en";
+  return "zh-TW";
 }
 
 let lang = currentLang();
+const loadedLocales = new Map();
+const pendingLoads = new Map();
+
+export async function initI18n(forcedLang) {
+  const next = forcedLang ? normalizeLocale(forcedLang) || "en" : currentLang();
+  lang = next;
+  if (typeof document !== "undefined") {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = isRtl(lang) ? "rtl" : "ltr";
+  }
+  if (lang !== "zh-TW" && lang !== "en" && !loadedLocales.has(lang) && typeof fetch === "function") {
+    if (!pendingLoads.has(lang)) {
+      const target = lang;
+      pendingLoads.set(
+        target,
+        fetch(`/locales/${target}.json`)
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data) => {
+            if (data && typeof data === "object" && !Array.isArray(data)) {
+              loadedLocales.set(target, data);
+            }
+          })
+          .catch(() => {
+            /* graceful fallback to en */
+          })
+          .finally(() => {
+            pendingLoads.delete(target);
+          }),
+      );
+    }
+    await pendingLoads.get(lang);
+  }
+  if (typeof document !== "undefined") {
+    applyI18n(document);
+  }
+  return lang;
+}
 
 export function t(key, vars = {}) {
   const entry = STRINGS[key];
-  let text = entry ? entry[lang === "en" ? 1 : 0] : key;
+  let text;
+  if (lang === "zh-TW") {
+    text = entry ? entry[0] : key;
+  } else if (lang === "en") {
+    text = entry ? entry[1] : key;
+  } else {
+    const dict = loadedLocales.get(lang);
+    if (dict && typeof dict[key] === "string") {
+      text = dict[key];
+    } else {
+      text = entry ? entry[1] ?? entry[0] : key;
+    }
+  }
   for (const [name, value] of Object.entries(vars)) {
     text = text.replaceAll(`{${name}}`, String(value));
   }
   return text;
 }
 
-export function applyI18n(root = document) {
-  document.documentElement.lang = lang === "en" ? "en" : "zh-Hant";
+export function applyI18n(root = typeof document !== "undefined" ? document : null) {
+  if (typeof document !== "undefined") {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = isRtl(lang) ? "rtl" : "ltr";
+  }
+  if (!root) return;
   for (const el of root.querySelectorAll("[data-i18n]")) {
     el.textContent = t(el.dataset.i18n);
   }
   for (const el of root.querySelectorAll("[data-i18n-placeholder]")) {
     el.setAttribute("placeholder", t(el.dataset.i18nPlaceholder));
   }
-  const home = document.getElementById("home-link");
-  if (home) home.href = lang === "en" ? "/en" : "/";
+  for (const el of root.querySelectorAll("[data-i18n-aria-label]")) {
+    el.setAttribute("aria-label", t(el.dataset.i18nAriaLabel));
+  }
+  const home = typeof document !== "undefined" ? document.getElementById("home-link") : null;
+  if (home) home.href = lang === "zh-TW" || lang === "zh-CN" ? "/" : "/en";
 }
 
-/** 在指定節點掛上「中文｜EN」切換 */
+/** 在指定節點掛上多語系下拉選單 */
 export function mountLangSwitch(node) {
-  if (!node) return;
-  const other = lang === "en" ? "zh" : "en";
-  const link = document.createElement("a");
-  link.href = "#";
-  link.textContent = lang === "en" ? "中文" : "EN";
-  link.setAttribute("aria-label", "Switch language");
-  link.addEventListener("click", (event) => {
-    event.preventDefault();
+  if (!node || typeof document === "undefined") return;
+  node.replaceChildren();
+  const select = document.createElement("select");
+  select.className = "lang-select";
+  select.setAttribute("aria-label", t("app.switchLang"));
+  for (const entry of LOCALES) {
+    const option = document.createElement("option");
+    option.value = entry.code;
+    option.textContent = entry.nativeName;
+    if (entry.code === lang) option.selected = true;
+    select.append(option);
+  }
+  select.addEventListener("change", () => {
+    const next = normalizeLocale(select.value) || "en";
     try {
-      localStorage.setItem(STORAGE_KEY, other);
+      if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, next);
     } catch {
       /* ignore */
     }
     const url = new URL(location.href);
-    url.searchParams.delete("lang");
+    url.searchParams.set("lang", next);
     location.href = url.toString();
   });
-  node.append(link);
+  node.append(select);
 }
 
 export { lang };
