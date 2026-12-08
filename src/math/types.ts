@@ -61,6 +61,14 @@ export interface OpinionPoint {
   group: number;
 }
 
+export interface PcaModel {
+  sids: number[];
+  colMeans: number[];
+  comp1: number[];
+  comp2: number[];
+  groupCenters: [number, number][];
+}
+
 export interface MathResult {
   computedAt: number;
   nParticipantsTotal: number;
@@ -74,6 +82,9 @@ export interface MathResult {
   groups: GroupResult[];
   consensus: { agree: ConsensusStatement[]; disagree: ConsensusStatement[] };
   statementStats: StatementStat[];
+  pcaModel?: PcaModel;
+  pointsTotal?: number;
+  pointsDownsampled?: boolean;
 }
 
 export interface PipelineOutput {

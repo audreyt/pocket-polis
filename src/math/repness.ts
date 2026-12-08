@@ -1,5 +1,5 @@
 import type { VoteMatrix } from "./matrix";
-import type { ConsensusStatement, RepresentativeStatement } from "./types";
+import type { ConsensusStatement, RepresentativeStatement, StatementStat } from "./types";
 
 // 統計檢定門檻：90% 信賴（z > 1.2816），與官方 polis 相同。
 export const Z_90 = 1.2816;
@@ -32,37 +32,73 @@ export function twoPropTest(
   return se > 0 ? (p1 - p2) / se : 0;
 }
 
-interface DirCounts {
-  succ: number;
-  seen: number;
+export interface GroupTallies {
+  k: number;
+  nS: number;
+  agreeSucc: Uint32Array;
+  disagreeSucc: Uint32Array;
+  seen: Uint32Array;
 }
 
-/** 每群 × 每陳述 × 每方向的票數統計 */
-function tallyByGroup(
+/** 單次掃描 CSR 矩陣完成各群 × 各陳述的贊成／反對／見過次數統計（O(nnz)） */
+export function tallyByGroup(
   matrix: VoteMatrix,
   assignments: number[],
   k: number,
-): { agree: DirCounts[][]; disagree: DirCounts[][] } {
+): GroupTallies {
   const nS = matrix.sids.length;
-  const make = () =>
-    Array.from({ length: k }, () => Array.from({ length: nS }, () => ({ succ: 0, seen: 0 })));
-  const agree = make();
-  const disagree = make();
-  for (let i = 0; i < matrix.pids.length; i++) {
+  const total = k * nS;
+  const agreeSucc = new Uint32Array(total);
+  const disagreeSucc = new Uint32Array(total);
+  const seen = new Uint32Array(total);
+
+  const nRows = matrix.pids.length;
+  const { rowPtr, colIdx, vals } = matrix;
+  for (let i = 0; i < nRows; i++) {
     const g = assignments[i]!;
-    for (let j = 0; j < nS; j++) {
-      const v = matrix.raw[i]![j];
-      if (v === null) continue;
-      agree[g]![j]!.seen++;
-      disagree[g]![j]!.seen++;
-      if (v === 1) agree[g]![j]!.succ++;
-      if (v === -1) disagree[g]![j]!.succ++;
+    if (g < 0 || g >= k) continue;
+    const base = g * nS;
+    const start = rowPtr[i]!;
+    const end = rowPtr[i + 1]!;
+    for (let ptr = start; ptr < end; ptr++) {
+      const idx = base + colIdx[ptr]!;
+      seen[idx]!++;
+      const v = vals[ptr]!;
+      if (v === 1) agreeSucc[idx]!++;
+      else if (v === -1) disagreeSucc[idx]!++;
     }
   }
-  return { agree, disagree };
+  return { k, nS, agreeSucc, disagreeSucc, seen };
 }
 
-const pseudoProb = (c: DirCounts) => (c.succ + 1) / (c.seen + 2);
+export function groupStatementStatsFromTallies(
+  sids: number[],
+  tallies: GroupTallies,
+): StatementStat[][] {
+  const { k, nS, agreeSucc, disagreeSucc, seen } = tallies;
+  const out: StatementStat[][] = new Array<StatementStat[]>(k);
+  for (let g = 0; g < k; g++) {
+    const base = g * nS;
+    const list = new Array<StatementStat>(nS);
+    for (let j = 0; j < nS; j++) {
+      const idx = base + j;
+      const a = agreeSucc[idx]!;
+      const d = disagreeSucc[idx]!;
+      const s = seen[idx]!;
+      list[j] = {
+        sid: sids[j]!,
+        agrees: a,
+        disagrees: d,
+        passes: s - a - d,
+        seen: s,
+      };
+    }
+    out[g] = list;
+  }
+  return out;
+}
+
+const pseudoProb = (succ: number, seen: number) => (succ + 1) / (seen + 2);
 
 /**
  * 各群的代表性陳述（官方 polis 的 repness）：
@@ -75,32 +111,40 @@ export function representativeStatements(
   assignments: number[],
   k: number,
   topN = 5,
+  precomputedTallies?: GroupTallies,
 ): RepresentativeStatement[][] {
-  const { agree, disagree } = tallyByGroup(matrix, assignments, k);
-  const nS = matrix.sids.length;
+  const tallies = precomputedTallies ?? tallyByGroup(matrix, assignments, k);
+  const { nS, agreeSucc, disagreeSucc, seen } = tallies;
   const out: RepresentativeStatement[][] = [];
 
   for (let g = 0; g < k; g++) {
     const candidates: (RepresentativeStatement & { passes: boolean })[] = [];
+    const base = g * nS;
     for (let j = 0; j < nS; j++) {
-      for (const [direction, table] of [
-        ["agree", agree],
-        ["disagree", disagree],
+      const idx = base + j;
+      const seenIn = seen[idx]!;
+      if (seenIn === 0) continue;
+
+      let seenOut = 0;
+      let agreeOut = 0;
+      let disagreeOut = 0;
+      for (let og = 0; og < k; og++) {
+        if (og === g) continue;
+        const oIdx = og * nS + j;
+        seenOut += seen[oIdx]!;
+        agreeOut += agreeSucc[oIdx]!;
+        disagreeOut += disagreeSucc[oIdx]!;
+      }
+
+      for (const [direction, succIn, succOut] of [
+        ["agree", agreeSucc[idx]!, agreeOut],
+        ["disagree", disagreeSucc[idx]!, disagreeOut],
       ] as const) {
-        const inG = table[g]![j]!;
-        let succOut = 0;
-        let seenOut = 0;
-        for (let og = 0; og < k; og++) {
-          if (og === g) continue;
-          succOut += table[og]![j]!.succ;
-          seenOut += table[og]![j]!.seen;
-        }
-        if (inG.seen === 0) continue;
-        const prob = pseudoProb(inG);
-        const probZ = propTest(inG.succ, inG.seen);
-        const probOut = (succOut + 1) / (seenOut + 2);
+        const prob = pseudoProb(succIn, seenIn);
+        const probZ = propTest(succIn, seenIn);
+        const probOut = pseudoProb(succOut, seenOut);
         const repness = prob / probOut;
-        const repnessZ = k > 1 ? twoPropTest(inG.succ, inG.seen, succOut, seenOut) : 0;
+        const repnessZ = k > 1 ? twoPropTest(succIn, seenIn, succOut, seenOut) : 0;
         const passes = k > 1 ? probZ > Z_90 && repnessZ > Z_90 && repness > 1 : probZ > Z_90;
         const metric = prob * Math.max(probZ, 0) * repness * Math.max(repnessZ, k > 1 ? 0 : 1);
         candidates.push({
@@ -111,8 +155,8 @@ export function representativeStatements(
           repness,
           repnessTest: repnessZ,
           metric,
-          nSuccess: inG.succ,
-          nSeen: inG.seen,
+          nSuccess: succIn,
+          nSeen: seenIn,
           passes,
         });
       }
@@ -146,21 +190,24 @@ export function consensusStatements(
   assignments: number[],
   k: number,
   topN = 5,
+  precomputedTallies?: GroupTallies,
 ): { agree: ConsensusStatement[]; disagree: ConsensusStatement[] } {
-  const { agree, disagree } = tallyByGroup(matrix, assignments, k);
-  const nS = matrix.sids.length;
+  const tallies = precomputedTallies ?? tallyByGroup(matrix, assignments, k);
+  const { nS, agreeSucc, disagreeSucc, seen } = tallies;
 
-  const compute = (table: DirCounts[][], direction: "agree" | "disagree") => {
+  const compute = (succArr: Uint32Array, direction: "agree" | "disagree") => {
     const list: ConsensusStatement[] = [];
     for (let j = 0; j < nS; j++) {
       let metric = 1;
       let succAll = 0;
       let seenAll = 0;
       for (let g = 0; g < k; g++) {
-        const c = table[g]![j]!;
-        metric *= pseudoProb(c);
-        succAll += c.succ;
-        seenAll += c.seen;
+        const idx = g * nS + j;
+        const s = succArr[idx]!;
+        const n = seen[idx]!;
+        metric *= pseudoProb(s, n);
+        succAll += s;
+        seenAll += n;
       }
       if (seenAll === 0) continue;
       const probZ = propTest(succAll, seenAll);
@@ -176,5 +223,8 @@ export function consensusStatements(
     return list.sort((a, b) => b.metric - a.metric).slice(0, topN);
   };
 
-  return { agree: compute(agree, "agree"), disagree: compute(disagree, "disagree") };
+  return {
+    agree: compute(agreeSucc, "agree"),
+    disagree: compute(disagreeSucc, "disagree"),
+  };
 }

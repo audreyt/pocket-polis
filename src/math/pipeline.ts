@@ -1,18 +1,26 @@
 import { buildMatrix, inclusionThreshold } from "./matrix";
 import { chooseGroups } from "./kmeans";
 import { powerPCA, projectParticipants } from "./pca";
-import { consensusStatements, representativeStatements } from "./repness";
+import {
+  consensusStatements,
+  groupStatementStatsFromTallies,
+  representativeStatements,
+  tallyByGroup,
+} from "./repness";
 import { hashSeed, mulberry32 } from "./rng";
 import type {
   GroupResult,
   MathResult,
   OpinionPoint,
+  PcaModel,
   PipelineOutput,
   StatementStat,
   VoteRow,
 } from "./types";
 
 const GROUP_LABELS = ["A", "B", "C", "D", "E"];
+
+export const MAX_DISPLAY_POINTS = 1500;
 
 export interface PipelineInput {
   conversationId: string;
@@ -23,6 +31,8 @@ export interface PipelineInput {
   computedAt: number;
   /** 前一次結果的群數（k-smoothing：差距在 buffer 內時保留） */
   previousK?: number | null;
+  /** 是否建立 pid → OpinionPoint 字典（預設 true；10k+ 規模設為 false 以省記憶體與避免 SQLITE_TOOBIG） */
+  includePidPoints?: boolean;
 }
 
 export function computeMath(input: PipelineInput): PipelineOutput {
@@ -30,7 +40,8 @@ export function computeMath(input: PipelineInput): PipelineOutput {
   const rng = mulberry32(hashSeed(`${input.conversationId}:${votes.length}:${statementIds.length}`));
 
   const statementStats = tallyStatements(votes, statementIds);
-  const allPids = new Set(votes.map((v) => v.pid));
+  const allPids = new Set<string>();
+  for (let i = 0; i < votes.length; i++) allPids.add(votes[i]!.pid);
 
   const threshold = inclusionThreshold(statementIds.length);
   const matrix = buildMatrix(votes, statementIds, threshold);
@@ -48,43 +59,65 @@ export function computeMath(input: PipelineInput): PipelineOutput {
     groups: [],
     consensus: { agree: [], disagree: [] },
     statementStats,
+    pointsTotal: 0,
+    pointsDownsampled: false,
   };
 
   if (matrix.pids.length === 0 || statementIds.length === 0) {
     return { publicResult: base, pidPoints: {} };
   }
 
-  const comps = powerPCA(matrix.centered, statementIds.length, rng);
+  const comps = powerPCA(matrix, rng);
   const projected = projectParticipants(matrix, comps);
   let grouping = chooseGroups(projected, rng, input.previousK ?? null);
 
   // 投影可能放大微小差異；參照 civic-talk 的變異解釋門檻，在完整投票空間
-  // 檢查分群，而非把投影上看似分離的點直接當成不同陣營。
+  // 檢查分群（以稀疏 CSR 計算 TSS − BSS = WSS，數學上 100% 等價於稠密掃描）。
   if (grouping.k > 1) {
-    const sums = Array.from({ length: grouping.k }, () => new Float64Array(statementIds.length));
-    const sizes = new Array<number>(grouping.k).fill(0);
-    matrix.centered.forEach((row, i) => {
-      const group = grouping.assignments[i]!;
-      sizes[group]!++;
-      row.forEach((value, j) => { sums[group]![j]! += value; });
-    });
+    const nS = statementIds.length;
+    const kGroups = grouping.k;
+    const sums = new Float64Array(kGroups * nS);
+    const sizes = new Uint32Array(kGroups);
+    const { rowPtr, colIdx, vals, colMeans } = matrix;
     let total = 0;
-    let within = 0;
-    matrix.centered.forEach((row, i) => {
-      const group = grouping.assignments[i]!;
-      row.forEach((value, j) => {
+
+    for (let i = 0; i < matrix.pids.length; i++) {
+      const g = grouping.assignments[i]!;
+      sizes[g]!++;
+      const baseIdx = g * nS;
+      const start = rowPtr[i]!;
+      const end = rowPtr[i + 1]!;
+      for (let ptr = start; ptr < end; ptr++) {
+        const j = colIdx[ptr]!;
+        const value = vals[ptr]! - colMeans[j]!;
+        sums[baseIdx + j] = sums[baseIdx + j]! + value;
         total += value * value;
-        within += (value - sums[group]![j]! / sizes[group]!) ** 2;
-      });
-    });
+      }
+    }
+
+    let between = 0;
+    for (let g = 0; g < kGroups; g++) {
+      const sz = sizes[g]!;
+      if (sz === 0) continue;
+      const baseIdx = g * nS;
+      for (let j = 0; j < nS; j++) {
+        const s = sums[baseIdx + j]!;
+        between += (s * s) / sz;
+      }
+    }
+    const within = Math.max(0, total - between);
+
     if (total <= 1e-10 || within > total / 3) {
+      let sumX = 0;
+      let sumY = 0;
+      for (let i = 0; i < projected.length; i++) {
+        sumX += projected[i]!.x;
+        sumY += projected[i]!.y;
+      }
       grouping = {
         k: 1,
-        assignments: projected.map(() => 0),
-        centers: [{
-          x: projected.reduce((sum, p) => sum + p.x, 0) / projected.length,
-          y: projected.reduce((sum, p) => sum + p.y, 0) / projected.length,
-        }],
+        assignments: new Array<number>(projected.length).fill(0),
+        centers: [{ x: sumX / projected.length, y: sumY / projected.length }],
         silhouette: null,
       };
     }
@@ -92,45 +125,72 @@ export function computeMath(input: PipelineInput): PipelineOutput {
 
   // 依群大小重新編號（最大的是 A），視覺與敘事穩定
   const sizes = new Array<number>(grouping.k).fill(0);
-  for (const a of grouping.assignments) sizes[a]!++;
+  for (let i = 0; i < grouping.assignments.length; i++) sizes[grouping.assignments[i]!]!++;
   const order = [...sizes.keys()].sort((a, b) => sizes[b]! - sizes[a]!);
-  const renumber = new Map(order.map((oldId, newId) => [oldId, newId]));
+  const renumber = new Int32Array(grouping.k);
+  for (let newId = 0; newId < order.length; newId++) renumber[order[newId]!] = newId;
 
-  const assignments = grouping.assignments.map((a) => renumber.get(a)!);
-  const points: OpinionPoint[] = projected.map((p, i) => ({
-    x: round(p.x),
-    y: round(p.y),
-    group: assignments[i]!,
-  }));
+  const nClustered = matrix.pids.length;
+  const assignments = new Array<number>(nClustered);
+  const allPoints = new Array<OpinionPoint>(nClustered);
+  const groupSumX = new Float64Array(grouping.k);
+  const groupSumY = new Float64Array(grouping.k);
+  const groupSizes = new Uint32Array(grouping.k);
 
-  const pidToGroup = new Map<string, number>();
-  matrix.pids.forEach((pid, i) => {
-    pidToGroup.set(pid, assignments[i]!);
-  });
-  const groupStats = tallyGroupStatements(votes, statementIds, pidToGroup, grouping.k);
+  for (let i = 0; i < nClustered; i++) {
+    const g = renumber[grouping.assignments[i]!]!;
+    assignments[i] = g;
+    const rx = round(projected[i]!.x);
+    const ry = round(projected[i]!.y);
+    allPoints[i] = { x: rx, y: ry, group: g };
+    groupSumX[g] = groupSumX[g]! + rx;
+    groupSumY[g] = groupSumY[g]! + ry;
+    groupSizes[g]!++;
+  }
 
-  const reps = representativeStatements(matrix, assignments, grouping.k);
+  const tallies = tallyByGroup(matrix, assignments, grouping.k);
+  const groupStats = groupStatementStatsFromTallies(statementIds, tallies);
+  const reps = representativeStatements(matrix, assignments, grouping.k, 5, tallies);
+  const consensus = consensusStatements(matrix, assignments, grouping.k, 5, tallies);
+
   const groups: GroupResult[] = [];
+  const groupCenters: [number, number][] = [];
   for (let g = 0; g < grouping.k; g++) {
-    const members = points.filter((p) => p.group === g);
-    const cx = members.reduce((s, p) => s + p.x, 0) / Math.max(members.length, 1);
-    const cy = members.reduce((s, p) => s + p.y, 0) / Math.max(members.length, 1);
+    const sz = groupSizes[g]!;
+    const cx = round(groupSumX[g]! / Math.max(sz, 1));
+    const cy = round(groupSumY[g]! / Math.max(sz, 1));
+    const center: [number, number] = [cx, cy];
+    groupCenters.push(center);
     groups.push({
       id: g,
       label: GROUP_LABELS[g] ?? `${g + 1}`,
-      size: members.length,
-      center: [round(cx), round(cy)],
+      size: sz,
+      center,
       representative: reps[g] ?? [],
       statementStats: groupStats[g] ?? [],
     });
   }
 
-  const consensus = consensusStatements(matrix, assignments, grouping.k);
+  const pcaModel: PcaModel = {
+    sids: statementIds.slice(),
+    colMeans: Array.from(matrix.colMeans),
+    comp1: Array.from(comps[0]),
+    comp2: Array.from(comps[1]),
+    groupCenters,
+  };
 
   const pidPoints: Record<string, OpinionPoint> = {};
-  matrix.pids.forEach((pid, i) => {
-    pidPoints[pid] = points[i]!;
-  });
+  if (input.includePidPoints !== false) {
+    for (let i = 0; i < nClustered; i++) {
+      pidPoints[matrix.pids[i]!] = allPoints[i]!;
+    }
+  }
+
+  const pointsTotal = allPoints.length;
+  const pointsDownsampled = pointsTotal > MAX_DISPLAY_POINTS;
+  const points = pointsDownsampled
+    ? downsamplePoints(allPoints, grouping.k, MAX_DISPLAY_POINTS)
+    : allPoints;
 
   return {
     publicResult: {
@@ -140,9 +200,177 @@ export function computeMath(input: PipelineInput): PipelineOutput {
       points,
       groups,
       consensus,
+      pcaModel,
+      pointsTotal,
+      pointsDownsampled,
     },
     pidPoints,
   };
+}
+
+/**
+ * 決定性保留凸包與分層抽樣（上限 maxPoints = 1500）：
+ * 永遠保留每一群的 Andrew monotone chain 凸包頂點（外圍邊界完全不變形），
+ * 其餘名額依各群內部人數比例做確定性均勻步長抽樣。
+ */
+function downsamplePoints(
+  points: OpinionPoint[],
+  k: number,
+  maxPoints: number,
+): OpinionPoint[] {
+  const n = points.length;
+  if (n <= maxPoints) return points;
+
+  const byGroup: number[][] = Array.from({ length: k }, () => []);
+  for (let i = 0; i < n; i++) {
+    const g = points[i]!.group;
+    if (g >= 0 && g < k) byGroup[g]!.push(i);
+  }
+
+  const hullByGroup: number[][] = new Array(k);
+  const isHull = new Uint8Array(n);
+  let totalHull = 0;
+
+  for (let g = 0; g < k; g++) {
+    const idxList = byGroup[g]!;
+    idxList.sort((a, b) => {
+      const pa = points[a]!;
+      const pb = points[b]!;
+      return pa.x !== pb.x ? pa.x - pb.x : pa.y !== pb.y ? pa.y - pb.y : a - b;
+    });
+
+    // 凸包只取不重複 (x, y) 代表點，避免重複座標佔滿配額
+    const uniqueSorted: number[] = [];
+    for (let t = 0; t < idxList.length; t++) {
+      const idx = idxList[t]!;
+      if (uniqueSorted.length > 0) {
+        const prev = points[uniqueSorted[uniqueSorted.length - 1]!]!;
+        const cur = points[idx]!;
+        if (prev.x === cur.x && prev.y === cur.y) continue;
+      }
+      uniqueSorted.push(idx);
+    }
+
+    const hull = convexHullIndices(points, uniqueSorted);
+    hullByGroup[g] = hull;
+    totalHull += hull.length;
+    for (let t = 0; t < hull.length; t++) isHull[hull[t]!] = 1;
+  }
+
+  const selected: number[] = [];
+
+  if (totalHull >= maxPoints) {
+    // 極端情況（例如千人嚴格落在同一圓周上）：依群凸包頂點比例做均勻步長抽樣
+    const quotas = allocateProportional(
+      hullByGroup.map((h) => h.length),
+      maxPoints,
+    );
+    for (let g = 0; g < k; g++) {
+      const hull = hullByGroup[g]!;
+      const q = quotas[g]!;
+      if (q <= 0 || hull.length === 0) continue;
+      for (let m = 0; m < q; m++) {
+        const pick = Math.floor(((m + 0.5) * hull.length) / q);
+        selected.push(hull[pick]!);
+      }
+    }
+  } else {
+    for (let g = 0; g < k; g++) {
+      const hull = hullByGroup[g]!;
+      for (let t = 0; t < hull.length; t++) selected.push(hull[t]!);
+    }
+    const remainingBudget = maxPoints - totalHull;
+    const interiorByGroup: number[][] = new Array(k);
+    const interiorCounts: number[] = new Array(k);
+    for (let g = 0; g < k; g++) {
+      const idxList = byGroup[g]!;
+      const interior: number[] = [];
+      for (let t = 0; t < idxList.length; t++) {
+        const idx = idxList[t]!;
+        if (!isHull[idx]) interior.push(idx);
+      }
+      interiorByGroup[g] = interior;
+      interiorCounts[g] = interior.length;
+    }
+
+    const quotas = allocateProportional(interiorCounts, remainingBudget);
+    for (let g = 0; g < k; g++) {
+      const interior = interiorByGroup[g]!;
+      const q = quotas[g]!;
+      if (q <= 0 || interior.length === 0) continue;
+      for (let m = 0; m < q; m++) {
+        const pick = Math.floor(((m + 0.5) * interior.length) / q);
+        selected.push(interior[pick]!);
+      }
+    }
+  }
+
+  selected.sort((a, b) => a - b);
+  return selected.map((idx) => points[idx]!);
+}
+
+function convexHullIndices(points: OpinionPoint[], sortedUnique: number[]): number[] {
+  const m = sortedUnique.length;
+  if (m <= 2) return sortedUnique.slice();
+
+  const cross = (oIdx: number, aIdx: number, bIdx: number) => {
+    const o = points[oIdx]!;
+    const a = points[aIdx]!;
+    const b = points[bIdx]!;
+    return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  };
+
+  const lower: number[] = [];
+  for (let i = 0; i < m; i++) {
+    const idx = sortedUnique[i]!;
+    while (lower.length >= 2 && cross(lower[lower.length - 2]!, lower[lower.length - 1]!, idx) <= 0) {
+      lower.pop();
+    }
+    lower.push(idx);
+  }
+
+  const upper: number[] = [];
+  for (let i = m - 1; i >= 0; i--) {
+    const idx = sortedUnique[i]!;
+    while (upper.length >= 2 && cross(upper[upper.length - 2]!, upper[upper.length - 1]!, idx) <= 0) {
+      upper.pop();
+    }
+    upper.push(idx);
+  }
+
+  lower.pop();
+  upper.pop();
+  return lower.concat(upper);
+}
+
+function allocateProportional(counts: number[], budget: number): number[] {
+  const k = counts.length;
+  const total = counts.reduce((s, c) => s + c, 0);
+  const quotas = new Array<number>(k).fill(0);
+  if (total === 0 || budget <= 0) return quotas;
+
+  const remainders: { g: number; rem: number }[] = [];
+  let allocated = 0;
+  for (let g = 0; g < k; g++) {
+    const avail = counts[g]!;
+    if (avail === 0) continue;
+    const exact = (budget * avail) / total;
+    const baseQ = Math.min(avail, Math.floor(exact));
+    quotas[g] = baseQ;
+    allocated += baseQ;
+    remainders.push({ g, rem: exact - baseQ });
+  }
+
+  remainders.sort((a, b) => b.rem - a.rem || a.g - b.g);
+  let left = budget - allocated;
+  for (const r of remainders) {
+    if (left <= 0) break;
+    if (quotas[r.g]! < counts[r.g]!) {
+      quotas[r.g]!++;
+      left--;
+    }
+  }
+  return quotas;
 }
 
 /**
@@ -215,7 +443,8 @@ function tallyStatements(votes: VoteRow[], statementIds: number[]): StatementSta
   const stats = new Map<number, StatementStat>(
     statementIds.map((sid) => [sid, { sid, agrees: 0, disagrees: 0, passes: 0, seen: 0 }]),
   );
-  for (const v of votes) {
+  for (let i = 0; i < votes.length; i++) {
+    const v = votes[i]!;
     const s = stats.get(v.sid);
     if (!s) continue;
     s.seen++;
@@ -224,29 +453,6 @@ function tallyStatements(votes: VoteRow[], statementIds: number[]): StatementSta
     else s.passes++;
   }
   return [...stats.values()];
-}
-
-function tallyGroupStatements(
-  votes: VoteRow[],
-  statementIds: number[],
-  pidToGroup: Map<string, number>,
-  k: number,
-): StatementStat[][] {
-  const stats: StatementStat[][] = Array.from({ length: k }, () =>
-    statementIds.map((sid) => ({ sid, agrees: 0, disagrees: 0, passes: 0, seen: 0 })),
-  );
-  const maps = stats.map((list) => new Map<number, StatementStat>(list.map((s) => [s.sid, s])));
-  for (const v of votes) {
-    const g = pidToGroup.get(v.pid);
-    if (g === undefined || g < 0 || g >= k) continue;
-    const target = maps[g]!.get(v.sid);
-    if (!target) continue;
-    target.seen++;
-    if (v.value === 1) target.agrees++;
-    else if (v.value === -1) target.disagrees++;
-    else target.passes++;
-  }
-  return stats;
 }
 
 function round(x: number): number {

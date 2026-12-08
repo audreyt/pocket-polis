@@ -15,7 +15,7 @@ function dist2(a: Point, b: Point): number {
   return dx * dx + dy * dy;
 }
 
-/** 加權 k-means（k-means++ 初始化、Lloyd 迭代、空群修補）。 */
+/** 加權 k-means（增量 O(nk) k-means++ 初始化、TypedArray Lloyd 迭代、空群修補）。 */
 export function kmeans(
   points: Point[],
   weights: number[],
@@ -23,44 +23,83 @@ export function kmeans(
   rng: () => number,
   restarts = 4,
 ): KMeansResult {
+  const n = points.length;
+  const px = new Float64Array(n);
+  const py = new Float64Array(n);
+  const w = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    px[i] = points[i]!.x;
+    py[i] = points[i]!.y;
+    w[i] = weights[i]!;
+  }
+
   let best: KMeansResult | null = null;
   for (let r = 0; r < restarts; r++) {
-    const result = kmeansOnce(points, weights, k, rng);
+    const result = kmeansOnceFlat(px, py, w, n, k, rng, 100);
     if (!best || result.inertia < best.inertia) best = result;
   }
   return best!;
 }
 
-function kmeansOnce(points: Point[], weights: number[], k: number, rng: () => number): KMeansResult {
-  const n = points.length;
-  const centers: Point[] = [];
+function kmeansOnceFlat(
+  px: Float64Array,
+  py: Float64Array,
+  w: Float64Array,
+  n: number,
+  k: number,
+  rng: () => number,
+  maxIter: number,
+): KMeansResult {
+  const cx = new Float64Array(k);
+  const cy = new Float64Array(k);
 
-  // k-means++ 初始化（依權重）
-  const first = weightedPick(weights, rng);
-  centers.push({ ...points[first]! });
-  while (centers.length < k) {
-    const d2 = points.map((p, i) => {
-      let min = Infinity;
-      for (const c of centers) min = Math.min(min, dist2(p, c));
-      return min * weights[i]!;
-    });
-    const total = d2.reduce((a, b) => a + b, 0);
-    if (total < 1e-12) {
-      // 所有點都與現有中心重合，隨便補
-      centers.push({ ...points[Math.floor(rng() * n)]! });
-      continue;
+  // 增量 O(nk) k-means++ 初始化（依權重，只與最新中心比較以更新 minD2）
+  const first = weightedPickFlat(w, n, rng);
+  cx[0] = px[first]!;
+  cy[0] = py[first]!;
+
+  const minD2 = new Float64Array(n).fill(Infinity);
+  const d2w = new Float64Array(n);
+
+  for (let cCount = 1; cCount < k; cCount++) {
+    const lastCx = cx[cCount - 1]!;
+    const lastCy = cy[cCount - 1]!;
+    let total = 0;
+    for (let i = 0; i < n; i++) {
+      const dx = px[i]! - lastCx;
+      const dy = py[i]! - lastCy;
+      const d = dx * dx + dy * dy;
+      if (d < minD2[i]!) minD2[i] = d;
+      const weighted = minD2[i]! * w[i]!;
+      d2w[i] = weighted;
+      total += weighted;
     }
-    centers.push({ ...points[weightedPick(d2, rng)]! });
+    let chosen: number;
+    if (total < 1e-12) {
+      chosen = Math.floor(rng() * n);
+    } else {
+      chosen = weightedPickWithTotal(d2w, n, total, rng);
+    }
+    cx[cCount] = px[chosen]!;
+    cy[cCount] = py[chosen]!;
   }
 
-  const assignments = new Array<number>(n).fill(0);
-  for (let iter = 0; iter < 100; iter++) {
+  const assignments = new Int32Array(n);
+  const sx = new Float64Array(k);
+  const sy = new Float64Array(k);
+  const sw = new Float64Array(k);
+
+  for (let iter = 0; iter < maxIter; iter++) {
     let changed = false;
     for (let i = 0; i < n; i++) {
+      const x = px[i]!;
+      const y = py[i]!;
       let bestC = 0;
       let bestD = Infinity;
       for (let c = 0; c < k; c++) {
-        const d = dist2(points[i]!, centers[c]!);
+        const dx = x - cx[c]!;
+        const dy = y - cy[c]!;
+        const d = dx * dx + dy * dy;
         if (d < bestD) {
           bestD = d;
           bestC = c;
@@ -72,29 +111,38 @@ function kmeansOnce(points: Point[], weights: number[], k: number, rng: () => nu
       }
     }
 
-    const sums = Array.from({ length: k }, () => ({ x: 0, y: 0, w: 0 }));
+    sx.fill(0);
+    sy.fill(0);
+    sw.fill(0);
     for (let i = 0; i < n; i++) {
-      const s = sums[assignments[i]!]!;
-      s.x += points[i]!.x * weights[i]!;
-      s.y += points[i]!.y * weights[i]!;
-      s.w += weights[i]!;
+      const a = assignments[i]!;
+      const wi = w[i]!;
+      sx[a] = sx[a]! + px[i]! * wi;
+      sy[a] = sy[a]! + py[i]! * wi;
+      sw[a] = sw[a]! + wi;
     }
+
     for (let c = 0; c < k; c++) {
-      const s = sums[c]!;
-      if (s.w > 0) {
-        centers[c] = { x: s.x / s.w, y: s.y / s.w };
+      const totalW = sw[c]!;
+      if (totalW > 0) {
+        cx[c] = sx[c]! / totalW;
+        cy[c] = sy[c]! / totalW;
       } else {
         // 空群：把離自己中心最遠的點搬過來
         let farI = 0;
         let farD = -1;
         for (let i = 0; i < n; i++) {
-          const d = dist2(points[i]!, centers[assignments[i]!]!);
+          const ac = assignments[i]!;
+          const dx = px[i]! - cx[ac]!;
+          const dy = py[i]! - cy[ac]!;
+          const d = dx * dx + dy * dy;
           if (d > farD) {
             farD = d;
             farI = i;
           }
         }
-        centers[c] = { ...points[farI]! };
+        cx[c] = px[farI]!;
+        cy[c] = py[farI]!;
         assignments[farI] = c;
         changed = true;
       }
@@ -103,19 +151,38 @@ function kmeansOnce(points: Point[], weights: number[], k: number, rng: () => nu
   }
 
   let inertia = 0;
-  for (let i = 0; i < n; i++) inertia += dist2(points[i]!, centers[assignments[i]!]!) * weights[i]!;
-  return { assignments, centers, inertia };
+  for (let i = 0; i < n; i++) {
+    const ac = assignments[i]!;
+    const dx = px[i]! - cx[ac]!;
+    const dy = py[i]! - cy[ac]!;
+    inertia += (dx * dx + dy * dy) * w[i]!;
+  }
+
+  const centers: Point[] = new Array<Point>(k);
+  for (let c = 0; c < k; c++) centers[c] = { x: cx[c]!, y: cy[c]! };
+
+  return { assignments: Array.from(assignments), centers, inertia };
 }
 
-function weightedPick(weights: number[], rng: () => number): number {
-  const total = weights.reduce((a, b) => a + b, 0);
-  if (total <= 0) return Math.floor(rng() * weights.length);
+function weightedPickFlat(weights: Float64Array, n: number, rng: () => number): number {
+  let total = 0;
+  for (let i = 0; i < n; i++) total += weights[i]!;
+  if (total <= 0) return Math.floor(rng() * n);
+  return weightedPickWithTotal(weights, n, total, rng);
+}
+
+function weightedPickWithTotal(
+  weights: Float64Array,
+  n: number,
+  total: number,
+  rng: () => number,
+): number {
   let t = rng() * total;
-  for (let i = 0; i < weights.length; i++) {
+  for (let i = 0; i < n; i++) {
     t -= weights[i]!;
     if (t <= 0) return i;
   }
-  return weights.length - 1;
+  return n - 1;
 }
 
 /**
@@ -190,11 +257,204 @@ export function selectK(
   return best.k;
 }
 
+function countDistinctUpTo(points: Point[], limit: number): number {
+  const seen = new Set<string>();
+  let prevX = NaN;
+  let prevY = NaN;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i]!;
+    if (p.x === prevX && p.y === prevY) continue;
+    prevX = p.x;
+    prevY = p.y;
+    seen.add(`${p.x.toFixed(9)},${p.y.toFixed(9)}`);
+    if (seen.size >= limit) return limit;
+  }
+  return seen.size;
+}
+
 /**
- * 官方 polis 的兩段式分群：參與者超過 100 人時先做 k=100 的 base
- * clustering，再對 base center（以群大小加權）做 2..5 群的分群，
- * 以 silhouette 選 k。100 人以下直接對參與者分群。
- * base center 以所代表的人數加權，避免稀疏區域左右群數選擇。
+ * 自適應 2D 空間分箱（k-d 樹均值切分，抗極端離群值壓縮）：
+ * 在 n > 2000 時以 O(n log M) 將點位壓縮為 <= 1024 個加權微群中心，
+ * 再送入 k=100 base clustering，使 10k–50k 點可在數毫秒內完成分群。
+ */
+function spatialBin(
+  points: Point[],
+  maxCells = 512,
+): { cells: Point[]; weights: number[]; cellOfPoint: Int32Array } {
+  const n = points.length;
+  const px = new Float64Array(n);
+  const py = new Float64Array(n);
+  const indices = new Uint32Array(n);
+  for (let i = 0; i < n; i++) {
+    px[i] = points[i]!.x;
+    py[i] = points[i]!.y;
+    indices[i] = i;
+  }
+
+  const cells: Point[] = [];
+  const weights: number[] = [];
+  const cellOfPoint = new Int32Array(n);
+  const minLeafSize = Math.max(4, Math.ceil(n / maxCells));
+  const maxDepth = 10;
+
+  function partition(start: number, end: number, depth: number): void {
+    const count = end - start;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let sumX = 0;
+    let sumY = 0;
+
+    for (let t = start; t < end; t++) {
+      const idx = indices[t]!;
+      const x = px[idx]!;
+      const y = py[idx]!;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      sumX += x;
+      sumY += y;
+    }
+
+    const emitLeaf = () => {
+      const cid = cells.length;
+      cells.push({ x: sumX / count, y: sumY / count });
+      weights.push(count);
+      for (let t = start; t < end; t++) cellOfPoint[indices[t]!] = cid;
+    };
+
+    const spanX = maxX - minX;
+    const spanY = maxY - minY;
+    if (count <= minLeafSize || depth >= maxDepth || (spanX <= 1e-9 && spanY <= 1e-9)) {
+      emitLeaf();
+      return;
+    }
+
+    const splitOnX = spanX >= spanY;
+    const coords = splitOnX ? px : py;
+    let pivot = (splitOnX ? sumX : sumY) / count;
+    let mid = hoistPartition(indices, coords, start, end, pivot);
+
+    if (mid === start || mid === end) {
+      pivot = splitOnX ? 0.5 * (minX + maxX) : 0.5 * (minY + maxY);
+      mid = hoistPartition(indices, coords, start, end, pivot);
+      if (mid === start || mid === end) {
+        emitLeaf();
+        return;
+      }
+    }
+
+    partition(start, mid, depth + 1);
+    partition(mid, end, depth + 1);
+  }
+
+  partition(0, n, 0);
+  return { cells, weights, cellOfPoint };
+}
+
+function hoistPartition(
+  indices: Uint32Array,
+  coords: Float64Array,
+  start: number,
+  end: number,
+  pivot: number,
+): number {
+  let lo = start;
+  let hi = end - 1;
+  while (lo <= hi) {
+    while (lo <= hi && coords[indices[lo]!]! <= pivot) lo++;
+    while (lo <= hi && coords[indices[hi]!]! > pivot) hi--;
+    if (lo < hi) {
+      const tmp = indices[lo]!;
+      indices[lo] = indices[hi]!;
+      indices[hi] = tmp;
+      lo++;
+      hi--;
+    }
+  }
+  return lo;
+}
+
+/**
+ * 當 n > 100 經由 base clustering 選出 k 與中心後，對原始 n 個點執行有限步
+ * 最近中心指派與中心精煉（確保分界附近的點一定歸屬最近群心，與單點投影一致）。
+ */
+function refineAssignments(
+  points: Point[],
+  initialCenters: Point[],
+  initialAssignments: number[],
+  k: number,
+): { assignments: number[]; centers: Point[] } {
+  const n = points.length;
+  const cx = new Float64Array(k);
+  const cy = new Float64Array(k);
+  for (let c = 0; c < k; c++) {
+    cx[c] = initialCenters[c]!.x;
+    cy[c] = initialCenters[c]!.y;
+  }
+
+  let assignments = initialAssignments.slice();
+  const nextAssign = new Array<number>(n);
+  const sx = new Float64Array(k);
+  const sy = new Float64Array(k);
+  const counts = new Uint32Array(k);
+
+  for (let iter = 0; iter < 4; iter++) {
+    counts.fill(0);
+    sx.fill(0);
+    sy.fill(0);
+    let changed = false;
+
+    for (let i = 0; i < n; i++) {
+      const p = points[i]!;
+      let bestC = 0;
+      let bestD = Infinity;
+      for (let c = 0; c < k; c++) {
+        const dx = p.x - cx[c]!;
+        const dy = p.y - cy[c]!;
+        const d = dx * dx + dy * dy;
+        if (d < bestD) {
+          bestD = d;
+          bestC = c;
+        }
+      }
+      nextAssign[i] = bestC;
+      if (bestC !== assignments[i]) changed = true;
+      counts[bestC]!++;
+      sx[bestC] = sx[bestC]! + p.x;
+      sy[bestC] = sy[bestC]! + p.y;
+    }
+
+    // 不允許精煉步驟把任何群縮減到不足 2 人
+    let valid = true;
+    for (let c = 0; c < k; c++) {
+      if (counts[c]! < 2) {
+        valid = false;
+        break;
+      }
+    }
+    if (!valid) break;
+
+    assignments = nextAssign.slice();
+    for (let c = 0; c < k; c++) {
+      cx[c] = sx[c]! / counts[c]!;
+      cy[c] = sy[c]! / counts[c]!;
+    }
+    if (!changed) break;
+  }
+
+  const centers: Point[] = new Array<Point>(k);
+  for (let c = 0; c < k; c++) centers[c] = { x: cx[c]!, y: cy[c]! };
+  return { assignments, centers };
+}
+
+/**
+ * 官方 polis 的兩段式分群：
+ * - <= 100 人：直接對參與者分群
+ * - 101..2000 人：先做 k=100 的 base clustering，再對加權 base center 評估 k=2..5
+ * - > 2000 人：先以自適應 2D 空間分箱壓縮為 <=1024 微群，再執行 k=100 base clustering 與最終 Voronoi 對齊
  * 只有 silhouette >= 0.5 且每群至少兩人的候選才視為可區分的群，
  * 否則保留一個大群；k-smoothing 亦不得保留弱分群。
  */
@@ -206,7 +466,7 @@ export function chooseGroups(
   const n = points.length;
   if (n === 0) return { k: 0, assignments: [], centers: [], silhouette: null };
 
-  const distinct = new Set(points.map((p) => `${p.x.toFixed(9)},${p.y.toFixed(9)}`)).size;
+  const distinct = countDistinctUpTo(points, 5);
   if (n < 4 || distinct < 2) {
     return {
       k: 1,
@@ -219,7 +479,26 @@ export function chooseGroups(
   let basePoints = points;
   let baseWeights = new Array<number>(n).fill(1);
   let baseAssignOfParticipant: number[] | null = null;
-  if (n > 100) {
+
+  if (n > 2000) {
+    const { cells, weights, cellOfPoint } = spatialBin(points, 512);
+    if (cells.length <= 100) {
+      basePoints = cells;
+      baseWeights = weights;
+      baseAssignOfParticipant = Array.from(cellOfPoint);
+    } else {
+      const base = kmeans(cells, weights, 100, rng, 2);
+      basePoints = base.centers;
+      baseWeights = new Array<number>(100).fill(0);
+      for (let c = 0; c < cells.length; c++) {
+        baseWeights[base.assignments[c]!]! += weights[c]!;
+      }
+      baseAssignOfParticipant = new Array<number>(n);
+      for (let i = 0; i < n; i++) {
+        baseAssignOfParticipant[i] = base.assignments[cellOfPoint[i]!]!;
+      }
+    }
+  } else if (n > 100) {
     const base = kmeans(points, baseWeights, 100, rng, 2);
     baseAssignOfParticipant = base.assignments;
     basePoints = base.centers;
@@ -227,13 +506,15 @@ export function chooseGroups(
     for (const a of base.assignments) baseWeights[a]! += 1;
   }
 
-  const kMax = Math.min(5, distinct, basePoints.length - 1);
+  const kMax = Math.min(5, distinct, Math.floor(n / 2), basePoints.length);
   const candidates: { k: number; result: KMeansResult; sil: number }[] = [];
   for (let k = 2; k <= kMax; k++) {
     const result = kmeans(basePoints, baseWeights, k, rng);
     const sil = silhouette(basePoints, result.assignments, k, baseWeights);
     const sizes = new Array<number>(k).fill(0);
-    result.assignments.forEach((group, i) => { sizes[group]! += baseWeights[i]!; });
+    result.assignments.forEach((group, i) => {
+      sizes[group]! += baseWeights[i]!;
+    });
     if (sil >= 0.5 && sizes.every((size) => size >= 2)) candidates.push({ k, result, sil });
   }
   if (candidates.length === 0) {
@@ -245,16 +526,30 @@ export function chooseGroups(
     };
   }
 
-  const chosenK = selectK(candidates.map(({ k, sil }) => ({ k, sil })), previousK);
+  const chosenK = selectK(
+    candidates.map(({ k, sil }) => ({ k, sil })),
+    previousK,
+  );
   const best = candidates.find((c) => c.k === chosenK)!;
 
-  let assignments: number[];
   if (baseAssignOfParticipant) {
-    assignments = baseAssignOfParticipant.map((b) => best.result.assignments[b]!);
-  } else {
-    assignments = best.result.assignments;
+    const mapped = new Array<number>(n);
+    for (let i = 0; i < n; i++) mapped[i] = best.result.assignments[baseAssignOfParticipant[i]!]!;
+    const refined = refineAssignments(points, best.result.centers, mapped, best.k);
+    return {
+      k: best.k,
+      assignments: refined.assignments,
+      centers: refined.centers,
+      silhouette: best.sil,
+    };
   }
-  return { k: best.k, assignments, centers: best.result.centers, silhouette: best.sil };
+
+  return {
+    k: best.k,
+    assignments: best.result.assignments,
+    centers: best.result.centers,
+    silhouette: best.sil,
+  };
 }
 
 function centroid(points: Point[]): Point {

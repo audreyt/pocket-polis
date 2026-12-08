@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { MIN_GROUP_STATS_SIZE, privacySafeMathResult } from "../src/math/pipeline";
-import { buildMatrix, inclusionThreshold } from "../src/math/matrix";
+import { buildMatrix, centeredValue, inclusionThreshold } from "../src/math/matrix";
 import { chooseGroups, K_SMOOTHING_BUFFER, kmeans, selectK, silhouette } from "../src/math/kmeans";
-import { computeMath } from "../src/math/pipeline";
+import { computeMath, MAX_DISPLAY_POINTS, MIN_GROUP_STATS_SIZE, privacySafeMathResult } from "../src/math/pipeline";
+import { projectSingleParticipant } from "../src/math/pca";
 import { propTest, twoPropTest, Z_90 } from "../src/math/repness";
 import { hashSeed, mulberry32 } from "../src/math/rng";
 import type { VoteRow, VoteValue } from "../src/math/types";
@@ -30,8 +30,25 @@ describe("buildMatrix", () => {
     expect(m.colMeans[0]).toBeCloseTo(1 / 3);
     expect(m.colMeans[1]).toBeCloseTo(0);
     const p3 = m.pids.indexOf("p3");
-    expect(m.centered[p3]![1]).toBe(0); // p3 沒投 s2 → 插補置中後為 0
-    expect(m.centered[p3]![0]).toBeCloseTo(-1 - 1 / 3);
+    expect(m.voteCounts[p3]).toBe(1);
+    expect(m.rowPtr[p3 + 1]! - m.rowPtr[p3]!).toBe(1);
+    expect(centeredValue(m, p3, 1)).toBe(0); // p3 沒投 s2 → 插補置中後為 0
+    expect(centeredValue(m, p3, 0)).toBeCloseTo(-1 - 1 / 3);
+  });
+
+  it("重複投票依最後一票覆蓋，且欄索引升冪排列", () => {
+    const votes: VoteRow[] = [
+      { pid: "p1", sid: 20, value: 1 },
+      { pid: "p1", sid: 10, value: -1 },
+      { pid: "p1", sid: 20, value: 0 },
+    ];
+    const m = buildMatrix(votes, [10, 20], 2);
+    expect(m.pids).toEqual(["p1"]);
+    expect(m.voteCounts[0]).toBe(2);
+    expect(Array.from(m.colIdx)).toEqual([0, 1]);
+    expect(Array.from(m.vals)).toEqual([-1, 0]);
+    expect(m.colMeans[0]).toBeCloseTo(-1);
+    expect(m.colMeans[1]).toBeCloseTo(0);
   });
 
   it("投票數不足門檻的參與者不納入", () => {
@@ -193,6 +210,92 @@ describe("computeMath 整條管線", () => {
     expect(publicResult.nParticipantsTotal).toBe(0);
     expect(publicResult.k).toBe(0);
     expect(publicResult.points).toEqual([]);
+    expect(publicResult.pointsTotal).toBe(0);
+    expect(publicResult.pointsDownsampled).toBe(false);
+    expect(publicResult.pcaModel).toBeUndefined();
+  });
+
+  it("includePidPoints=false 跳過 pidPoints 字典，且 pcaModel + projectSingleParticipant 與完整計算一致", () => {
+    const votes: VoteRow[] = [];
+    for (let i = 0; i < 20; i++) {
+      for (let s = 1; s <= 4; s++) {
+        votes.push({ pid: `x${i}`, sid: s, value: 1 });
+        votes.push({ pid: `y${i}`, sid: s, value: -1 });
+      }
+      for (let s = 5; s <= 8; s++) {
+        votes.push({ pid: `x${i}`, sid: s, value: -1 });
+        votes.push({ pid: `y${i}`, sid: s, value: 1 });
+      }
+      votes.push({ pid: `x${i}`, sid: 9, value: 1 });
+      votes.push({ pid: `y${i}`, sid: 9, value: 1 });
+    }
+    const full = computeMath({
+      conversationId: "pca-single",
+      votes,
+      statementIds: [1, 2, 3, 4, 5, 6, 7, 8, 9],
+      computedAt: 1000,
+    });
+    const lean = computeMath({
+      conversationId: "pca-single",
+      votes,
+      statementIds: [1, 2, 3, 4, 5, 6, 7, 8, 9],
+      computedAt: 1000,
+      includePidPoints: false,
+    });
+
+    expect(lean.pidPoints).toEqual({});
+    expect(lean.publicResult).toEqual(full.publicResult);
+    expect(full.publicResult.pcaModel).toBeDefined();
+    expect(full.publicResult.pointsTotal).toBe(40);
+    expect(full.publicResult.pointsDownsampled).toBe(false);
+
+    const model = full.publicResult.pcaModel!;
+    const x0Map = new Map<number, VoteValue>();
+    const y0Obj: Record<number, VoteValue> = {};
+    for (const v of votes) {
+      if (v.pid === "x0") x0Map.set(v.sid, v.value);
+      if (v.pid === "y0") y0Obj[v.sid] = v.value;
+    }
+
+    const px0 = projectSingleParticipant(x0Map, model, full.publicResult.inclusionThreshold);
+    const py0 = projectSingleParticipant(y0Obj, model, full.publicResult.inclusionThreshold);
+    expect(px0).not.toBeNull();
+    expect(py0).not.toBeNull();
+    expect(Math.abs(px0!.x - full.pidPoints["x0"]!.x)).toBeLessThan(1e-4);
+    expect(Math.abs(px0!.y - full.pidPoints["x0"]!.y)).toBeLessThan(1e-4);
+    expect(px0!.group).toBe(full.pidPoints["x0"]!.group);
+    expect(Math.abs(py0!.x - full.pidPoints["y0"]!.x)).toBeLessThan(1e-4);
+    expect(Math.abs(py0!.y - full.pidPoints["y0"]!.y)).toBeLessThan(1e-4);
+    expect(py0!.group).toBe(full.pidPoints["y0"]!.group);
+
+    // 未達門檻時應回傳 null
+    expect(projectSingleParticipant({ 1: 1, 2: -1 }, model, 7)).toBeNull();
+  });
+
+  it(`超過 ${MAX_DISPLAY_POINTS} 人時保留各群凸包頂點並進行分層抽樣`, () => {
+    const sids = [1, 2, 3, 4, 5, 6, 7, 8];
+    const votes: VoteRow[] = [];
+    const rng = mulberry32(12345);
+    for (let i = 0; i < 1800; i++) {
+      const pid = `p${i}`;
+      const camp = i < 1200 ? 1 : -1;
+      for (const sid of sids) {
+        const flip = rng() < 0.04 ? -1 : 1;
+        const val = ((sid <= 4 ? camp : -camp) * flip) as VoteValue;
+        votes.push({ pid, sid, value: val });
+      }
+    }
+    const { publicResult } = computeMath({
+      conversationId: "downsample-hull",
+      votes,
+      statementIds: sids,
+      computedAt: 0,
+      includePidPoints: false,
+    });
+    expect(publicResult.pointsTotal).toBe(1800);
+    expect(publicResult.pointsDownsampled).toBe(true);
+    expect(publicResult.points.length).toBeLessThanOrEqual(MAX_DISPLAY_POINTS);
+    expect(publicResult.groups.length).toBe(2);
   });
 });
 
@@ -234,6 +337,44 @@ describe("privacySafeMathResult（k-匿名）", () => {
     expect(redacted.statementStats).toEqual([total]);
     // 原物件不被修改
     expect(result.groups[1].statementStats).toEqual([stat]);
+  });
+
+  it("privacySafeMathResult 保留 pcaModel、pointsTotal、pointsDownsampled 且 groupCenters 不外洩統計", () => {
+    const stat = { sid: 1, agrees: MIN_GROUP_STATS_SIZE, disagrees: 0, passes: 0, seen: MIN_GROUP_STATS_SIZE };
+    const total = { sid: 1, agrees: MIN_GROUP_STATS_SIZE * 2, disagrees: 0, passes: 0, seen: MIN_GROUP_STATS_SIZE * 2 };
+    const result: any = {
+      computedAt: 1,
+      k: 2,
+      nParticipantsClustered: 4,
+      nParticipantsTotal: 4,
+      nVotes: 4,
+      nStatements: 1,
+      inclusionThreshold: 1,
+      silhouette: 0.9,
+      points: [{ x: 1, y: 0, group: 0 }, { x: -1, y: 0, group: 1 }],
+      pointsTotal: 4,
+      pointsDownsampled: false,
+      pcaModel: {
+        sids: [1],
+        colMeans: [0.5],
+        comp1: [1],
+        comp2: [0],
+        groupCenters: [[1, 0], [-1, 0]],
+      },
+      statementStats: [total],
+      consensus: { agree: [], disagree: [] },
+      groups: [
+        { id: 0, label: "A", size: MIN_GROUP_STATS_SIZE, center: [1, 0], representative: [], statementStats: [stat] },
+        { id: 1, label: "B", size: 1, center: [-1, 0], representative: [], statementStats: [stat] },
+      ],
+    };
+    const safe = privacySafeMathResult(result);
+    expect(safe.pcaModel).toEqual(result.pcaModel);
+    expect(safe.pointsTotal).toBe(4);
+    expect(safe.pointsDownsampled).toBe(false);
+    expect(safe.groups[1]!.statsRedacted).toBe(true);
+    expect("statementStats" in safe.groups[1]!).toBe(false);
+    expect(safe.pcaModel!.groupCenters).toEqual(safe.groups.map((g) => g.center));
   });
 
   it("逐格下限與互補差分：任一群格 seen < k 或餘數落在 1..k-1 即整列抑制；代表性陳述 nSeen < k 移除", () => {
