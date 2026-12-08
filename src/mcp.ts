@@ -1,6 +1,7 @@
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { invalidateConversationPublicCache } from "./cache";
+import { resolveVoteShardCount, shardIndexForPid, voteShardName } from "./ai-budget";
+import { canonicalizeLocale, invalidateConversationPublicCache } from "./cache";
 import type { Conversation, ConversationRegistryEntry, PublicInfo } from "./conversation";
 import type { VoteValue } from "./math/types";
 import { createConversationFromInput, getConversation } from "./service";
@@ -78,11 +79,12 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
         conversationId: conversationIdSchema,
         includeStatements: z.boolean().default(true),
         includeResults: z.boolean().default(true),
+        lang: z.string().max(32).optional(),
       }),
       annotations: readOnlyAnnotations,
     },
-    async ({ conversationId, includeStatements, includeResults }) => {
-      const details = await conversationDetails(env, conversationId, includeStatements, includeResults);
+    async ({ conversationId, includeStatements, includeResults, lang }) => {
+      const details = await conversationDetails(env, conversationId, includeStatements, includeResults, lang);
       return details ? toolResult(details) : toolError("conversation not found");
     },
   );
@@ -98,7 +100,8 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
     async ({ conversationId, pid }) => {
       const stub = await getConversation(env, conversationId);
       if (!stub) return toolError("conversation not found");
-      return toolResult(await stub.getResults(pid ?? null, Date.now()));
+      const results = await stub.getResults(pid ?? null, Date.now());
+      return results ? toolResult(results) : toolError("conversation not found");
     },
   );
 
@@ -116,6 +119,10 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
         autoApprove: z.boolean().default(true),
         allowSubmissions: z.boolean().default(true),
         openData: z.boolean().default(false),
+        originalLang: z.string().max(32).optional(),
+        titleTranslations: z.record(z.string(), z.string()).optional(),
+        descriptionTranslations: z.record(z.string(), z.string()).optional(),
+        seedTranslations: z.record(z.string(), z.array(z.string())).optional(),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
@@ -137,7 +144,9 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
     },
     async ({ conversationId, pid }) => {
       const stub = await getConversation(env, conversationId);
-      return stub ? toolResult(await stub.nextStatement(pid, Date.now())) : toolError("conversation not found");
+      if (!stub) return toolError("conversation not found");
+      const next = await stub.nextStatement(pid, Date.now());
+      return next ? toolResult(next) : toolError("conversation not found");
     },
   );
 
@@ -157,7 +166,28 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
     async ({ conversationId, pid, statementId, value }) => {
       const stub = await getConversation(env, conversationId);
       if (!stub) return toolError("conversation not found");
-      const result = await stub.castVote(pid, statementId, value as VoteValue, Date.now());
+      const now = Date.now();
+      const shardNs = env.VOTE_SHARD;
+      if (shardNs && typeof (stub as { getHotMetadata?: unknown }).getHotMetadata === "function") {
+        const meta = await stub.getHotMetadata(now);
+        if (!meta) return toolError("conversation not found");
+        if (meta.status !== "open") return toolError("conversation closed");
+        if (!meta.approvedSids.includes(statementId)) return toolError("statement not available");
+        const shardCount = meta.shardCount || resolveVoteShardCount(env.VOTE_SHARD_COUNT);
+        const shardId = shardIndexForPid(pid, shardCount);
+        const shardRes = await shardNs.getByName(voteShardName(conversationId, shardId)).castVote({
+          conversationId,
+          shardId,
+          pid,
+          sid: statementId,
+          value: value as VoteValue,
+          now,
+          skipNext: false,
+        });
+        const nextRes = await stub.pickNextWithVotedSids(pid, shardRes.votedSids ?? []);
+        return nextRes ? toolResult(nextRes) : toolError("conversation not found");
+      }
+      const result = await stub.castVote(pid, statementId, value as VoteValue, now);
       return result.ok ? toolResult(result) : toolError(result.error);
     },
   );
@@ -239,7 +269,16 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
       if (!stub) return toolError("conversation not found");
       const result = await stub.moderateStatement(adminToken ?? "", statementId, action, access.globalAdmin);
       if (result.ok && access.origin) {
-        await invalidateConversationPublicCache(access.origin, conversationId);
+        await invalidateConversationPublicCache(
+          access.origin,
+          conversationId,
+          result.langs
+            ? {
+                langs: result.langs,
+                translatedPairs: (result.translatedLangs ?? []).map((lang) => ({ sid: statementId, lang })),
+              }
+            : undefined,
+        );
       }
       return result.ok ? toolResult(result) : toolError(result.error);
     },
@@ -262,7 +301,11 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
       if (!stub) return toolError("conversation not found");
       const result = await stub.addSeedStatement(adminToken ?? "", text, Date.now(), access.globalAdmin);
       if (result.ok && access.origin) {
-        await invalidateConversationPublicCache(access.origin, conversationId);
+        await invalidateConversationPublicCache(
+          access.origin,
+          conversationId,
+          result.langs ? { langs: result.langs } : undefined,
+        );
       }
       return result.ok ? toolResult(result) : toolError(result.error);
     },
@@ -472,12 +515,19 @@ async function listConversations(
   return { conversations: live.filter((item): item is ConversationRegistryEntry => item !== null), total: page.total, nextCursor: page.nextCursor };
 }
 
-async function conversationDetails(env: Env, conversationId: string, includeStatements: boolean, includeResults: boolean) {
+async function conversationDetails(
+  env: Env,
+  conversationId: string,
+  includeStatements: boolean,
+  includeResults: boolean,
+  lang?: string,
+) {
   const stub = await getConversation(env, conversationId);
   if (!stub) return null;
+  const resolvedLang = canonicalizeLocale(lang);
   const [info, statements, results] = await Promise.all([
-    stub.publicInfo(),
-    includeStatements ? stub.publicStatements() : Promise.resolve(undefined),
+    stub.publicInfo(resolvedLang),
+    includeStatements ? stub.publicStatements(resolvedLang) : Promise.resolve(undefined),
     includeResults ? stub.getResults(null, Date.now()) : Promise.resolve(undefined),
   ]);
   return { info, ...(statements ? { statements: statements.statements } : {}), ...(results ? { results } : {}) };

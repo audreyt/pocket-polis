@@ -679,7 +679,7 @@ describe("Async Queue & 24小時預算快取生命週期", () => {
     expect(data.status).toBe("unavailable");
   });
 
-  it.each([undefined, 2])("舊版 mathCache（schemaVersion: %s）立即重算，持久化 schemaVersion: 3 與 group statementStats", async (schemaVersion) => {
+  it.each([undefined, 2, 3])("舊版 mathCache（schemaVersion: %s）立即重算，持久化 schemaVersion: 4 與 group statementStats 且不存 pidPoints", async (schemaVersion) => {
     const sqlStorage = new MockSqlStorage();
     sqlStorage.statements = [
       { sid: 1, text: "s1", status: "approved" },
@@ -743,11 +743,12 @@ describe("Async Queue & 24小時預算快取生命週期", () => {
     expect(results?.result.groups[0].statementStats).toBeDefined();
     expect(results?.result.groups[0].statementStats.length).toBeGreaterThan(0);
 
-    // 驗證 SQLite meta 中實際持久化了 schemaVersion: 3 的結構
+    // 驗證 SQLite meta 中實際持久化了 schemaVersion: 4 的結構且不存 pidPoints（防止 SQLITE_TOOBIG）
     const storedRaw = sqlStorage.exec("SELECT value FROM meta WHERE key = ?", "mathCache").one()?.value;
     expect(storedRaw).toBeDefined();
     const storedCache = JSON.parse(storedRaw!);
-    expect(storedCache.schemaVersion).toBe(3);
+    expect(storedCache.schemaVersion).toBe(4);
+    expect(storedCache.pidPoints).toBeUndefined();
     expect(storedCache.publicResult.groups.every((g: any) => Array.isArray(g.statementStats) && g.statementStats.length > 0)).toBe(true);
   });
 
@@ -1616,5 +1617,40 @@ describe("Workers Cache 策略與標頭排除矩陣", () => {
       expect(cachePutSpy).not.toHaveBeenCalled();
       expect(stubMock.publicInfo).toHaveBeenCalled();
     }
+  });
+
+  it("公開多語系路徑正規化保留 canonical ?lang=，但去除任意雜訊參數", async () => {
+    const stubMock = {
+      publicInfo: vi.fn().mockResolvedValue({ id: "testconv01", title: "Title" }),
+      publicStatements: vi.fn().mockResolvedValue({ statements: [], title: "T", description: "D", lang: "ar", availableLanguages: ["en", "ar"] }),
+      translateStatement: vi.fn().mockResolvedValue({
+        ok: true,
+        result: { sid: 1, lang: "es", text: "Hola", originalText: "Hello", originalLang: "en", translated: true, cached: true },
+      }),
+    };
+    const envMock = {
+      CONVERSATION: { getByName: vi.fn().mockReturnValue(stubMock) },
+    } as any;
+    const ctx = { waitUntil: (p: Promise<unknown>) => p } as any;
+
+    await worker.fetch(new Request("https://example.com/api/conversations/testconv01?lang=zh&utm_source=x"), envMock, ctx);
+    expect((cacheMatchSpy.mock.calls[0][0] as Request).url).toBe(
+      "https://example.com/api/conversations/testconv01?lang=zh-TW",
+    );
+    expect(stubMock.publicInfo).toHaveBeenCalledWith("zh-TW");
+
+    cacheMatchSpy.mockClear();
+    await worker.fetch(new Request("https://example.com/api/conversations/testconv01/statements-public?lang=ar&foo=bar"), envMock, ctx);
+    expect((cacheMatchSpy.mock.calls[0][0] as Request).url).toBe(
+      "https://example.com/api/conversations/testconv01/statements-public?lang=ar",
+    );
+    expect(stubMock.publicStatements).toHaveBeenCalledWith("ar");
+
+    cacheMatchSpy.mockClear();
+    await worker.fetch(new Request("https://example.com/api/conversations/testconv01/translate?sid=1&lang=es-419&noise=1"), envMock, ctx);
+    expect((cacheMatchSpy.mock.calls[0][0] as Request).url).toBe(
+      "https://example.com/api/conversations/testconv01/translate?sid=1&lang=es",
+    );
+    expect(stubMock.translateStatement).toHaveBeenCalledWith(1, "es", expect.any(Number));
   });
 });

@@ -51,4 +51,20 @@ describe("MCP authorization and surface", () => {
       "https://example.test/api/conversations/conv123456/statements-public",
     ]);
   });
+
+  it("invalidates canonical localized public cache variants when langs/sids provided", async () => {
+    const deleteEntry = vi.fn().mockResolvedValue(true);
+    vi.stubGlobal("caches", { default: { delete: deleteEntry } });
+
+    await invalidateConversationPublicCache("https://example.test", "conv123456", {
+      langs: ["zh", "ar"],
+      sids: [7],
+    });
+
+    const urls = deleteEntry.mock.calls.map(([request]) => (request as Request).url);
+    expect(urls).toContain("https://example.test/api/conversations/conv123456?lang=zh-TW");
+    expect(urls).toContain("https://example.test/api/conversations/conv123456/statements-public?lang=ar");
+    expect(urls).toContain("https://example.test/api/conversations/conv123456/translate?sid=7&lang=zh-TW");
+    expect(urls).toContain("https://example.test/api/conversations/conv123456/translate?sid=7&lang=ar");
+  });
 });

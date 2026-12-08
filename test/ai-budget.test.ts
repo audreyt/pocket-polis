@@ -1,12 +1,15 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import {
+  AI_ATTEMPT_WINDOW_MS,
   CATEGORIZE_BATCH_PROMPT_MAX_BYTES,
   CATEGORIZE_BATCH_SIZE,
   CATEGORIZE_MAX_OUTPUT_TOKENS,
   CHAT_TEMPLATE_OVERHEAD_TOKENS,
+  DEFAULT_VOTE_SHARD_COUNT,
   DISCOVER_MAX_OUTPUT_TOKENS,
   DISCOVERY_PROMPT_MAX_BYTES,
+  fnv1a,
   formatStatementsUtf8,
   GENERATION_NEURON_CEILING,
   inputTokenUpperBound,
@@ -19,11 +22,16 @@ import {
   neuronsForPrompts,
   QUEUE_MAX_RETRIES,
   QUEUE_OPS_UPPER_BOUND_ONE_REVISION,
+  resolveDailyNeuronCeiling,
+  resolveSynthesisCooldownMs,
+  resolveVoteShardCount,
+  shardIndexForPid,
   SYNTHESIS_MAX_OUTPUT_TOKENS,
   SYNTHESIS_PROMPT_MAX_BYTES,
   synthesisPhaseHoldNeurons,
   truncateUtf8,
   utf8ByteLength,
+  voteShardName,
 } from "../src/ai-budget";
 import { computeMath } from "../src/math/pipeline";
 import type { VoteRow } from "../src/math/types";
@@ -402,5 +410,28 @@ describe("official neuron formula constants", () => {
     expect(firstPass).toBeLessThan(GENERATION_NEURON_CEILING);
     expect(GENERATION_NEURON_CEILING - firstPass).toBeGreaterThan(categorize);
     expect(GENERATION_NEURON_CEILING - firstPass).toBeLessThan(3 * categorize);
+  });
+});
+
+describe("configurable scaling & budget env resolvers", () => {
+  it("preserves 9000 / 24h / 16 defaults and accepts valid positive overrides", () => {
+    expect(resolveDailyNeuronCeiling(undefined)).toBe(GENERATION_NEURON_CEILING);
+    expect(resolveDailyNeuronCeiling("invalid")).toBe(GENERATION_NEURON_CEILING);
+    expect(resolveDailyNeuronCeiling("-10")).toBe(GENERATION_NEURON_CEILING);
+    expect(resolveDailyNeuronCeiling("25000")).toBe(25000);
+
+    expect(resolveSynthesisCooldownMs(undefined)).toBe(AI_ATTEMPT_WINDOW_MS);
+    expect(resolveSynthesisCooldownMs("bad")).toBe(AI_ATTEMPT_WINDOW_MS);
+    expect(resolveSynthesisCooldownMs("0")).toBe(0);
+    expect(resolveSynthesisCooldownMs("3600000")).toBe(3_600_000);
+
+    expect(resolveVoteShardCount(undefined)).toBe(DEFAULT_VOTE_SHARD_COUNT);
+    expect(resolveVoteShardCount("0")).toBe(DEFAULT_VOTE_SHARD_COUNT);
+    expect(resolveVoteShardCount("100")).toBe(DEFAULT_VOTE_SHARD_COUNT);
+    expect(resolveVoteShardCount("32")).toBe(32);
+
+    expect(fnv1a("test-pid")).toBe(fnv1a("test-pid"));
+    expect(shardIndexForPid("test-pid", 16)).toBe(shardIndexForPid("test-pid", 16));
+    expect(voteShardName("conv123456", 3)).toBe("shard:conv123456:3");
   });
 });

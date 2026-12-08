@@ -3,8 +3,10 @@ import {
   csvEscape,
   csvQuote,
   formatCommentsCsv,
+  formatVotesCsvRows,
   moderatedFlag,
   POLIS_COMMENTS_HEADER,
+  POLIS_VOTES_HEADER,
   polisDatetime,
 } from "../src/export";
 
@@ -67,5 +69,18 @@ describe("polis comments.csv", () => {
     expect(csvEscape("a,b")).toBe('"a,b"');
     expect(csvEscape('say "hi"')).toBe('"say ""hi"""');
     expect(csvEscape("line\nbreak")).toBe('"line\nbreak"');
+  });
+
+  it("formatVotesCsvRows formats chunked streaming vote rows cleanly", () => {
+    expect(POLIS_VOTES_HEADER).toBe("participant,statement_id,vote,updated_at");
+    expect(formatVotesCsvRows([])).toBe("");
+    const chunk = formatVotesCsvRows([
+      { participantLabel: "p1", sid: 2, value: 1, updatedAt: Date.UTC(2026, 11, 10, 15, 0, 0) },
+      { participantLabel: "p1", sid: 3, value: -1, updatedAt: Date.UTC(2026, 11, 10, 15, 0, 5) },
+    ]);
+    expect(chunk).toBe(
+      "p1,2,1,2026-12-10T15:00:00.000Z\n" +
+        "p1,3,-1,2026-12-10T15:00:05.000Z\n",
+    );
   });
 });

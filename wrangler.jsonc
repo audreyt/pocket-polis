@@ -5,6 +5,9 @@
   "name": "polis-serverless",
   "main": "src/index.ts",
   "compatibility_date": "2026-09-01",
+  "limits": {
+    "cpu_ms": 30000
+  },
   "workers_dev": true,
   "preview_urls": true,
   "assets": {
@@ -21,6 +24,10 @@
       {
         "name": "NEURON_COORDINATOR",
         "class_name": "NeuronCoordinator"
+      },
+      {
+        "name": "VOTE_SHARD",
+        "class_name": "VoteShard"
       }
     ]
   },
@@ -51,6 +58,10 @@
     {
       "tag": "v2",
       "new_sqlite_classes": ["NeuronCoordinator"]
+    },
+    {
+      "tag": "v3",
+      "new_sqlite_classes": ["VoteShard"]
     }
   ],
   "observability": {
@@ -65,6 +76,9 @@
   "env": {
     "production": {
       "name": "polis-serverless-production",
+      "limits": {
+        "cpu_ms": 30000
+      },
       "durable_objects": {
         "bindings": [
           {
@@ -74,6 +88,10 @@
           {
             "name": "NEURON_COORDINATOR",
             "class_name": "NeuronCoordinator"
+          },
+          {
+            "name": "VOTE_SHARD",
+            "class_name": "VoteShard"
           }
         ]
       },

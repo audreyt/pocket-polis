@@ -1,16 +1,35 @@
-import type { Conversation, ConversationSettings } from "./conversation";
+import type { Conversation, ConversationSettings, HotConversationMeta } from "./conversation";
 import type { VoteValue } from "./math/types";
 import { createMcpHandler } from "agents/mcp/server";
-import { invalidateConversationPublicCache } from "./cache";
+import { resolveVoteShardCount } from "./ai-budget";
+import { canonicalizeLocale, invalidateConversationPublicCache } from "./cache";
+import { formatVotesCsvRows, POLIS_VOTES_HEADER } from "./export";
 import { createPocketPolisMcpServer, isGlobalMcpAdmin } from "./mcp";
 import { createConversationFromInput, randomId, sha256Hex } from "./service";
+import { shardIndexForPid, voteShardName } from "./vote-shard";
 
 export { Conversation } from "./conversation";
 export { NeuronCoordinator } from "./neuron-coordinator";
+export { VoteShard } from "./vote-shard";
 
 const CONVERSATION_ID_PATTERN = /^[a-z0-9]{10}$/;
 const PID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_BODY_BYTES = 16 * 1024;
+const MAX_LARGE_BODY_BYTES = 1024 * 1024;
+const HOT_META_TTL_MS = 5_000;
+const HOT_META_MAX_ENTRIES = 500;
+const EXPORT_STREAM_PAGE_SIZE = 2_000;
+
+interface CachedHotMetaEntry {
+  expiresAt: number;
+  meta: (Omit<HotConversationMeta, "approvedSids"> & { approvedSids: Set<number> }) | null;
+}
+
+const hotMetaCache = new Map<string, CachedHotMetaEntry>();
+
+export function clearHotMetaCache(): void {
+  hotMetaCache.clear();
+}
 
 export interface SensemakingQueueMessage {
   conversationId: string;
@@ -55,6 +74,26 @@ export default {
 
 // ---- Workers Cache Wrapper ----
 
+function buildPublicCacheRequest(url: URL): Request {
+  if (/^\/api\/conversations\/[a-z0-9]{10}(\/statements-public)?$/.test(url.pathname)) {
+    const lang = canonicalizeLocale(url.searchParams.get("lang"));
+    const target = lang
+      ? `${url.origin}${url.pathname}?lang=${encodeURIComponent(lang)}`
+      : `${url.origin}${url.pathname}`;
+    return new Request(target, { method: "GET" });
+  }
+  if (/^\/api\/conversations\/[a-z0-9]{10}\/translate$/.test(url.pathname)) {
+    const sid = url.searchParams.get("sid") ?? "";
+    const lang = canonicalizeLocale(url.searchParams.get("lang")) ?? "";
+    return new Request(
+      `${url.origin}${url.pathname}?sid=${encodeURIComponent(sid)}&lang=${encodeURIComponent(lang)}`,
+      { method: "GET" },
+    );
+  }
+  // 正則化快取鍵值：其餘公開路徑（如 /synthesis、/results、頁面）均不依賴 query 參數，移除全部查詢字串
+  return new Request(url.origin + url.pathname, { method: "GET" });
+}
+
 async function handleFetchWithCache(
   request: Request,
   env: Env,
@@ -78,9 +117,7 @@ async function handleFetchWithCache(
     isGet && !hasAuth && !hasPid && !hasBypassHeader && isPublicCacheablePath(url.pathname);
 
   const cache = typeof caches !== "undefined" && caches.default ? caches.default : null;
-
-  // 正則化快取鍵值：所有允許之公開路徑均不依賴 query 參數，正則化移除所有查詢字串，防止邊緣快取分裂
-  const cacheKey = new Request(url.origin + url.pathname, { method: "GET" });
+  const cacheKey = buildPublicCacheRequest(url);
 
   if (isCacheableCandidate && cache) {
     try {
@@ -150,9 +187,9 @@ async function handleRequest(
     if (!match) return jsonError("not found", 404);
     const conversationId = match[1]!;
     const subPath = match[2] ?? "/";
+    if (!CONVERSATION_ID_PATTERN.test(conversationId)) return jsonError("not found", 404);
     const stub = env.CONVERSATION.getByName(`conv:${conversationId}`);
-    if (!(await stub.isConversation())) return jsonError("conversation not found", 404);
-    return handleConversationApi(request, url, env, ctx, stub, subPath, conversationId);
+    return handleConversationApi(request, url, env, stub, subPath, conversationId);
   } catch (error) {
     console.error("unhandled", error instanceof Error ? error.stack : error);
     // 免費額度觸頂（每日 00:00 UTC 重置）：給人話，不要 internal error
@@ -224,7 +261,8 @@ async function rewritePageMeta(response: Response, env: Env, url: URL): Promise<
   if (conversationPage) {
     try {
       const stub = env.CONVERSATION.getByName(`conv:${conversationPage[2]}`);
-      const info = await stub.publicInfo();
+      const lang = canonicalizeLocale(url.searchParams.get("lang"));
+      const info = await stub.publicInfo(lang);
       if (info) {
         const title = `${info.title} — Pocket Polis`;
         const description = (info.description || "").trim().slice(0, 160) || title;
@@ -266,10 +304,39 @@ function withSecurityHeaders(response: Response): Response {
   return new Response(response.body, { status: response.status, headers });
 }
 
+// ---- isolate metadata cache ----
+
+async function getHotMetadataCached(
+  stub: DurableObjectStub<Conversation>,
+  conversationId: string,
+  now: number,
+): Promise<CachedHotMetaEntry["meta"]> {
+  const cached = hotMetaCache.get(conversationId);
+  if (cached && now < cached.expiresAt) {
+    return cached.meta;
+  }
+  const raw = await stub.getHotMetadata(now);
+  const meta = raw
+    ? {
+        ...raw,
+        approvedSids: new Set<number>(raw.approvedSids),
+      }
+    : null;
+  if (hotMetaCache.size >= HOT_META_MAX_ENTRIES) {
+    const firstKey = hotMetaCache.keys().next().value;
+    if (firstKey !== undefined) hotMetaCache.delete(firstKey);
+  }
+  hotMetaCache.set(conversationId, {
+    expiresAt: now + HOT_META_TTL_MS,
+    meta,
+  });
+  return meta;
+}
+
 // ---- conversation lifecycle ----
 
 async function createConversation(request: Request, env: Env): Promise<Response> {
-  const body = await readJson(request);
+  const body = await readJson(request, MAX_LARGE_BODY_BYTES);
   const result = await createConversationFromInput(env, body);
   return result.ok
     ? json(result.value, 201, { "Cache-Control": "no-store" })
@@ -282,23 +349,27 @@ async function handleConversationApi(
   request: Request,
   url: URL,
   env: Env,
-  ctx: ExecutionContext,
   stub: DurableObjectStub<Conversation>,
   subPath: string,
   conversationId: string,
 ): Promise<Response> {
   const now = Date.now();
+  const requestedLang = canonicalizeLocale(url.searchParams.get("lang"));
 
   if (subPath === "/" && request.method === "GET") {
-    return json(await stub.publicInfo(), 200, {
-      "Cache-Control": "public, max-age=10, s-maxage=10",
+    const info = await stub.publicInfo(requestedLang);
+    if (!info) return jsonError("conversation not found", 404);
+    return json(info, 200, {
+      "Cache-Control": "public, max-age=10, s-maxage=10, stale-while-revalidate=60",
     });
   }
 
   if (subPath === "/next" && request.method === "GET") {
     const pid = requirePid(url.searchParams.get("pid"));
     if (!pid) return jsonError("valid pid query param required", 400);
-    return json(await stub.nextStatement(pid, now), 200, {
+    const next = await stub.nextStatement(pid, now);
+    if (!next) return jsonError("conversation not found", 404);
+    return json(next, 200, {
       "Cache-Control": "no-store, no-cache, must-revalidate",
     });
   }
@@ -313,10 +384,44 @@ async function handleConversationApi(
     if (body.value !== 1 && body.value !== -1 && body.value !== 0) {
       return jsonError("value must be 1 (agree), -1 (disagree) or 0 (pass)", 400);
     }
-    const result = await stub.castVote(pid, sid, body.value as VoteValue, now);
-    return result.ok
-      ? json(result, 200, { "Cache-Control": "no-store" })
-      : jsonError(result.error, 400);
+    const value = body.value as VoteValue;
+    const skipNext = body.skipNext === true;
+
+    const shardNs = env.VOTE_SHARD;
+    const supportsHotMeta = typeof (stub as { getHotMetadata?: unknown }).getHotMetadata === "function";
+    if (shardNs && supportsHotMeta) {
+      const hotMeta = await getHotMetadataCached(stub, conversationId, now);
+      if (!hotMeta) return jsonError("conversation not found", 404);
+      if (hotMeta.status !== "open") return jsonError("conversation closed", 400);
+      if (!hotMeta.approvedSids.has(sid)) return jsonError("statement not available", 400);
+
+      const shardCount = hotMeta.shardCount || resolveVoteShardCount(env.VOTE_SHARD_COUNT);
+      const shardId = shardIndexForPid(pid, shardCount);
+      const shardStub = shardNs.getByName(voteShardName(conversationId, shardId));
+      const shardRes = await shardStub.castVote({
+        conversationId,
+        shardId,
+        pid,
+        sid,
+        value,
+        now,
+        skipNext,
+      });
+
+      if (skipNext) {
+        return json({ ok: true, sharded: true }, 200, { "Cache-Control": "no-store" });
+      }
+
+      const nextRes = await stub.pickNextWithVotedSids(pid, shardRes.votedSids ?? []);
+      if (!nextRes) return jsonError("conversation not found", 404);
+      return json(nextRes, 200, { "Cache-Control": "no-store" });
+    }
+
+    const result = await stub.castVote(pid, sid, value, now);
+    if (!result.ok) {
+      return jsonError(result.error, result.error === "not found" ? 404 : 400);
+    }
+    return json(result, 200, { "Cache-Control": "no-store" });
   }
 
   if (subPath === "/statements" && request.method === "POST") {
@@ -325,16 +430,51 @@ async function handleConversationApi(
     const pid = requirePid(body.pid);
     if (!pid) return jsonError("valid pid required", 400);
     if (typeof body.text !== "string") return jsonError("text required", 400);
-    const result = await stub.submitStatement(pid, body.text, now);
-    return result.ok
-      ? json(result, 200, { "Cache-Control": "no-store" })
-      : jsonError(result.error, 400);
+
+    let ipHash: string | null = null;
+    const clientIp = request.headers.get("CF-Connecting-IP");
+    const supportsHotMeta = typeof (stub as { getHotMetadata?: unknown }).getHotMetadata === "function";
+    if (clientIp && supportsHotMeta) {
+      const hotMeta = await getHotMetadataCached(stub, conversationId, now);
+      if (!hotMeta) return jsonError("conversation not found", 404);
+      ipHash = (await sha256Hex(`${hotMeta.dailySalt}:${clientIp}`)).slice(0, 32);
+    }
+
+    const langHint = typeof body.lang === "string" ? body.lang : null;
+    const result = await stub.submitStatement(pid, body.text, now, ipHash, langHint);
+    if (!result.ok) {
+      const status = result.status ?? (result.error === "not found" ? 404 : 400);
+      return json(
+        { error: result.error, ...(result.code ? { code: result.code } : {}) },
+        status,
+        { "Cache-Control": "no-store, no-cache, must-revalidate" },
+      );
+    }
+    if (result.status === "approved") {
+      hotMetaCache.delete(conversationId);
+      await invalidateConversationPublicCache(url.origin, conversationId);
+    }
+    return json(result, 200, { "Cache-Control": "no-store" });
   }
 
   if (subPath === "/statements-public" && request.method === "GET") {
-    return json(await stub.publicStatements(), 200, {
-      "Cache-Control": "public, max-age=30, s-maxage=30",
+    const data = await stub.publicStatements(requestedLang);
+    if (!data) return jsonError("conversation not found", 404);
+    return json(data, 200, {
+      "Cache-Control": "public, max-age=30, s-maxage=30, stale-while-revalidate=60",
     });
+  }
+
+  if (subPath === "/translate" && request.method === "GET") {
+    const sid = Number(url.searchParams.get("sid"));
+    if (!Number.isInteger(sid) || sid <= 0) return jsonError("valid sid query param required", 400);
+    if (!requestedLang) return jsonError("valid lang query param required", 400);
+    const res = await stub.translateStatement(sid, requestedLang, now);
+    if (!res.ok) return jsonError(res.error, res.status);
+    const cacheControl = res.fallback
+      ? "public, max-age=60, s-maxage=60"
+      : "public, max-age=86400, s-maxage=86400";
+    return json(res.result, 200, { "Cache-Control": cacheControl });
   }
 
   if (subPath === "/results" && request.method === "GET") {
@@ -343,47 +483,23 @@ async function handleConversationApi(
     const results = await stub.getResults(pid, now);
     if (!results) return jsonError("not found", 404);
 
-    // 有 pid（個人化坐標）一律 no-store；匿名統計則給予 15s 快取
+    // 有 pid（個人化坐標）一律 no-store；匿名統計則給予 15s + SWR 60s 邊緣快取
     const cacheControl = pid
       ? "no-store, no-cache, must-revalidate"
-      : "public, max-age=15, s-maxage=15";
+      : "public, max-age=15, s-maxage=15, stale-while-revalidate=60";
     return json(results, 200, { "Cache-Control": cacheControl });
   }
 
   if (subPath === "/synthesis" && request.method === "GET") {
     const checkResult = await stub.checkOrStartSynthesis(conversationId, now);
-
-    // 若需要非同步生成且佇列已配置，await 確保傳輸成功，失敗則立即回復 pending 狀態
-    if (checkResult.needsEnqueue) {
-      if (!env.SENSEMAKING_QUEUE) {
-        console.error("SENSEMAKING_QUEUE binding is not configured");
-        await stub.markSensemakingEnqueueFailed(
-          checkResult.needsEnqueue.jobId,
-          now,
-          "AI synthesis is temporarily unavailable.",
-        );
-        const fallback = await stub.checkOrStartSynthesis(conversationId, now);
-        return json(fallback.response, 200, {
-          "Cache-Control": "no-store, no-cache, must-revalidate",
-        });
-      }
-      try {
-        await env.SENSEMAKING_QUEUE.send(checkResult.needsEnqueue);
-      } catch (enqueueError) {
-        console.error("Queue enqueue error:", enqueueError);
-        await stub.markSensemakingEnqueueFailed(
-          checkResult.needsEnqueue.jobId,
-          now,
-          "AI synthesis is temporarily unavailable.",
-        );
-        const fallback = await stub.checkOrStartSynthesis(conversationId, now);
-        return json(fallback.response, 200, {
-          "Cache-Control": "no-store, no-cache, must-revalidate",
-        });
-      }
+    if (
+      checkResult.response.status === "unavailable" &&
+      checkResult.response.reason === "Conversation not found"
+    ) {
+      return jsonError("conversation not found", 404);
     }
 
-    const response = checkResult.response;
+    const response = await handleSynthesisEnqueue(env, stub, conversationId, now, checkResult);
     let cacheControl = "no-store, no-cache, must-revalidate";
 
     if (response.status === "ready") {
@@ -403,19 +519,26 @@ async function handleConversationApi(
   // pol.is 相容的 comments.csv（Sensemaker 等工具可直接讀取）
   if (subPath === "/export/comments.csv" && request.method === "GET") {
     const csv = await stub.exportCommentsCsv(bearerToken(request, url));
-    if (csv === null) return jsonError("unauthorized (data export is not public for this conversation)", 403);
+    if (csv === null) return exportUnauthorizedOrNotFound(stub);
     return csvResponse(csv, "comments.csv");
   }
 
   if (subPath === "/export/statements.csv" && request.method === "GET") {
     const csv = await stub.exportStatementsCsv(bearerToken(request, url));
-    if (csv === null) return jsonError("unauthorized (data export is not public for this conversation)", 403);
+    if (csv === null) return exportUnauthorizedOrNotFound(stub);
     return csvResponse(csv, "statements.csv");
   }
 
   if (subPath === "/export/votes.csv" && request.method === "GET") {
-    const csv = await stub.exportVotesCsv(bearerToken(request, url));
-    if (csv === null) return jsonError("unauthorized (data export is not public for this conversation)", 403);
+    const token = bearerToken(request, url);
+    const supportsStreaming = typeof (stub as { prepareVotesExport?: unknown }).prepareVotesExport === "function";
+    if (supportsStreaming) {
+      const prep = await stub.prepareVotesExport(token);
+      if (!prep) return exportUnauthorizedOrNotFound(stub);
+      return streamVotesCsvResponse(env, stub, conversationId, prep);
+    }
+    const csv = await stub.exportVotesCsv(token);
+    if (csv === null) return exportUnauthorizedOrNotFound(stub);
     return csvResponse(csv, "votes.csv");
   }
 
@@ -425,8 +548,30 @@ async function handleConversationApi(
     const token = bearerToken(request, url);
     if (!token) return jsonError("unauthorized", 401);
     const overview = await stub.adminOverview(token);
-    if ("error" in overview) return jsonError(overview.error, 401);
+    if ("error" in overview) {
+      return jsonError(overview.error, overview.error === "not found" ? 404 : 401);
+    }
     return json(overview, 200, { "Cache-Control": "no-store, no-cache, must-revalidate" });
+  }
+
+  if (subPath === "/admin/statements/bulk" && request.method === "POST") {
+    const token = bearerToken(request, url);
+    if (!token) return jsonError("unauthorized", 401);
+    const body = await readJson(request, MAX_LARGE_BODY_BYTES);
+    if (!isRecord(body) || !Array.isArray(body.actions)) {
+      return jsonError("actions array required", 400);
+    }
+    const result = await stub.bulkModerateStatements(
+      token,
+      body.actions as Array<{ sid: number; action: "approve" | "reject" }>,
+    );
+    if (result.ok) {
+      hotMetaCache.delete(conversationId);
+      await invalidateConversationPublicCache(url.origin, conversationId, { langs: result.langs });
+    }
+    return result.ok
+      ? json(result, 200, { "Cache-Control": "no-store" })
+      : jsonError(result.error, result.error === "unauthorized" ? 401 : result.error === "not found" ? 404 : 400);
   }
 
   const moderate = subPath.match(/^\/admin\/statements\/(\d+)$/);
@@ -437,15 +582,20 @@ async function handleConversationApi(
     if (!isRecord(body) || (body.action !== "approve" && body.action !== "reject")) {
       return jsonError("action must be approve or reject", 400);
     }
-    const result = await stub.moderateStatement(token, Number(moderate[1]), body.action);
+    const sid = Number(moderate[1]);
+    const result = await stub.moderateStatement(token, sid, body.action);
     if (result.ok) {
-      // 審核變更會使舊綜整引用已被撤銷的陈述；除了 DO 內已清除 synthesis 外，
+      hotMetaCache.delete(conversationId);
+      // 審核變更會使舊綜整引用已被撤銷的陳述；除了 DO 內已清除 synthesis 外，
       // 亦需清除 Workers Cache 中殘留的 /synthesis（300s）與關聯公開資料，避免 stale 持續公開
-      await invalidateConversationPublicCache(url.origin, conversationId);
+      await invalidateConversationPublicCache(url.origin, conversationId, {
+        langs: result.langs,
+        translatedPairs: (result.translatedLangs ?? []).map((lang) => ({ sid, lang })),
+      });
     }
     return result.ok
       ? json(result, 200, { "Cache-Control": "no-store" })
-      : jsonError(result.error, result.error === "unauthorized" ? 401 : 400);
+      : jsonError(result.error, result.error === "unauthorized" ? 401 : result.error === "not found" ? 404 : 400);
   }
 
   if (subPath === "/admin/statements" && request.method === "POST") {
@@ -455,11 +605,12 @@ async function handleConversationApi(
     if (!isRecord(body) || typeof body.text !== "string") return jsonError("text required", 400);
     const result = await stub.addSeedStatement(token, body.text, now);
     if (result.ok) {
-      await invalidateConversationPublicCache(url.origin, conversationId);
+      hotMetaCache.delete(conversationId);
+      await invalidateConversationPublicCache(url.origin, conversationId, { langs: result.langs });
     }
     return result.ok
       ? json(result, 200, { "Cache-Control": "no-store" })
-      : jsonError(result.error, result.error === "unauthorized" ? 401 : 400);
+      : jsonError(result.error, result.error === "unauthorized" ? 401 : result.error === "not found" ? 404 : 400);
   }
 
   if (subPath === "/admin/settings" && request.method === "POST") {
@@ -468,12 +619,211 @@ async function handleConversationApi(
     const body = await readJson(request);
     if (!isRecord(body)) return jsonError("invalid body", 400);
     const result = await stub.updateSettings(token, body as Partial<ConversationSettings>);
+    if (result.ok) {
+      hotMetaCache.delete(conversationId);
+      await invalidateConversationPublicCache(url.origin, conversationId);
+    }
     return result.ok
       ? json(result, 200, { "Cache-Control": "no-store" })
-      : jsonError(result.error, result.error === "unauthorized" ? 401 : 400);
+      : jsonError(result.error, result.error === "unauthorized" ? 401 : result.error === "not found" ? 404 : 400);
+  }
+
+  if (subPath === "/admin/translations" && request.method === "POST") {
+    const token = bearerToken(request, url);
+    if (!token) return jsonError("unauthorized", 401);
+    const body = await readJson(request, MAX_LARGE_BODY_BYTES);
+    if (!isRecord(body)) return jsonError("invalid body", 400);
+    const result = await stub.upsertTranslations(
+      token,
+      {
+        titleTranslations: isRecord(body.titleTranslations)
+          ? (body.titleTranslations as Record<string, string>)
+          : undefined,
+        descriptionTranslations: isRecord(body.descriptionTranslations)
+          ? (body.descriptionTranslations as Record<string, string>)
+          : undefined,
+        statementTranslations:
+          Array.isArray(body.statementTranslations) || isRecord(body.statementTranslations)
+            ? (body.statementTranslations as
+                | Record<string, Record<string, string>>
+                | Array<{ sid: number; lang: string; text: string }>)
+            : undefined,
+        seedTranslations: isRecord(body.seedTranslations)
+          ? (body.seedTranslations as Record<string, string[]>)
+          : undefined,
+      },
+      now,
+    );
+    if (result.ok) {
+      await invalidateConversationPublicCache(url.origin, conversationId, { langs: result.langs });
+    }
+    return result.ok
+      ? json(result, 200, { "Cache-Control": "no-store" })
+      : jsonError(result.error, result.error === "unauthorized" ? 401 : result.error === "not found" ? 404 : 400);
+  }
+
+  if (subPath === "/admin/synthesis/refresh" && request.method === "POST") {
+    const token = bearerToken(request, url);
+    if (!token) return jsonError("unauthorized", 401);
+    const refresh = await stub.forceSynthesisRefresh(token, conversationId, now);
+    if (!refresh.ok) {
+      return jsonError(
+        refresh.error,
+        refresh.error === "unauthorized" ? 401 : refresh.error === "not found" ? 404 : 400,
+      );
+    }
+    const response = await handleSynthesisEnqueue(env, stub, conversationId, now, refresh);
+    await invalidateConversationPublicCache(url.origin, conversationId);
+    return json({ ok: true, ...response }, 200, { "Cache-Control": "no-store" });
   }
 
   return jsonError("not found", 404);
+}
+
+// ---- streaming export ----
+
+function streamVotesCsvResponse(
+  env: Env,
+  stub: DurableObjectStub<Conversation>,
+  conversationId: string,
+  prep: { shardCount: number; activeShardIds: number[]; hasLocalVotes: boolean },
+): Response {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      try {
+        controller.enqueue(encoder.encode(POLIS_VOTES_HEADER + "\n"));
+        const pidSeq = new Map<string, number>();
+        let nextSeq = 1;
+        const labelFor = (pid: string): string => {
+          let seq = pidSeq.get(pid);
+          if (seq === undefined) {
+            seq = nextSeq++;
+            pidSeq.set(pid, seq);
+          }
+          return `p${seq}`;
+        };
+
+        if (prep.hasLocalVotes) {
+          let cursor = 0;
+          for (;;) {
+            const batch = await stub.dumpLocalVotesBatch(cursor, EXPORT_STREAM_PAGE_SIZE);
+            if (batch.votes.length > 0) {
+              controller.enqueue(
+                encoder.encode(
+                  formatVotesCsvRows(
+                    batch.votes.map((v) => ({
+                      participantLabel: labelFor(v.pid),
+                      sid: v.sid,
+                      value: v.value,
+                      updatedAt: v.updatedAt,
+                    })),
+                  ),
+                ),
+              );
+            }
+            if (batch.nextCursor === null) break;
+            cursor = batch.nextCursor;
+          }
+        }
+
+        const shardNs = env.VOTE_SHARD;
+        if (shardNs) {
+          for (const shardId of prep.activeShardIds) {
+            const shardStub = shardNs.getByName(voteShardName(conversationId, shardId));
+            let cursor = 0;
+            const shardBase = nextSeq - 1;
+            let maxShardSeq = 0;
+            for (;;) {
+              const batch = await shardStub.dumpVotesBatch(cursor, EXPORT_STREAM_PAGE_SIZE);
+              if (batch.votes.length > 0) {
+                controller.enqueue(
+                  encoder.encode(
+                    formatVotesCsvRows(
+                      batch.votes.map((v) => {
+                        if (!prep.hasLocalVotes && v.participantSeq > 0) {
+                          if (v.participantSeq > maxShardSeq) maxShardSeq = v.participantSeq;
+                          return {
+                            participantLabel: `p${shardBase + v.participantSeq}`,
+                            sid: v.sid,
+                            value: v.value,
+                            updatedAt: v.updatedAt,
+                          };
+                        }
+                        return {
+                          participantLabel: labelFor(v.pid),
+                          sid: v.sid,
+                          value: v.value,
+                          updatedAt: v.updatedAt,
+                        };
+                      }),
+                    ),
+                  ),
+                );
+              }
+              if (batch.nextCursor === null) break;
+              cursor = batch.nextCursor;
+            }
+            if (!prep.hasLocalVotes && maxShardSeq > 0) {
+              nextSeq = shardBase + maxShardSeq + 1;
+            }
+          }
+        }
+        controller.close();
+      } catch (err) {
+        controller.error(err);
+      }
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": 'attachment; filename="votes.csv"',
+      "Cache-Control": "no-store, no-cache, must-revalidate",
+    },
+  });
+}
+
+async function handleSynthesisEnqueue(
+  env: Env,
+  stub: DurableObjectStub<Conversation>,
+  conversationId: string,
+  now: number,
+  checkResult: Awaited<ReturnType<Conversation["checkOrStartSynthesis"]>>,
+) {
+  if (!checkResult.needsEnqueue) return checkResult.response;
+  if (!env.SENSEMAKING_QUEUE) {
+    console.error("SENSEMAKING_QUEUE binding is not configured");
+    await stub.markSensemakingEnqueueFailed(
+      checkResult.needsEnqueue.jobId,
+      now,
+      "AI synthesis is temporarily unavailable.",
+    );
+    const fallback = await stub.checkOrStartSynthesis(conversationId, now);
+    return fallback.response;
+  }
+  try {
+    await env.SENSEMAKING_QUEUE.send(checkResult.needsEnqueue);
+    return checkResult.response;
+  } catch (enqueueError) {
+    console.error("Queue enqueue error:", enqueueError);
+    await stub.markSensemakingEnqueueFailed(
+      checkResult.needsEnqueue.jobId,
+      now,
+      "AI synthesis is temporarily unavailable.",
+    );
+    const fallback = await stub.checkOrStartSynthesis(conversationId, now);
+    return fallback.response;
+  }
+}
+
+async function exportUnauthorizedOrNotFound(stub: DurableObjectStub<Conversation>): Promise<Response> {
+  if (typeof (stub as { publicInfo?: unknown }).publicInfo === "function") {
+    const info = await stub.publicInfo();
+    if (!info) return jsonError("conversation not found", 404);
+  }
+  return jsonError("unauthorized (data export is not public for this conversation)", 403);
 }
 
 // ---- helpers ----
@@ -490,9 +840,9 @@ function bearerToken(request: Request, url: URL): string | null {
   return q && /^[0-9a-f]{32}$/.test(q) ? q : null;
 }
 
-async function readJson(request: Request): Promise<unknown> {
+async function readJson(request: Request, maxBytes = MAX_BODY_BYTES): Promise<unknown> {
   const text = await request.text();
-  if (text.length > MAX_BODY_BYTES) return null;
+  if (text.length > maxBytes) return null;
   try {
     return JSON.parse(text);
   } catch {
@@ -527,7 +877,6 @@ function csvResponse(csv: string, filename: string): Response {
   });
 }
 
-
 function isPublicCacheablePath(pathname: string): boolean {
   if (
     pathname === "/" ||
@@ -543,9 +892,10 @@ function isPublicCacheablePath(pathname: string): boolean {
   if (pathname === "/api/health") {
     return true;
   }
-  if (/^\/api\/conversations\/[a-z0-9]{10}(\/(statements-public|results|synthesis))?$/.test(pathname)) {
+  if (/^\/api\/conversations\/[a-z0-9]{10}(\/(statements-public|results|synthesis|translate))?$/.test(pathname)) {
     return true;
   }
   return false;
 }
-export const _internal = { randomId, sha256Hex };
+
+export const _internal = { randomId, sha256Hex, clearHotMetaCache };

@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { GENERATION_NEURON_CEILING } from "./ai-budget";
+import { GENERATION_NEURON_CEILING, resolveDailyNeuronCeiling } from "./ai-budget";
 
 export const NEURON_COORDINATOR_INSTANCE = "app";
 const DAY_STATE_KEY = "day";
@@ -76,10 +76,11 @@ export class NeuronCoordinator extends DurableObject<Env> {
    */
   async reserve(globalNeurons: number): Promise<boolean> {
     const now = Date.now();
+    const ceiling = resolveDailyNeuronCeiling(this.env?.DAILY_NEURON_CEILING);
     return this.ctx.storage.transactionSync(() => {
       const rows = this.sql().exec(`SELECT value FROM meta WHERE key = ?`, DAY_STATE_KEY).toArray();
       const raw = rows.length > 0 ? (rows[0]!.value as string) : null;
-      const result = tryReserveDailyNeurons(raw, globalNeurons, now);
+      const result = tryReserveDailyNeurons(raw, globalNeurons, now, ceiling);
       if (!result.ok) return false;
       this.sql().exec(
         `INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,

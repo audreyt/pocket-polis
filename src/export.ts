@@ -60,6 +60,24 @@ export function formatCommentsCsv(rows: CommentRow[]): string {
   return [POLIS_COMMENTS_HEADER, ...lines].join("\n") + "\n";
 }
 
+export const POLIS_VOTES_HEADER = "participant,statement_id,vote,updated_at";
+
+export interface VoteExportRow {
+  participantLabel: string;
+  sid: number;
+  value: number;
+  updatedAt: number;
+}
+
+export function formatVotesCsvRows(rows: VoteExportRow[]): string {
+  if (rows.length === 0) return "";
+  return (
+    rows
+      .map((r) => `${r.participantLabel},${r.sid},${r.value},${new Date(r.updatedAt).toISOString()}`)
+      .join("\n") + "\n"
+  );
+}
+
 /** 一律加引號（pol.is comment-body 的寫法） */
 export function csvQuote(text: string): string {
   return `"${text.replaceAll('"', '""')}"`;

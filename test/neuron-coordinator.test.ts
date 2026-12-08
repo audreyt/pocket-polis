@@ -185,4 +185,17 @@ describe("NeuronCoordinator.reserve", () => {
     if (!pure.ok) return;
     expect(pure.next).toEqual({ utcDay: "2026-09-02", reserved: 50 });
   });
+
+  it("honors optional DAILY_NEURON_CEILING env override", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(noon);
+    const sql = new MockSqlStorage();
+    const coord = new NeuronCoordinator(
+      { storage: { sql, transactionSync: <T>(fn: () => T): T => fn() } },
+      { DAILY_NEURON_CEILING: "15000" } as Env,
+    );
+    expect(await coord.reserve(10000)).toBe(true);
+    expect(await coord.reserve(5000)).toBe(true);
+    expect(await coord.reserve(1)).toBe(false);
+  });
 });

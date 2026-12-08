@@ -22,9 +22,52 @@ export const FREE_NEURONS_PER_DAY = 10_000;
 export const GENERATION_NEURON_CEILING = 9_000;
 /** Per-conversation rolling window: at most one AI-backed generateSensemaking. */
 export const AI_ATTEMPT_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const DEFAULT_VOTE_SHARD_COUNT = 16;
+export const MAX_VOTE_SHARD_COUNT = 64;
 export const SYNTHESIS_AI_CLAIM_KEY = "synthesis_ai_claim";
 /** Conservative special-token / chat-template overhead (not content bytes). */
 export const CHAT_TEMPLATE_OVERHEAD_TOKENS = 256;
+
+export function resolveDailyNeuronCeiling(raw?: string): number {
+  if (typeof raw !== "string" || !raw.trim()) return GENERATION_NEURON_CEILING;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : GENERATION_NEURON_CEILING;
+}
+
+export function resolveSynthesisCooldownMs(raw?: string): number {
+  if (typeof raw !== "string" || !raw.trim()) return AI_ATTEMPT_WINDOW_MS;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : AI_ATTEMPT_WINDOW_MS;
+}
+
+export function resolveVoteShardCount(raw?: string): number {
+  if (typeof raw !== "string" || !raw.trim()) return DEFAULT_VOTE_SHARD_COUNT;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return DEFAULT_VOTE_SHARD_COUNT;
+  const n = Math.floor(parsed);
+  return n >= 1 && n <= MAX_VOTE_SHARD_COUNT ? n : DEFAULT_VOTE_SHARD_COUNT;
+}
+
+const FNV_OFFSET_BASIS = 0x811c9dc5;
+const FNV_PRIME = 0x01000193;
+
+/** 32-bit FNV-1a over the UTF-16 code units of `input`. */
+export function fnv1a(input: string): number {
+  let hash = FNV_OFFSET_BASIS;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, FNV_PRIME);
+  }
+  return hash >>> 0;
+}
+
+export function shardIndexForPid(pid: string, shardCount = DEFAULT_VOTE_SHARD_COUNT): number {
+  return fnv1a(pid) % Math.max(1, Math.floor(shardCount));
+}
+
+export function voteShardName(conversationId: string, shardId: number): string {
+  return `shard:${conversationId}:${shardId}`;
+}
 
 /** Smallest output ceilings that can represent the validated JSON schemas. */
 export const DISCOVER_MAX_OUTPUT_TOKENS = 2048;
