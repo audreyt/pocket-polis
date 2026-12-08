@@ -1,0 +1,252 @@
+{
+  "version": "1.0.0",
+  "stage": "stage-2-multilingual",
+  "event": "Humanity Sets the Pace of AI Webinar",
+  "eventDateUtc": "2026-12-10T15:00:00Z",
+  "defaultLang": "en",
+  "locales": [
+    "en",
+    "zh-TW",
+    "zh-CN",
+    "ja",
+    "ko",
+    "vi",
+    "th",
+    "id",
+    "ms",
+    "tl",
+    "hi",
+    "bn",
+    "ta",
+    "ur",
+    "ar",
+    "fa",
+    "he",
+    "es",
+    "pt-BR",
+    "fr",
+    "de",
+    "it",
+    "nl",
+    "pl",
+    "uk",
+    "ru",
+    "tr",
+    "sv",
+    "sw",
+    "am"
+  ],
+  "settings": {
+    "autoApprove": false,
+    "allowSubmissions": true,
+    "openData": true
+  },
+  "title": "Humanity Sets the Pace of AI: Webinar Deliberation",
+  "description": "Welcome to the \"Humanity Sets the Pace of AI\" webinar deliberation on how people worldwide can help shape AI governance. Participation is anonymous, and votes, statements and the opinion map are published as anonymized open data in CSV and JSON.",
+  "titleTranslations": {
+    "en": "Humanity Sets the Pace of AI: Webinar Deliberation"
+  },
+  "descriptionTranslations": {
+    "en": "Welcome to the \"Humanity Sets the Pace of AI\" webinar deliberation on how people worldwide can help shape AI governance. Participation is anonymous, and votes, statements and the opinion map are published as anonymized open data in CSV and JSON."
+  },
+  "statements": [
+    {
+      "id": "s01",
+      "tension": 1,
+      "tensionLabel": "Priority focus",
+      "role": "pole-a",
+      "lightning": true,
+      "text": "Global AI governance should prioritize catastrophic safety risks over present-day harms.",
+      "translations": {
+        "en": "Global AI governance should prioritize catastrophic safety risks over present-day harms."
+      }
+    },
+    {
+      "id": "s02",
+      "tension": 1,
+      "tensionLabel": "Priority focus",
+      "role": "pole-b",
+      "lightning": true,
+      "text": "Global AI governance should prioritize present-day harms over catastrophic safety risks.",
+      "translations": {
+        "en": "Global AI governance should prioritize present-day harms over catastrophic safety risks."
+      }
+    },
+    {
+      "id": "s03",
+      "tension": 1,
+      "tensionLabel": "Priority focus",
+      "role": "bridge",
+      "lightning": false,
+      "text": "Global AI governance should give equal priority to catastrophic safety risks and present-day harms.",
+      "translations": {
+        "en": "Global AI governance should give equal priority to catastrophic safety risks and present-day harms."
+      }
+    },
+    {
+      "id": "s04",
+      "tension": 2,
+      "tensionLabel": "Addressee and leverage",
+      "role": "pole-a",
+      "lightning": true,
+      "text": "Commitments from major AI companies should be made before binding government laws are passed.",
+      "translations": {
+        "en": "Commitments from major AI companies should be made before binding government laws are passed."
+      }
+    },
+    {
+      "id": "s05",
+      "tension": 2,
+      "tensionLabel": "Addressee and leverage",
+      "role": "pole-b",
+      "lightning": true,
+      "text": "Binding government laws should be passed before commitments from major AI companies are made.",
+      "translations": {
+        "en": "Binding government laws should be passed before commitments from major AI companies are made."
+      }
+    },
+    {
+      "id": "s06",
+      "tension": 2,
+      "tensionLabel": "Addressee and leverage",
+      "role": "bridge",
+      "lightning": false,
+      "text": "Binding government laws and commitments from major AI companies should both be adopted without waiting for each other.",
+      "translations": {
+        "en": "Binding government laws and commitments from major AI companies should both be adopted without waiting for each other."
+      }
+    },
+    {
+      "id": "s07",
+      "tension": 3,
+      "tensionLabel": "Authority and power",
+      "role": "pole-a",
+      "lightning": true,
+      "text": "Independent evaluators should have authority to pause an advanced AI release if they find major safety risks.",
+      "translations": {
+        "en": "Independent evaluators should have authority to pause an advanced AI release if they find major safety risks."
+      }
+    },
+    {
+      "id": "s08",
+      "tension": 3,
+      "tensionLabel": "Authority and power",
+      "role": "bridge",
+      "lightning": false,
+      "text": "An advanced AI release should be paused only when independent evaluators and the releasing company both agree to that pause.",
+      "translations": {
+        "en": "An advanced AI release should be paused only when independent evaluators and the releasing company both agree to that pause."
+      }
+    },
+    {
+      "id": "s09",
+      "tension": 3,
+      "tensionLabel": "Authority and power",
+      "role": "pole-b",
+      "lightning": true,
+      "text": "Only the company releasing an advanced AI system should decide whether to pause that release.",
+      "translations": {
+        "en": "Only the company releasing an advanced AI system should decide whether to pause that release."
+      }
+    },
+    {
+      "id": "s10",
+      "tension": 4,
+      "tensionLabel": "Scale and inclusion",
+      "role": "pole-a",
+      "lightning": true,
+      "text": "A randomly selected global citizens' assembly of up to 1,000 people should advise on AI governance instead of local community dialogues across regions of the world.",
+      "translations": {
+        "en": "A randomly selected global citizens' assembly of up to 1,000 people should advise on AI governance instead of local community dialogues across regions of the world."
+      }
+    },
+    {
+      "id": "s11",
+      "tension": 4,
+      "tensionLabel": "Scale and inclusion",
+      "role": "pole-b",
+      "lightning": true,
+      "text": "Local community dialogues across regions of the world should advise on AI governance instead of a randomly selected global citizens' assembly of up to 1,000 people.",
+      "translations": {
+        "en": "Local community dialogues across regions of the world should advise on AI governance instead of a randomly selected global citizens' assembly of up to 1,000 people."
+      }
+    },
+    {
+      "id": "s12",
+      "tension": 4,
+      "tensionLabel": "Scale and inclusion",
+      "role": "bridge",
+      "lightning": false,
+      "text": "A global citizens' assembly and local community dialogues should both advise on AI governance.",
+      "translations": {
+        "en": "A global citizens' assembly and local community dialogues should both advise on AI governance."
+      }
+    },
+    {
+      "id": "s13",
+      "tension": 5,
+      "tensionLabel": "Independence and funding",
+      "role": "pole-a",
+      "lightning": true,
+      "text": "A global citizens' assembly should refuse all funding from AI companies.",
+      "translations": {
+        "en": "A global citizens' assembly should refuse all funding from AI companies."
+      }
+    },
+    {
+      "id": "s14",
+      "tension": 5,
+      "tensionLabel": "Independence and funding",
+      "role": "pole-b",
+      "lightning": true,
+      "text": "A global citizens' assembly should accept funding from AI companies.",
+      "translations": {
+        "en": "A global citizens' assembly should accept funding from AI companies."
+      }
+    },
+    {
+      "id": "s15",
+      "tension": 5,
+      "tensionLabel": "Independence and funding",
+      "role": "bridge",
+      "lightning": false,
+      "text": "A global citizens' assembly should accept funding from AI companies only when that funding gives those companies no control over its decisions.",
+      "translations": {
+        "en": "A global citizens' assembly should accept funding from AI companies only when that funding gives those companies no control over its decisions."
+      }
+    },
+    {
+      "id": "s16",
+      "tension": 6,
+      "tensionLabel": "Next step and unity",
+      "role": "pole-a",
+      "lightning": true,
+      "text": "The first step toward a global citizens' assembly should be a public petition, not local community dialogues.",
+      "translations": {
+        "en": "The first step toward a global citizens' assembly should be a public petition, not local community dialogues."
+      }
+    },
+    {
+      "id": "s17",
+      "tension": 6,
+      "tensionLabel": "Next step and unity",
+      "role": "pole-b",
+      "lightning": true,
+      "text": "The first step toward a global citizens' assembly should be local community dialogues, not a public petition.",
+      "translations": {
+        "en": "The first step toward a global citizens' assembly should be local community dialogues, not a public petition."
+      }
+    },
+    {
+      "id": "s18",
+      "tension": 6,
+      "tensionLabel": "Next step and unity",
+      "role": "bridge",
+      "lightning": false,
+      "text": "A public petition and local community dialogues should be joint first steps toward a global citizens' assembly.",
+      "translations": {
+        "en": "A public petition and local community dialogues should be joint first steps toward a global citizens' assembly."
+      }
+    }
+  ]
+}
