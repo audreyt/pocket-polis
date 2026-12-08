@@ -79,6 +79,11 @@
       "limits": {
         "cpu_ms": 30000
       },
+      "vars": {
+        "DAILY_NEURON_CEILING": "250000",
+        "SYNTHESIS_COOLDOWN_MS": "1800000",
+        "VOTE_SHARD_COUNT": "16"
+      },
       "durable_objects": {
         "bindings": [
           {

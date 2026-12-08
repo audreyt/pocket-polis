@@ -1,8 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { computeMath, privacySafeMathResult } from "./math/pipeline";
-import * as pcaModule from "./math/pca";
+import { projectSingleParticipant } from "./math/pca";
 import { csvEscape, formatCommentsCsv, formatVotesCsvRows, POLIS_VOTES_HEADER } from "./export";
-import type { MathResult, OpinionPoint, VoteRow, VoteValue } from "./math/types";
+import type { MathResult, OpinionPoint, PcaModel, VoteRow, VoteValue } from "./math/types";
 import {
   AI_ATTEMPT_WINDOW_MS,
   neuronsForPrompts,
@@ -26,19 +26,9 @@ import {
 } from "./sensemaking";
 import { shardIndexForPid, voteShardName, type ShardStatementTotal } from "./vote-shard";
 
-export interface PcaModelShape {
-  sids: number[];
-  colMeans: number[];
-  comp1: number[];
-  comp2: number[];
-  groupCenters: [number, number][];
-}
+export type PcaModelShape = PcaModel;
 
-export type ExtendedMathResult = MathResult & {
-  pcaModel?: PcaModelShape;
-  pointsTotal?: number;
-  pointsDownsampled?: boolean;
-};
+export type ExtendedMathResult = MathResult;
 
 export interface InitTranslationsInput {
   originalLang?: string;
@@ -159,6 +149,7 @@ const PID_MAX_PER_WINDOW = 3;
 const PID_MAX_TOTAL = 10;
 const IP_MAX_PER_WINDOW = 5;
 const SHARD_DUMP_BATCH_SIZE = 5000;
+const SHARD_COLLECT_CONCURRENCY = 4;
 
 // ---- 免費額度友善的節流參數 ----
 // （Cloudflare 免費方案：每天 10 萬請求、SQLite 讀 500 萬列／寫 10 萬列。
@@ -235,6 +226,7 @@ export class Conversation extends DurableObject<Env> {
   private summarySeq = 0;
   private alarmScheduled = false;
   private recomputingPromise: Promise<MathCache> | null = null;
+  private mathCacheMemory: MathCache | null = null;
   private inflightTranslations = new Map<string, Promise<TranslateStatementResult & { fallback?: boolean }>>();
   private lastRevisionPersistAt = 0;
   private lastIpLimitPruneDay = "";
@@ -373,6 +365,9 @@ export class Conversation extends DurableObject<Env> {
   }
 
   private setMeta(key: string, value: string): void {
+    if (key === "mathCache") {
+      this.mathCacheMemory = null;
+    }
     this.sql().exec(
       `INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
       key,
@@ -1163,6 +1158,9 @@ export class Conversation extends DurableObject<Env> {
   }
 
   private readMathCache(): MathCache | null {
+    if (this.mathCacheMemory) {
+      return this.mathCacheMemory;
+    }
     const raw = this.getMeta("mathCache");
     if (!raw) return null;
     try {
@@ -1177,6 +1175,7 @@ export class Conversation extends DurableObject<Env> {
       ) {
         return null;
       }
+      this.mathCacheMemory = parsed;
       return parsed;
     } catch {
       return null;
@@ -1210,33 +1209,59 @@ export class Conversation extends DurableObject<Env> {
       .map((r) => Number(r.shard_id));
     if (shardIds.length === 0) return localVotes;
 
-    const perShard = await Promise.all(
-      shardIds.map(async (shardId) => {
+    const hasLocalVotes = localVotes.length > 0;
+    const out: VoteRow[] = [];
+    const merged = hasLocalVotes ? new Map<string, VoteRow>() : null;
+    if (merged) {
+      for (const v of localVotes) merged.set(`${v.pid}\0${v.sid}`, v);
+    }
+
+    // 限制併發數為 4 並直接串流進單一陣列／Map，避免同時展開 16 份分片與 .flat() 造成 2 倍記憶體峰值。
+    // 當純走分片（hasLocalVotes=false）且 includePidPoints=false 時，以 `s${shardId}:${participantSeq}`
+    // 駐留短字串，避免 36-byte UUID 在每位參與者 30 票中重複佔用堆疊。
+    let nextIdx = 0;
+    const workerCount = Math.min(SHARD_COLLECT_CONCURRENCY, shardIds.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+      for (;;) {
+        const idx = nextIdx++;
+        if (idx >= shardIds.length) return;
+        const shardId = shardIds[idx]!;
         const stub = shardNs.getByName(voteShardName(id, shardId));
-        const rows: VoteRow[] = [];
+        const pidCache = hasLocalVotes ? null : new Map<number, string>();
         let cursor = 0;
         for (;;) {
           const batch = await stub.dumpVotesBatch(cursor, SHARD_DUMP_BATCH_SIZE);
           for (const item of batch.votes) {
-            if (approvedSet.has(item.sid)) {
-              rows.push({ pid: item.pid, sid: item.sid, value: item.value });
+            if (!approvedSet.has(item.sid)) continue;
+            if (merged) {
+              merged.set(`${item.pid}\0${item.sid}`, {
+                pid: item.pid,
+                sid: item.sid,
+                value: item.value,
+              });
+            } else {
+              let pidKey: string;
+              if (pidCache && item.participantSeq > 0) {
+                let cached = pidCache.get(item.participantSeq);
+                if (cached === undefined) {
+                  cached = `s${shardId}:${item.participantSeq}`;
+                  pidCache.set(item.participantSeq, cached);
+                }
+                pidKey = cached;
+              } else {
+                pidKey = item.pid;
+              }
+              out.push({ pid: pidKey, sid: item.sid, value: item.value });
             }
           }
           if (batch.nextCursor === null) break;
           cursor = batch.nextCursor;
         }
-        return rows;
-      }),
-    );
+      }
+    });
+    await Promise.all(workers);
 
-    const shardFlat = perShard.flat();
-    if (localVotes.length === 0) return shardFlat;
-    if (shardFlat.length === 0) return localVotes;
-
-    const merged = new Map<string, VoteRow>();
-    for (const v of localVotes) merged.set(`${v.pid}\0${v.sid}`, v);
-    for (const v of shardFlat) merged.set(`${v.pid}\0${v.sid}`, v);
-    return [...merged.values()];
+    return merged ? [...merged.values()] : out;
   }
 
   private async recompute(id: string, now: number): Promise<MathCache> {
@@ -1251,22 +1276,21 @@ export class Conversation extends DurableObject<Env> {
     const approvedSet = new Set(statementIds);
     const votes = await this.collectAllApprovedVotes(id, approvedSet);
 
-    // 顯式建構參數物件（並設 includePidPoints: false），避免多餘屬性檢查並相容 Contract B
-    const pipelineInput = {
+    const { publicResult } = computeMath({
       conversationId: id,
       votes,
       statementIds,
       computedAt: now,
       previousK: previousK && previousK >= 2 ? previousK : null,
       includePidPoints: false,
-    };
-    const { publicResult } = computeMath(pipelineInput);
+    });
     const cache: MathCache = {
       schemaVersion: MATH_CACHE_SCHEMA_VERSION,
       revision: revAtStart,
-      publicResult: publicResult as ExtendedMathResult,
+      publicResult,
     };
     this.setMeta("mathCache", JSON.stringify(cache));
+    this.mathCacheMemory = cache;
     this.setMeta("mathComputedAt", String(now));
     if (votes.length > 0) {
       this.setMeta("exactParticipantCount", String(publicResult.nParticipantsTotal));
@@ -2636,57 +2660,10 @@ function extractAiText(raw: unknown): string {
 
 export function projectParticipantPoint(
   votes: Map<number, VoteValue>,
-  model: PcaModelShape,
+  model: PcaModel,
   inclusionThreshold: number,
 ): OpinionPoint | null {
-  const maybeFn = (pcaModule as Record<string, unknown>)["projectSingleParticipant"] as
-    | ((
-        votes: Record<number, VoteValue> | Map<number, VoteValue>,
-        model: PcaModelShape,
-        inclusionThreshold: number,
-      ) => OpinionPoint | null)
-    | undefined;
-  if (typeof maybeFn === "function") {
-    return maybeFn(votes, model, inclusionThreshold);
-  }
-  const nCols = model.sids.length;
-  if (
-    nCols === 0 ||
-    model.groupCenters.length === 0 ||
-    model.colMeans.length < nCols ||
-    model.comp1.length < nCols ||
-    model.comp2.length < nCols
-  ) {
-    return null;
-  }
-  let nVoted = 0;
-  let x = 0;
-  let y = 0;
-  for (let j = 0; j < nCols; j++) {
-    const v = votes.get(model.sids[j]!);
-    if (v === undefined) continue;
-    nVoted++;
-    const centered = v - (model.colMeans[j] ?? 0);
-    x += centered * (model.comp1[j] ?? 0);
-    y += centered * (model.comp2[j] ?? 0);
-  }
-  if (nVoted === 0 || nVoted < inclusionThreshold) return null;
-  const scale = Math.sqrt(nCols / nVoted);
-  const px = Math.round(x * scale * 10000) / 10000;
-  const py = Math.round(y * scale * 10000) / 10000;
-  let bestGroup = 0;
-  let bestDist = Infinity;
-  for (let g = 0; g < model.groupCenters.length; g++) {
-    const [cx, cy] = model.groupCenters[g]!;
-    const dx = px - cx;
-    const dy = py - cy;
-    const d2 = dx * dx + dy * dy;
-    if (d2 < bestDist) {
-      bestDist = d2;
-      bestGroup = g;
-    }
-  }
-  return { x: px, y: py, group: bestGroup };
+  return projectSingleParticipant(votes, model, inclusionThreshold);
 }
 
 /** 只接受 https:// 或站內相對路徑，其餘視為清空 */

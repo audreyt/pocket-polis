@@ -13,6 +13,7 @@ vi.mock("cloudflare:workers", () => ({
 }));
 
 import worker, { clearHotMetaCache } from "../src/index";
+import { computeMath } from "../src/math/pipeline";
 import { CANONICAL_LOCALES, LTR_LOCALES, RTL_LOCALES, canonicalizeLocale, isRtlLocale } from "../src/cache";
 import { Conversation, projectParticipantPoint, type PcaModelShape } from "../src/conversation";
 import { NeuronCoordinator } from "../src/neuron-coordinator";
@@ -821,5 +822,86 @@ describe("Multilingual APIs, rate limiting, caps, duplicate rejection, and admin
     expect(nextData.progress).toEqual({ voted: 1, total: 3 });
     expect(nextData.statement).not.toBeNull();
     expect(nextData.statement!.sid).not.toBe(1);
+  });
+
+  it("interns shard participant IDs equivalently to raw UUIDs and reuses mathCacheMemory without redundant meta reads", async () => {
+    const h = createHarness();
+    const createRes = await worker.fetch(
+      new Request("https://example.test/api/conversations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "Intern & Memory Cache Test",
+          seedStatements: ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8"],
+          autoApprove: true,
+        }),
+      }),
+      h.env,
+      h.execCtx,
+    );
+    const { conversationId: cid } = (await createRes.json()) as { conversationId: string };
+    const convStub = h.convInstances.get(`conv:${cid}`)!;
+
+    const pids = Array.from({ length: 12 }, () => crypto.randomUUID());
+    const rawVotes: Array<{ pid: string; sid: number; value: 1 | -1 | 0 }> = [];
+    for (let p = 0; p < pids.length; p++) {
+      const pid = pids[p]!;
+      for (let sid = 1; sid <= 8; sid++) {
+        const value: 1 | -1 = p < 6 ? (sid <= 4 ? 1 : -1) : sid <= 4 ? -1 : 1;
+        rawVotes.push({ pid, sid, value });
+        await worker.fetch(
+          new Request(`https://example.test/api/conversations/${cid}/votes`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ pid, sid, value, skipNext: true }),
+          }),
+          h.env,
+          h.execCtx,
+        );
+      }
+    }
+    await h.flushAllShards();
+    await h.runConvAlarms();
+
+    // Baseline computation directly over raw UUID VoteRow[]
+    const expected = computeMath({
+      conversationId: cid,
+      votes: rawVotes,
+      statementIds: [1, 2, 3, 4, 5, 6, 7, 8],
+      computedAt: 12345,
+      previousK: null,
+      includePidPoints: false,
+    }).publicResult;
+
+    // Spy on getMeta("mathCache") to verify mathCacheMemory avoids repeated SQLite reads + JSON.parse
+    const getMetaSpy = vi.spyOn(convStub as any, "getMeta");
+
+    const r1 = await worker.fetch(
+      new Request(`https://example.test/api/conversations/${cid}/results`),
+      h.env,
+      h.execCtx,
+    );
+    expect(r1.status).toBe(200);
+    const d1 = (await r1.json()) as { result: typeof expected };
+    expect(d1.result.k).toBe(expected.k);
+    expect(d1.result.nParticipantsClustered).toBe(expected.nParticipantsClustered);
+    expect(d1.result.nVotes).toBe(expected.nVotes);
+    expect(d1.result.groups.map((g) => g.size)).toEqual(expected.groups.map((g) => g.size));
+    expect(d1.result.statementStats).toEqual(expected.statementStats);
+
+    // Repeat GET /results with bypassed edge cache (Cache-Control: no-cache) -> 0 SQLite mathCache reads!
+    getMetaSpy.mockClear();
+    for (let i = 0; i < 5; i++) {
+      const r = await worker.fetch(
+        new Request(`https://example.test/api/conversations/${cid}/results`, {
+          headers: { "Cache-Control": "no-cache" },
+        }),
+        h.env,
+        h.execCtx,
+      );
+      expect(r.status).toBe(200);
+    }
+    const mathCacheReads = getMetaSpy.mock.calls.filter(([k]) => k === "mathCache");
+    expect(mathCacheReads).toHaveLength(0);
   });
 });
