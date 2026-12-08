@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { accessibleTextColor, el, formatNumber, formatTime, statementRowAttrs } from "../public/js/common.js";
+import { encodeQrMatrix, qrSvgString } from "../public/js/qr.js";
 import { resolveQueueName } from "../scripts/ensure-queue.mjs";
 import { STRINGS } from "../public/js/i18n.js";
 
@@ -278,10 +279,87 @@ describe("雙語頁面", () => {
     const css = read("public/style.css");
     expect(css).toContain('[dir="rtl"]');
     expect(css).toContain("border-inline-start");
+    expect(css).toContain("body.present-mode");
+
+    const adminHtml = read("public/admin.html");
+    const adminJs = read("public/js/admin.js");
+    expect(adminHtml).toContain('id="qr-preview"');
+    expect(adminHtml).toContain('id="download-qr"');
+    expect(adminHtml).toContain('id="live-vote-only-btn"');
+    expect(adminJs).toContain("qrSvgString");
+
+    const participateHtml = read("public/participate.html");
+    expect(participateHtml).toContain('id="submissions-paused-note"');
+    expect(participateJs).toContain("submissions_disabled");
+
+    const reportHtmlFull = read("public/report.html");
+    expect(reportHtmlFull).toContain('id="present-mode-toggle"');
+    expect(reportJs).toContain("present-mode");
 
     expect(formatNumber(1500, "en")).toContain("1");
     expect(formatTime(1700000000000, "en").length).toBeGreaterThan(0);
     expect(formatTime(null, "en")).toBe("");
+  });
+
+  it("零依賴 SVG QR 產生器產生合規 ISO/IEC 18004 矩陣與靜態 SVG", () => {
+    const url = "https://polis.tw/c/abc1234567";
+    const { version, size, modules } = encodeQrMatrix(url);
+    expect(version).toBeGreaterThanOrEqual(2);
+    expect(size).toBe(version * 4 + 17);
+    expect(modules).toHaveLength(size);
+
+    // 驗證三個角落的 7x7 定位圖案與 1 格白邊分隔
+    for (const [tr, tc] of [
+      [0, 0],
+      [0, size - 7],
+      [size - 7, 0],
+    ]) {
+      for (let dr = 0; dr < 7; dr++) {
+        for (let dc = 0; dc < 7; dc++) {
+          const expected =
+            dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4)
+              ? 1
+              : 0;
+          expect(modules[tr + dr][tc + dc]).toBe(expected);
+        }
+      }
+    }
+
+    // 驗證時序圖案與暗模組
+    for (let i = 8; i < size - 8; i++) {
+      expect(modules[6][i]).toBe(i % 2 === 0 ? 1 : 0);
+      expect(modules[i][6]).toBe(i % 2 === 0 ? 1 : 0);
+    }
+    expect(modules[size - 8][8]).toBe(1);
+
+    // 驗證兩份格式資訊完全對稱
+    const copy1 = [
+      [8, 0], [8, 1], [8, 2], [8, 3], [8, 4], [8, 5], [8, 7], [8, 8],
+      [7, 8], [5, 8], [4, 8], [3, 8], [2, 8], [1, 8], [0, 8],
+    ];
+    const copy2 = [
+      [size - 1, 8], [size - 2, 8], [size - 3, 8], [size - 4, 8],
+      [size - 5, 8], [size - 6, 8], [size - 7, 8], [8, size - 8],
+      [8, size - 7], [8, size - 6], [8, size - 5], [8, size - 4],
+      [8, size - 3], [8, size - 2], [8, size - 1],
+    ];
+    for (let i = 0; i < 15; i++) {
+      expect(modules[copy1[i][0]][copy1[i][1]]).toBe(modules[copy2[i][0]][copy2[i][1]]);
+    }
+
+    // 驗證 Version 7+ (含版本資訊區) 亦可編碼
+    const longUrl = "https://polis.tw/c/abc1234567?" + "x=".repeat(65) + "1";
+    const longQr = encodeQrMatrix(longUrl);
+    expect(longQr.version).toBeGreaterThanOrEqual(7);
+    expect(longQr.modules).toHaveLength(longQr.size);
+
+    const svg = qrSvgString(url);
+    expect(svg).toMatch(/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 \d+ \d+"/);
+    expect(svg).toContain('fill="#ffffff"');
+    expect(svg).toContain('fill="#101828"');
+    expect(svg).not.toContain("<image");
+    expect(svg).not.toContain("https://");
+    expect(svg).not.toContain("<script");
   });
   it("statementRowAttrs 確保只有 canonical 行擁有 id=stmt-<sid> 與 tabindex=-1，摘要行不帶 ID", () => {
     const summaryRow = statementRowAttrs(42, { canonical: false });

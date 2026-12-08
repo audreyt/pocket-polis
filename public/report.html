@@ -20,6 +20,7 @@
 <main class="narrow">
   <nav class="site-nav compact">
     <a class="wordmark" href="/" id="home-link"><img src="/logo.png" alt="Pocket Polis logo">Pocket Polis <span class="zh" data-i18n="nav.zhName">口袋審議</span></a>
+    <button type="button" class="pill-toggle present-toggle" id="present-mode-toggle" aria-pressed="false" data-i18n="r.presentMode">簡報模式</button>
     <span class="lang-switch" id="lang-switch"></span>
   </nav>
   <h1 id="conv-title" data-i18n="app.loading">載入中⋯</h1>
@@ -95,7 +96,7 @@
     </div>
     <p class="muted"><span data-i18n="r.exportNote">與 pol.is 報告頁匯出的 comments.csv 同格式，可直接上傳到 AI 意見綜整工具；作者欄以流水號匿名化。</span> <a href="https://make.vtaiwan.tw/" target="_blank" rel="noopener" data-i18n="r.exportSensemaker">試試 vTaiwan Sensemaker →</a></p>
   </div>
-  <div class="actions">
+  <div class="actions report-footer-actions">
     <a id="participate-link" class="button primary" href="#" data-i18n="r.participate">去投票</a>
     <button type="button" id="refresh" data-i18n="r.refresh">重新整理結果</button>
   </div>

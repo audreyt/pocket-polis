@@ -22,6 +22,25 @@ let currentYou = null;
 let currentSynthesis = null;
 let activeThemeFilter = null;
 let infoLoaded = false;
+let presentMode = false;
+
+function tf(key, fallbackZh, fallbackEn, vars = {}) {
+  const val = t(key, vars);
+  if (val !== key) return val;
+  return lang === "zh-TW" || lang === "zh-CN" || lang === "zh" ? fallbackZh : fallbackEn;
+}
+
+function setPresentMode(enabled) {
+  presentMode = Boolean(enabled);
+  document.body.classList.toggle("present-mode", presentMode);
+  const btn = document.getElementById("present-mode-toggle");
+  if (btn) {
+    btn.setAttribute("aria-pressed", String(presentMode));
+    btn.textContent = presentMode
+      ? tf("r.exitPresentMode", "離開簡報模式", "Exit present mode")
+      : tf("r.presentMode", "簡報模式", "Present mode");
+  }
+}
 
 function fail(message) {
   const box = document.getElementById("load-error");
@@ -1187,6 +1206,18 @@ document.getElementById("clear-theme-filter")?.addEventListener("click", () => {
 
 document.getElementById("refresh").addEventListener("click", () => refresh({ force: true }).catch((e) => fail(e.message)));
 
+document.getElementById("present-mode-toggle")?.addEventListener("click", () => {
+  setPresentMode(!presentMode);
+  try {
+    const url = new URL(location.href);
+    if (presentMode) url.searchParams.set("present", "1");
+    else url.searchParams.delete("present");
+    history.replaceState(null, "", url.toString());
+  } catch {
+    /* ignore */
+  }
+});
+
 window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change", () => {
   if (currentMathResult) renderMap(currentMathResult, currentYou);
 });
@@ -1194,6 +1225,7 @@ window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change"
 (async () => {
   await initI18n();
   applyI18n();
+  setPresentMode(new URLSearchParams(location.search).get("present") === "1");
   mountLangSwitch(document.getElementById("lang-switch"));
 
   if (lang !== "zh-TW" && lang !== "zh-CN") {

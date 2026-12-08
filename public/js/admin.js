@@ -1,5 +1,6 @@
 import { api, conversationIdFromPath, copyText, el, formatNumber, formatTime, isNotFoundMessage, show } from "./common.js";
 import { applyI18n, initI18n, lang, mountLangSwitch, t } from "./i18n.js";
+import { encodeQrMatrix, qrSvgPath, qrSvgString } from "./qr.js";
 
 const convId = conversationIdFromPath();
 const storageKey = `polis-serverless:admin:${convId}`;
@@ -15,6 +16,54 @@ const bulkToolbar = document.getElementById("bulk-toolbar");
 const selectAllCheckbox = document.getElementById("select-all-pending");
 const bulkApproveBtn = document.getElementById("bulk-approve");
 const bulkRejectBtn = document.getElementById("bulk-reject");
+const qrPreview = document.getElementById("qr-preview");
+const downloadQrBtn = document.getElementById("download-qr");
+const liveVoteOnlyBtn = document.getElementById("live-vote-only-btn");
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+let lastQrUrl = "";
+
+function tf(key, fallbackZh, fallbackEn, vars = {}) {
+  const val = t(key, vars);
+  if (val !== key) return val;
+  return lang === "zh-TW" || lang === "zh-CN" || lang === "zh" ? fallbackZh : fallbackEn;
+}
+
+function renderShareQr(url) {
+  if (!qrPreview || !url || url === lastQrUrl) return;
+  lastQrUrl = url;
+  qrPreview.replaceChildren();
+  try {
+    const { size, modules } = encodeQrMatrix(url);
+    const quiet = 4;
+    const total = size + quiet * 2;
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${total} ${total}`);
+    svg.setAttribute("shape-rendering", "crispEdges");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", url);
+    svg.setAttribute("class", "qr-svg");
+    const bg = document.createElementNS(SVG_NS, "rect");
+    bg.setAttribute("width", String(total));
+    bg.setAttribute("height", String(total));
+    bg.setAttribute("fill", "#ffffff");
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", qrSvgPath(modules, quiet));
+    path.setAttribute("fill", "#101828");
+    svg.append(bg, path);
+    qrPreview.append(svg);
+  } catch {
+    /* URL too long for QR */
+  }
+}
+
+function syncLiveVoteOnlyButton(allowSubmissions) {
+  if (!liveVoteOnlyBtn) return;
+  liveVoteOnlyBtn.textContent = allowSubmissions
+    ? tf("a.liveVoteOnlyOn", "切換為現場純投票模式", "Switch to Live Vote-Only Mode")
+    : tf("a.liveVoteOnlyOff", "恢復開放參與者提出意見", "Resume Participant Submissions");
+  liveVoteOnlyBtn.classList.toggle("primary", Boolean(allowSubmissions));
+}
 
 let token = null;
 let latestOverview = null;
@@ -276,15 +325,18 @@ async function refresh() {
   document.title = `${t("a.manage", { title: settings.title })} — Pocket Polis`;
 
   const origin = location.origin;
-  document.getElementById("participate-url").textContent = `${origin}/c/${convId}`;
+  const participateUrl = `${origin}/c/${convId}`;
+  document.getElementById("participate-url").textContent = participateUrl;
   document.getElementById("report-url").textContent = `${origin}/r/${convId}`;
   document.getElementById("admin-url").textContent = `${origin}/a/${convId}#token=${token}`;
+  renderShareQr(participateUrl);
 
   document.getElementById("setting-status").checked = settings.status === "open";
   document.getElementById("setting-autoApprove").checked = settings.autoApprove;
   document.getElementById("setting-allowSubmissions").checked = settings.allowSubmissions;
   document.getElementById("setting-openData").checked = settings.openData;
   document.getElementById("setting-altUrl").value = settings.altUrl ?? "";
+  syncLiveVoteOnlyButton(settings.allowSubmissions);
 
   renderStatsBar(overview);
   renderStatementsViews();
@@ -364,6 +416,7 @@ async function saveSettings() {
     message.textContent = t("a.saved");
     show(message, true);
     setTimeout(() => show(message, false), 1500);
+    syncLiveVoteOnlyButton(document.getElementById("setting-allowSubmissions").checked);
   } catch (error) {
     message.textContent = t("a.saveFail", { msg: error.message });
     show(message, true);
@@ -374,6 +427,35 @@ for (const id of ["setting-status", "setting-autoApprove", "setting-allowSubmiss
   document.getElementById(id).addEventListener("change", saveSettings);
 }
 document.getElementById("setting-altUrl").addEventListener("change", saveSettings);
+
+downloadQrBtn?.addEventListener("click", () => {
+  const url = document.getElementById("participate-url")?.textContent?.trim();
+  if (!url) return;
+  try {
+    const svg = qrSvgString(url);
+    const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = `polis-${convId}-qr.svg`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  } catch (error) {
+    fail(error.message);
+  }
+});
+
+liveVoteOnlyBtn?.addEventListener("click", async () => {
+  const allowBox = document.getElementById("setting-allowSubmissions");
+  const autoBox = document.getElementById("setting-autoApprove");
+  const nextAllow = !allowBox.checked;
+  allowBox.checked = nextAllow;
+  autoBox.checked = false;
+  syncLiveVoteOnlyButton(nextAllow);
+  await saveSettings();
+});
 
 searchInput?.addEventListener("input", () => {
   searchQuery = searchInput.value;
@@ -496,6 +578,7 @@ async function start() {
 (async () => {
   await initI18n();
   applyI18n();
+  if (downloadQrBtn) downloadQrBtn.textContent = tf("a.downloadQr", "下載 QR Code (SVG)", "Download QR (SVG)");
   mountLangSwitch(document.getElementById("lang-switch"));
 
   if (!convId) return fail(t("app.badUrl"));

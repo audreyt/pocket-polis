@@ -19,8 +19,15 @@ const toggleOriginalBtn = document.getElementById("toggle-original");
 const progressFill = document.getElementById("progress-fill");
 const progressText = document.getElementById("progress-text");
 const syncStatus = document.getElementById("sync-status");
+const submissionsPausedNote = document.getElementById("submissions-paused-note");
 const submitMessage = document.getElementById("submit-message");
 const submitButton = document.getElementById("submit-statement");
+
+function tf(key, fallbackZh, fallbackEn, vars = {}) {
+  const val = t(key, vars);
+  if (val !== key) return val;
+  return lang === "zh-TW" || lang === "zh-CN" || lang === "zh" ? fallbackZh : fallbackEn;
+}
 
 const memStore = new Map();
 
@@ -208,13 +215,47 @@ async function flushVoteQueue() {
   }
 }
 
+function applyConversationState(info) {
+  if (!info) return;
+  const isOpen = info.status === "open";
+  const wasOpen = convOpen;
+  convOpen = isOpen;
+  if (!isOpen) {
+    show(document.getElementById("closed-note"), true);
+    show(voteSection, false);
+    show(doneSection, true);
+    show(submitSection, false);
+    if (submissionsPausedNote) show(submissionsPausedNote, false);
+    return;
+  }
+  show(document.getElementById("closed-note"), false);
+  if (info.allowSubmissions) {
+    show(submitSection, true);
+    if (submissionsPausedNote) show(submissionsPausedNote, false);
+  } else {
+    show(submitSection, false);
+    if (submissionsPausedNote) {
+      submissionsPausedNote.textContent = tf(
+        "p.submissionsPaused",
+        "現場投票進行中，暫停新增意見；你可以繼續對所有意見投票。",
+        "New statement submissions are paused during the live session — you can keep voting on all statements.",
+      );
+      show(submissionsPausedNote, true);
+    }
+  }
+  if (!wasOpen && isOpen && !current) {
+    showNext(pickNextStatement(), getProgress());
+  }
+}
+
 async function refreshStatements(options = {}) {
   const fetchOptions = options.force ? { cache: "no-store" } : {};
-  const data = await api(
-    `/api/conversations/${convId}/statements-public?lang=${encodeURIComponent(lang)}`,
-    fetchOptions,
-  );
+  const [info, data] = await Promise.all([
+    api(`/api/conversations/${convId}?lang=${encodeURIComponent(lang)}`, fetchOptions),
+    api(`/api/conversations/${convId}/statements-public?lang=${encodeURIComponent(lang)}`, fetchOptions),
+  ]);
   statements = Array.isArray(data?.statements) ? data.statements : [];
+  applyConversationState(info);
   const progress = getProgress();
   renderProgress(progress);
   if (!current && convOpen) {
@@ -289,6 +330,16 @@ submitButton.addEventListener("click", async () => {
     }
   } catch (error) {
     const code = String(error.code || "").toLowerCase();
+    if (code === "submissions_disabled" || /submissions.*disabled/i.test(error.message)) {
+      applyConversationState({ status: "open", allowSubmissions: false });
+      show(submitMessage, false);
+      return;
+    }
+    if (code === "conversation_closed") {
+      applyConversationState({ status: "closed", allowSubmissions: false });
+      show(submitMessage, false);
+      return;
+    }
     if (error.status === 429 || code === "rate_limited" || /rate.?limit|too many/i.test(error.message)) {
       submitMessage.textContent = t("p.rateLimited");
     } else if (
@@ -343,17 +394,12 @@ document.addEventListener("visibilitychange", () => {
     document.getElementById("footer-report").href = reportUrl;
 
     statements = Array.isArray(statementsData?.statements) ? statementsData.statements : [];
-    convOpen = info.status === "open";
+    applyConversationState(info);
 
     if (convOpen) {
-      show(submitSection, info.allowSubmissions);
       showNext(pickNextStatement(), getProgress());
       scheduleStatementsRefresh();
       if (pendingQueue.length > 0) flushVoteQueue();
-    } else {
-      show(document.getElementById("closed-note"), true);
-      show(voteSection, false);
-      show(doneSection, true);
     }
   } catch (error) {
     fail(error.message);

@@ -43,6 +43,12 @@
     <div class="card">
       <p><strong data-i18n="a.participateLink">參與連結</strong></p>
       <div class="link-row"><code id="participate-url"></code><button type="button" data-copy="participate-url" data-i18n="a.copy">複製</button></div>
+      <div class="qr-share-row">
+        <div class="qr-preview" id="qr-preview"></div>
+        <div class="qr-actions">
+          <button type="button" id="download-qr" data-i18n="a.downloadQr">下載 QR Code (SVG)</button>
+        </div>
+      </div>
       <p><strong data-i18n="a.reportLink">結果頁</strong></p>
       <div class="link-row"><code id="report-url"></code><button type="button" data-copy="report-url" data-i18n="a.copy">複製</button></div>
       <p><strong data-i18n="a.adminLink">管理連結（含金鑰，只給共同主持人）</strong></p>
@@ -51,6 +57,9 @@
 
     <h2 data-i18n="a.settingsTitle">設定</h2>
     <div class="card">
+      <div class="actions live-mode-row">
+        <button type="button" class="primary" id="live-vote-only-btn" data-i18n="a.liveVoteOnlyOn">切換為現場純投票模式</button>
+      </div>
       <label class="checkbox-row"><input type="checkbox" id="setting-status"> <span data-i18n="a.settingOpen">開放投票中（取消勾選即結束討論）</span></label>
       <label class="checkbox-row"><input type="checkbox" id="setting-autoApprove"> <span data-i18n="a.settingAutoApprove">新意見直接公開（否則需你核准）</span></label>
       <label class="checkbox-row"><input type="checkbox" id="setting-allowSubmissions"> <span data-i18n="a.settingAllowSubmissions">開放參與者提出意見</span></label>
