@@ -6,8 +6,8 @@
   <title>結果 — Pocket Polis</title>
   <meta property="og:title" content="意見地圖 — Pocket Polis 口袋審議">
   <meta property="og:description" content="看看大家的意見分成幾群、哪裡其實有共識。See how opinions cluster and where the common ground is.">
-  <meta property="og:url" content="https://polis.mashbean.net/">
-  <meta property="og:image" content="https://polis.mashbean.net/og-image.png">
+  <meta property="og:url" content="https://polis.tw/">
+  <meta property="og:image" content="https://polis.tw/og-image.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:type" content="website">
@@ -24,7 +24,7 @@
   </nav>
   <h1 id="conv-title" data-i18n="app.loading">載入中⋯</h1>
   <p id="conv-description" class="muted"></p>
-  <p class="notice hidden" id="alt-banner"><a id="alt-link" href="#" data-i18n="app.altBanner">這場討論有另一個語言版本，點此前往</a> →</p>
+  <p class="notice hidden" id="alt-banner"><a id="alt-link" href="#" data-i18n="app.altBanner">這場討論有另一個語言版本，點此前往</a> <span class="rtl-flip" aria-hidden="true">→</span></p>
   <p id="load-error" class="error hidden"></p>
 
   <div class="stats-row" id="stats-row"></div>
@@ -69,6 +69,7 @@
     <h2 id="map-title" data-i18n="r.mapTitle">意見地圖</h2>
     <p class="muted" data-i18n="r.mapHint">每個點是一位參與者：投票越相似的人靠得越近，顏色代表想法相近的群。投票數還不夠的參與者暫時不會出現。</p>
     <div id="map-container"></div>
+    <p class="muted map-footnote hidden" id="map-downsampled-note"></p>
     <div class="legend" id="legend"></div>
     <p class="muted hidden" id="you-note" data-i18n="r.youNote">標著「你」的深色圓點，就是你的位置。</p>
     <h3 data-i18n="r.groupsTitle">各群最有代表性的意見</h3>

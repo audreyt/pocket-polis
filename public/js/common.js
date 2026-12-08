@@ -1,3 +1,35 @@
+import { t } from "./i18n.js";
+
+const RETRYABLE_STATUS = new Set([429, 502, 503, 504]);
+const RETRY_AFTER_CAP_MS = 10000;
+
+function retryDelay(response, attempt) {
+  if (response?.status === 429) {
+    const header = response.headers.get("Retry-After");
+    const seconds = Number(header);
+    if (header && Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(RETRY_AFTER_CAP_MS, Math.round(seconds * 1000) + Math.floor(Math.random() * 150));
+    }
+  }
+  return Math.min(8000, 250 * 2 ** attempt) + Math.floor(Math.random() * 200);
+}
+
+// 重試等待期間若呼叫端中止，立即拒絕而不等計時器。
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export function conversationIdFromPath() {
   const parts = location.pathname.split("/");
   const id = parts[2] || "";
@@ -21,11 +53,26 @@ export function getPid(conversationId) {
 }
 
 export async function api(path, options = {}) {
-  const response = await fetch(path, {
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-    ...options,
-    body: options.body ? JSON.stringify(options.body) : undefined,
-  });
+  const { retries = 3, headers, body, ...fetchOptions } = options;
+  const { signal } = fetchOptions;
+  let response;
+  for (let attempt = 0; ; attempt++) {
+    if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+    try {
+      response = await fetch(path, {
+        ...fetchOptions,
+        headers: { "Content-Type": "application/json", ...headers },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+    } catch (error) {
+      // 網路錯誤才重試；已達重試上限或呼叫端已中止則直接拋出
+      if (signal?.aborted || attempt >= retries) throw error;
+      await sleep(retryDelay(null, attempt), signal);
+      continue;
+    }
+    if (response.ok || !RETRYABLE_STATUS.has(response.status) || attempt >= retries) break;
+    await sleep(retryDelay(response, attempt), signal);
+  }
   let data = null;
   try {
     data = await response.json();
@@ -33,9 +80,33 @@ export async function api(path, options = {}) {
     /* 非 JSON 回應 */
   }
   if (!response.ok) {
-    throw new Error((data && data.error) || `HTTP ${response.status}`);
+    const error = new Error((data && data.error) || `HTTP ${response.status}`);
+    error.status = response.status;
+    error.data = data;
+    error.code = data?.code;
+    throw error;
   }
   return data;
+}
+
+export function formatNumber(n, langCode) {
+  if (!Number.isFinite(n)) return String(n ?? "");
+  try {
+    return new Intl.NumberFormat(langCode || undefined).format(n);
+  } catch {
+    return String(n ?? "");
+  }
+}
+
+export function formatTime(ts, langCode, options = { dateStyle: "short", timeStyle: "short" }) {
+  if (ts === null || ts === undefined || ts === "") return "";
+  const date = ts instanceof Date ? ts : new Date(ts);
+  if (Number.isNaN(date.getTime())) return "";
+  try {
+    return new Intl.DateTimeFormat(langCode || undefined, options).format(date);
+  } catch {
+    return date.toLocaleString();
+  }
 }
 
 export function el(tag, attrs = {}, children = []) {
@@ -64,16 +135,16 @@ export function isNotFoundMessage(message) {
 }
 
 export async function copyText(text, button) {
-  const isEn = document.documentElement.lang === "en";
   try {
     await navigator.clipboard.writeText(text);
+    if (!button) return;
     const original = button.textContent;
-    button.textContent = isEn ? "Copied" : "已複製";
+    button.textContent = t("a.copied");
     setTimeout(() => {
       button.textContent = original;
     }, 1200);
   } catch {
-    prompt(isEn ? "Copy manually:" : "請手動複製：", text);
+    prompt(t("app.copyManual"), text);
   }
 }
 

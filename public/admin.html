@@ -25,6 +25,20 @@
   </section>
 
   <div id="panel" class="hidden">
+    <div class="stats-row admin-stats-bar" id="admin-stats-bar"></div>
+
+    <div class="admin-toolbar card">
+      <div class="admin-search-row">
+        <input type="search" id="statement-search" data-i18n-placeholder="a.searchPlaceholder" placeholder="搜尋意見⋯">
+        <label class="checkbox-row inline-check">
+          <input type="checkbox" id="auto-refresh-toggle">
+          <span data-i18n="a.autoRefresh">每 10 秒自動更新</span>
+        </label>
+        <button type="button" id="regen-synthesis" data-i18n="a.regenSynthesis">重新生成 AI 綜整</button>
+      </div>
+      <p id="regen-message" class="muted hidden"></p>
+    </div>
+
     <h2 data-i18n="a.shareTitle">分享連結</h2>
     <div class="card">
       <p><strong data-i18n="a.participateLink">參與連結</strong></p>
@@ -47,6 +61,17 @@
     </div>
 
     <h2 id="pending-heading">待核准意見</h2>
+    <div class="bulk-actions hidden" id="bulk-toolbar">
+      <label class="checkbox-row inline-check">
+        <input type="checkbox" id="select-all-pending">
+        <span data-i18n="a.selectAll">全選顯示項目</span>
+      </label>
+      <div class="actions">
+        <button type="button" class="primary" id="bulk-approve" disabled data-i18n="a.approveSelected">核准所選</button>
+        <button type="button" id="bulk-reject" disabled data-i18n="a.rejectSelected">退回所選</button>
+      </div>
+    </div>
+    <p class="muted shortcuts-hint" data-i18n="a.shortcutsHint">快捷鍵：j/k 移動 · a 核准 · r 退回</p>
     <div class="card" id="pending-container"></div>
 
     <h2 data-i18n="a.seedTitle">新增種子意見</h2>

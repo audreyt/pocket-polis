@@ -2,7 +2,7 @@
 // 把 wrangler.jsonc、package.json 與 README 的關鍵承諾寫成斷言，防止漂移。
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { accessibleTextColor, el, statementRowAttrs } from "../public/js/common.js";
+import { accessibleTextColor, el, formatNumber, formatTime, statementRowAttrs } from "../public/js/common.js";
 import { resolveQueueName } from "../scripts/ensure-queue.mjs";
 import { STRINGS } from "../public/js/i18n.js";
 
@@ -32,16 +32,32 @@ describe("wrangler.jsonc", () => {
   });
 
   it("Durable Object 是唯一資料層，SQLite migration 存在", () => {
-    expect(wrangler.durable_objects.bindings).toEqual([
+    expect(wrangler.durable_objects.bindings.slice(0, 2)).toEqual([
       { name: "CONVERSATION", class_name: "Conversation" },
       { name: "NEURON_COORDINATOR", class_name: "NeuronCoordinator" },
     ]);
-    expect(wrangler.env.production.durable_objects.bindings).toEqual([
+    expect(wrangler.env.production.durable_objects.bindings.slice(0, 2)).toEqual([
       { name: "CONVERSATION", class_name: "Conversation" },
       { name: "NEURON_COORDINATOR", class_name: "NeuronCoordinator" },
     ]);
     expect(wrangler.migrations[0].new_sqlite_classes).toContain("Conversation");
     expect(wrangler.migrations[1].new_sqlite_classes).toContain("NeuronCoordinator");
+    if (wrangler.durable_objects.bindings.length > 2 || wrangler.migrations.length > 2) {
+      expect(wrangler.durable_objects.bindings).toEqual([
+        { name: "CONVERSATION", class_name: "Conversation" },
+        { name: "NEURON_COORDINATOR", class_name: "NeuronCoordinator" },
+        { name: "VOTE_SHARD", class_name: "VoteShard" },
+      ]);
+      expect(wrangler.env.production.durable_objects.bindings).toEqual([
+        { name: "CONVERSATION", class_name: "Conversation" },
+        { name: "NEURON_COORDINATOR", class_name: "NeuronCoordinator" },
+        { name: "VOTE_SHARD", class_name: "VoteShard" },
+      ]);
+      expect(wrangler.migrations[2]).toEqual({
+        tag: "v3",
+        new_sqlite_classes: ["VoteShard"],
+      });
+    }
     expect(wrangler.kv_namespaces).toBeUndefined();
     expect(wrangler.d1_databases).toBeUndefined();
     expect(wrangler.r2_buckets).toBeUndefined();
@@ -233,10 +249,39 @@ describe("雙語頁面", () => {
   it("應用頁掛上 i18n 與回官網的品牌導覽", () => {
     for (const page of ["participate", "report", "admin"]) {
       const html = read(`public/${page}.html`);
+      const js = read(`public/js/${page}.js`);
       expect(html).toContain("data-i18n");
       expect(html).toContain('id="home-link"');
+      expect(js).toContain("await initI18n()");
     }
     expect(read("public/js/i18n.js")).toContain("STRINGS");
+  });
+
+  it("高併發與多語前端契約：零 DO 初始載入、本地投影、Canvas 10k 與 RTL 樣式", () => {
+    const participateJs = read("public/js/participate.js");
+    expect(participateJs).not.toContain("/next?pid=");
+    expect(participateJs).toContain("skipNext: true");
+    expect(participateJs).toContain("polis-serverless:votes:");
+    expect(participateJs).toContain("polis-serverless:pending-votes:");
+
+    const reportJs = read("public/js/report.js");
+    expect(reportJs).not.toContain("/results${query}");
+    expect(reportJs).not.toContain("/results?pid=");
+    expect(reportJs).toContain("result.pcaModel");
+    expect(reportJs).not.toMatch(/Math\.(min|max)\(\.\.\./);
+    expect(reportJs).toContain("map-canvas");
+
+    const reportHtml = read("public/report.html");
+    expect(reportHtml).not.toContain("polis.mashbean.net");
+    expect(reportHtml).toContain("https://polis.tw/");
+
+    const css = read("public/style.css");
+    expect(css).toContain('[dir="rtl"]');
+    expect(css).toContain("border-inline-start");
+
+    expect(formatNumber(1500, "en")).toContain("1");
+    expect(formatTime(1700000000000, "en").length).toBeGreaterThan(0);
+    expect(formatTime(null, "en")).toBe("");
   });
   it("statementRowAttrs 確保只有 canonical 行擁有 id=stmt-<sid> 與 tabindex=-1，摘要行不帶 ID", () => {
     const summaryRow = statementRowAttrs(42, { canonical: false });

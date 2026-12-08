@@ -1,11 +1,10 @@
-import { api, conversationIdFromPath, getPid, isNotFoundMessage, show } from "./common.js";
-import { applyI18n, mountLangSwitch, t } from "./i18n.js";
-
-applyI18n();
-mountLangSwitch(document.getElementById("lang-switch"));
+import { api, conversationIdFromPath, formatNumber, getPid, isNotFoundMessage, show } from "./common.js";
+import { applyI18n, initI18n, lang, mountLangSwitch, t } from "./i18n.js";
 
 const convId = conversationIdFromPath();
 const pid = convId ? getPid(convId) : null;
+const votesStorageKey = convId ? `polis-serverless:votes:${convId}` : null;
+const queueStorageKey = convId ? `polis-serverless:pending-votes:${convId}` : null;
 
 const titleNode = document.getElementById("conv-title");
 const descNode = document.getElementById("conv-description");
@@ -14,12 +13,51 @@ const voteSection = document.getElementById("vote-section");
 const doneSection = document.getElementById("done-section");
 const submitSection = document.getElementById("submit-section");
 const statementText = document.getElementById("statement-text");
+const translationBar = document.getElementById("translation-bar");
+const translatedFrom = document.getElementById("translated-from");
+const toggleOriginalBtn = document.getElementById("toggle-original");
 const progressFill = document.getElementById("progress-fill");
 const progressText = document.getElementById("progress-text");
+const syncStatus = document.getElementById("sync-status");
 const submitMessage = document.getElementById("submit-message");
+const submitButton = document.getElementById("submit-statement");
 
+const memStore = new Map();
+
+function readStorageJson(key, fallback) {
+  if (!key) return fallback;
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return memStore.has(key) ? memStore.get(key) : fallback;
+  }
+}
+
+function writeStorageJson(key, value) {
+  if (!key) return;
+  memStore.set(key, value);
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* 隱私模式等無法持久化時使用記憶體備援 */
+  }
+}
+
+let localVotes = readStorageJson(votesStorageKey, {});
+if (!localVotes || typeof localVotes !== "object" || Array.isArray(localVotes)) localVotes = {};
+let pendingQueue = readStorageJson(queueStorageKey, []);
+if (!Array.isArray(pendingQueue)) pendingQueue = [];
+
+let statements = [];
 let current = null;
-let busy = false;
+let showingOriginal = false;
+let convOpen = false;
+let flushing = false;
+let retryTimer = null;
+let retryFailures = 0;
+let refreshTimer = null;
+let submitBusy = false;
 
 function fail(message) {
   titleNode.textContent = t("p.loadFail");
@@ -27,42 +65,85 @@ function fail(message) {
   show(loadError, true);
 }
 
-async function loadInfo() {
-  const info = await api(`/api/conversations/${convId}`);
-  titleNode.textContent = info.title;
-  descNode.textContent = info.description;
-  document.title = `${info.title} — Pocket Polis`;
-  if (info.altUrl) {
-    document.getElementById("alt-link").href = info.altUrl;
-    show(document.getElementById("alt-banner"), true);
+function setSyncState(state, count = 0) {
+  if (!syncStatus) return;
+  syncStatus.classList.remove("saved", "syncing", "retrying");
+  if (state === "hidden") {
+    show(syncStatus, false);
+    return;
   }
-  const reportUrl = `/r/${convId}`;
-  document.getElementById("report-link").href = reportUrl;
-  document.getElementById("footer-report").href = reportUrl;
-  if (info.status !== "open") {
-    show(document.getElementById("closed-note"), true);
-    return { open: false, info };
+  syncStatus.classList.add(state);
+  if (state === "syncing") {
+    syncStatus.textContent = t("p.syncSyncing", { n: formatNumber(count, lang) });
+  } else if (state === "retrying") {
+    syncStatus.textContent = t("p.syncRetrying");
+  } else if (state === "saved") {
+    syncStatus.textContent = t("p.syncSaved");
   }
-  show(submitSection, info.allowSubmissions);
-  return { open: true, info };
+  show(syncStatus, true);
+}
+
+function getProgress() {
+  const total = statements.length;
+  let voted = 0;
+  for (const s of statements) {
+    if (Object.prototype.hasOwnProperty.call(localVotes, String(s.sid))) voted++;
+  }
+  return { voted, total };
 }
 
 function renderProgress(progress) {
   const percent = progress.total > 0 ? Math.round((progress.voted / progress.total) * 100) : 0;
   progressFill.style.width = `${percent}%`;
-  progressText.textContent = t("p.progress", { voted: progress.voted, total: progress.total });
+  progressText.textContent = t("p.progress", {
+    voted: formatNumber(progress.voted, lang),
+    total: formatNumber(progress.total, lang),
+  });
 }
 
-async function loadNext() {
-  const data = await api(`/api/conversations/${convId}/next?pid=${pid}`);
-  showNext(data.statement, data.progress);
+function pickNextStatement() {
+  const unvoted = statements.filter((s) => !Object.prototype.hasOwnProperty.call(localVotes, String(s.sid)));
+  if (unvoted.length === 0) return null;
+  let totalWeight = 0;
+  const weights = new Array(unvoted.length);
+  for (let i = 0; i < unvoted.length; i++) {
+    const w = 1 / (1 + (unvoted[i].voteCount || 0));
+    weights[i] = w;
+    totalWeight += w;
+  }
+  let r = Math.random() * totalWeight;
+  for (let i = 0; i < unvoted.length; i++) {
+    r -= weights[i];
+    if (r <= 0) return unvoted[i];
+  }
+  return unvoted[unvoted.length - 1];
+}
+
+function renderStatementCard() {
+  if (!current) return;
+  const hasOriginal = Boolean(current.translated === true && current.originalText);
+  statementText.textContent = showingOriginal && hasOriginal ? current.originalText : current.text;
+  if (hasOriginal) {
+    toggleOriginalBtn.textContent = showingOriginal ? t("p.showTranslation") : t("p.showOriginal");
+    toggleOriginalBtn.setAttribute("aria-pressed", String(showingOriginal));
+    if (current.originalLang) {
+      translatedFrom.textContent = t("p.translatedFrom", { lang: current.originalLang });
+      show(translatedFrom, true);
+    } else {
+      show(translatedFrom, false);
+    }
+    show(translationBar, true);
+  } else {
+    show(translationBar, false);
+  }
 }
 
 function showNext(statement, progress) {
   renderProgress(progress);
+  showingOriginal = false;
   if (statement) {
     current = statement;
-    statementText.textContent = statement.text;
+    renderStatementCard();
     show(voteSection, true);
     show(doneSection, false);
   } else {
@@ -72,55 +153,205 @@ function showNext(statement, progress) {
   }
 }
 
-document.querySelector(".vote-buttons").addEventListener("click", async (event) => {
-  const button = event.target.closest("button[data-vote]");
-  if (!button || !current || busy) return;
-  busy = true;
-  try {
-    const result = await api(`/api/conversations/${convId}/votes`, {
-      method: "POST",
-      body: { pid, sid: current.sid, value: Number(button.dataset.vote) },
-    });
-    // 投票回應直接帶下一句，省一次請求
-    if (result.next !== undefined) showNext(result.next, result.progress);
-    else await loadNext();
-  } catch (error) {
-    fail(t("p.voteFail", { msg: error.message }));
-  } finally {
-    busy = false;
+function scheduleQueueRetry() {
+  if (retryTimer) return;
+  const delay = Math.min(30000, 3000 * Math.pow(2, retryFailures)) + Math.floor(Math.random() * 500);
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    flushVoteQueue();
+  }, delay);
+}
+
+async function flushVoteQueue() {
+  if (flushing || pendingQueue.length === 0 || !convId || !pid) return;
+  flushing = true;
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
   }
+  let hadSync = false;
+  try {
+    while (pendingQueue.length > 0) {
+      setSyncState("syncing", pendingQueue.length);
+      const item = pendingQueue[0];
+      try {
+        await api(`/api/conversations/${convId}/votes`, {
+          method: "POST",
+          body: { pid, sid: item.sid, value: item.value, skipNext: true },
+        });
+        if (pendingQueue[0] && pendingQueue[0].sid === item.sid && pendingQueue[0].ts === item.ts) {
+          pendingQueue.shift();
+          writeStorageJson(queueStorageKey, pendingQueue);
+        }
+        retryFailures = 0;
+        hadSync = true;
+      } catch (error) {
+        if (error.status >= 400 && error.status < 500 && error.status !== 429) {
+          // 永久性用戶端錯誤（如討論已關閉或無效 sid），移出佇列避免卡死
+          if (pendingQueue[0] && pendingQueue[0].sid === item.sid && pendingQueue[0].ts === item.ts) {
+            pendingQueue.shift();
+            writeStorageJson(queueStorageKey, pendingQueue);
+          }
+          continue;
+        }
+        retryFailures++;
+        setSyncState("retrying");
+        scheduleQueueRetry();
+        return;
+      }
+    }
+    if (hadSync && pendingQueue.length === 0) {
+      setSyncState("saved");
+    }
+  } finally {
+    flushing = false;
+  }
+}
+
+async function refreshStatements(options = {}) {
+  const fetchOptions = options.force ? { cache: "no-store" } : {};
+  const data = await api(
+    `/api/conversations/${convId}/statements-public?lang=${encodeURIComponent(lang)}`,
+    fetchOptions,
+  );
+  statements = Array.isArray(data?.statements) ? data.statements : [];
+  const progress = getProgress();
+  renderProgress(progress);
+  if (!current && convOpen) {
+    showNext(pickNextStatement(), progress);
+  }
+  return data;
+}
+
+function scheduleStatementsRefresh() {
+  if (refreshTimer) clearTimeout(refreshTimer);
+  const delay = 45000 + Math.floor(Math.random() * 15000);
+  refreshTimer = setTimeout(async () => {
+    refreshTimer = null;
+    if (!document.hidden && convOpen) {
+      await refreshStatements().catch(() => {});
+    }
+    scheduleStatementsRefresh();
+  }, delay);
+}
+
+toggleOriginalBtn?.addEventListener("click", () => {
+  if (!current || !current.originalText) return;
+  showingOriginal = !showingOriginal;
+  renderStatementCard();
 });
 
-document.getElementById("check-again").addEventListener("click", () => loadNext().catch((e) => fail(e.message)));
+document.querySelector(".vote-buttons").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-vote]");
+  if (!button || !current || !convOpen) return;
+  const sid = current.sid;
+  const value = Number(button.dataset.vote);
 
-document.getElementById("submit-statement").addEventListener("click", async () => {
+  localVotes[String(sid)] = value;
+  writeStorageJson(votesStorageKey, localVotes);
+  current.voteCount = (current.voteCount || 0) + 1;
+
+  pendingQueue = pendingQueue.filter((item) => item.sid !== sid);
+  pendingQueue.push({ sid, value, ts: Date.now() });
+  writeStorageJson(queueStorageKey, pendingQueue);
+
+  showNext(pickNextStatement(), getProgress());
+  flushVoteQueue();
+});
+
+document.getElementById("check-again").addEventListener("click", () => {
+  refreshStatements({ force: true }).catch((e) => fail(e.message));
+});
+
+submitButton.addEventListener("click", async () => {
   const textarea = document.getElementById("new-statement");
   const text = textarea.value.trim();
-  if (!text || busy) return;
-  busy = true;
+  if (!text || submitBusy) return;
+  submitBusy = true;
+  submitButton.disabled = true;
   try {
     const result = await api(`/api/conversations/${convId}/statements`, {
       method: "POST",
+      retries: 0,
       body: { pid, text },
     });
     textarea.value = "";
     submitMessage.textContent = result.status === "approved" ? t("p.submitApproved") : t("p.submitPending");
     show(submitMessage, true);
-    if (result.status === "approved") await loadNext();
+    if (result.status === "approved") {
+      if (result.sid && !statements.some((s) => s.sid === result.sid)) {
+        statements.push({ sid: result.sid, text, originalText: text, translated: false, voteCount: 0 });
+      }
+      const progress = getProgress();
+      renderProgress(progress);
+      if (!current) showNext(pickNextStatement(), progress);
+      refreshStatements({ force: true }).catch(() => {});
+    }
   } catch (error) {
-    submitMessage.textContent = t("p.submitFail", { msg: error.message });
+    const code = String(error.code || "").toLowerCase();
+    if (error.status === 429 || code === "rate_limited" || /rate.?limit|too many/i.test(error.message)) {
+      submitMessage.textContent = t("p.rateLimited");
+    } else if (
+      error.status === 409 ||
+      code === "duplicate_statement" ||
+      /duplicate|already exists|similar/i.test(error.message)
+    ) {
+      submitMessage.textContent = t("p.duplicateStatement");
+    } else {
+      submitMessage.textContent = t("p.submitFail", {
+        msg: isNotFoundMessage(error.message) ? t("app.notFound") : error.message,
+      });
+    }
     show(submitMessage, true);
   } finally {
-    busy = false;
+    submitBusy = false;
+    submitButton.disabled = false;
+  }
+});
+
+window.addEventListener("online", () => {
+  if (pendingQueue.length > 0) flushVoteQueue();
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    if (pendingQueue.length > 0) flushVoteQueue();
   }
 });
 
 (async () => {
+  await initI18n();
+  applyI18n();
+  mountLangSwitch(document.getElementById("lang-switch"));
+
   if (!convId) return fail(t("app.badUrl"));
   try {
-    const { open } = await loadInfo();
-    if (open) await loadNext();
-    else {
+    const [info, statementsData] = await Promise.all([
+      api(`/api/conversations/${convId}?lang=${encodeURIComponent(lang)}`),
+      api(`/api/conversations/${convId}/statements-public?lang=${encodeURIComponent(lang)}`),
+    ]);
+
+    titleNode.textContent = info.title;
+    descNode.textContent = info.description;
+    document.title = `${info.title} — Pocket Polis`;
+    if (info.altUrl) {
+      document.getElementById("alt-link").href = info.altUrl;
+      show(document.getElementById("alt-banner"), true);
+    }
+    const reportUrl = `/r/${convId}`;
+    document.getElementById("report-link").href = reportUrl;
+    document.getElementById("footer-report").href = reportUrl;
+
+    statements = Array.isArray(statementsData?.statements) ? statementsData.statements : [];
+    convOpen = info.status === "open";
+
+    if (convOpen) {
+      show(submitSection, info.allowSubmissions);
+      showNext(pickNextStatement(), getProgress());
+      scheduleStatementsRefresh();
+      if (pendingQueue.length > 0) flushVoteQueue();
+    } else {
+      show(document.getElementById("closed-note"), true);
       show(voteSection, false);
       show(doneSection, true);
     }

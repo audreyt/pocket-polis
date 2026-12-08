@@ -1,19 +1,24 @@
-import { accessibleTextColor, api, conversationIdFromPath, el, groupColor, isNotFoundMessage, show, statementRowAttrs } from "./common.js";
-import { applyI18n, lang, mountLangSwitch, t } from "./i18n.js";
-
-applyI18n();
-mountLangSwitch(document.getElementById("lang-switch"));
-
-if (lang === "en") {
-  const methodLink = document.getElementById("method-link");
-  if (methodLink) methodLink.href = "/en/guide#how-it-works";
-}
+import {
+  accessibleTextColor,
+  api,
+  conversationIdFromPath,
+  el,
+  formatNumber,
+  formatTime,
+  groupColor,
+  isNotFoundMessage,
+  show,
+  statementRowAttrs,
+} from "./common.js";
+import { applyI18n, initI18n, lang, mountLangSwitch, t } from "./i18n.js";
 
 const convId = conversationIdFromPath();
 const SVG_NS = "http://www.w3.org/2000/svg";
+const CANVAS_THRESHOLD = 400;
 
 let statementIndex = new Map();
 let currentMathResult = null;
+let currentYou = null;
 let currentSynthesis = null;
 let activeThemeFilter = null;
 let infoLoaded = false;
@@ -32,12 +37,60 @@ function fail(message) {
   }
 }
 
-function pidForReadOnly() {
+function readLocalVotes() {
+  if (!convId) return null;
   try {
-    return localStorage.getItem(`polis-serverless:pid:${convId}`);
+    const raw = localStorage.getItem(`polis-serverless:votes:${convId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * 依後端回傳的 pcaModel 在瀏覽器端即時投影「你」的位置，
+ * 讓 /results 保持 100% 匿名且可被邊緣快取。
+ */
+function projectLocalParticipant(votesObj, model, inclusionThreshold) {
+  if (!votesObj || !model || !Array.isArray(model.sids) || model.sids.length === 0) return null;
+  const sids = model.sids;
+  let nVoted = 0;
+  let x = 0;
+  let y = 0;
+  for (let j = 0; j < sids.length; j++) {
+    const key = String(sids[j]);
+    if (!Object.prototype.hasOwnProperty.call(votesObj, key)) continue;
+    const v = votesObj[key];
+    if (v !== 1 && v !== -1 && v !== 0) continue;
+    nVoted++;
+    const centered = v - model.colMeans[j];
+    x += centered * model.comp1[j];
+    y += centered * model.comp2[j];
+  }
+  const threshold = Number.isFinite(inclusionThreshold) ? inclusionThreshold : 1;
+  if (nVoted < threshold || nVoted === 0) return null;
+  const scale = Math.sqrt(sids.length / nVoted);
+  const px = x * scale;
+  const py = y * scale;
+
+  let group = 0;
+  if (Array.isArray(model.groupCenters) && model.groupCenters.length > 0) {
+    let bestDist = Infinity;
+    for (let g = 0; g < model.groupCenters.length; g++) {
+      const center = model.groupCenters[g];
+      if (!center) continue;
+      const dx = px - center[0];
+      const dy = py - center[1];
+      const dist = dx * dx + dy * dy;
+      if (dist < bestDist) {
+        bestDist = dist;
+        group = g;
+      }
+    }
+  }
+  return { x: px, y: py, group };
 }
 
 function svgEl(tag, attrs) {
@@ -58,7 +111,7 @@ function renderStats(result) {
   for (const item of items) {
     row.append(
       el("div", { class: "stat" }, [
-        el("div", { class: "value", text: String(item.value) }),
+        el("div", { class: "value", text: formatNumber(item.value, lang) }),
         el("div", { class: "label", text: item.label }),
       ]),
     );
@@ -124,29 +177,72 @@ function hullPath(points, padding) {
   return d;
 }
 
+function drawCanvasDots(canvas, points, toScreen, w, h) {
+  const dpr = Math.max(2, window.devicePixelRatio || 1);
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const surfaceColor = getComputedStyle(document.documentElement).getPropertyValue("--surface").trim() || "#ffffff";
+  const groupColors = new Map();
+  const radius = points.length > 900 ? 3.4 : 4.0;
+
+  ctx.lineWidth = 1.0;
+  ctx.strokeStyle = surfaceColor;
+
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    let color = groupColors.get(p.group);
+    if (!color) {
+      color = groupColor(p.group);
+      groupColors.set(p.group, color);
+    }
+    const pos = toScreen(p);
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.globalAlpha = 0.9;
+    ctx.stroke();
+  }
+}
+
 function renderMap(result, you) {
   const container = document.getElementById("map-container");
   container.replaceChildren();
   const legend = document.getElementById("legend");
   legend.replaceChildren();
+  const downsampledNote = document.getElementById("map-downsampled-note");
 
   if (result.points.length === 0) {
     container.append(el("p", { class: "muted card", text: t("r.mapEmpty") }));
     show(document.getElementById("you-note"), false);
+    if (downsampledNote) show(downsampledNote, false);
     return;
   }
 
-  const xs = result.points.map((p) => p.x);
-  const ys = result.points.map((p) => p.y);
-  if (you) {
-    xs.push(you.x);
-    ys.push(you.y);
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < result.points.length; i++) {
+    const p = result.points[i];
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
   }
-
-  const minX = Math.min(...xs);
-  const maxX = Math.max(...xs);
-  const minY = Math.min(...ys);
-  const maxY = Math.max(...ys);
+  if (you) {
+    if (you.x < minX) minX = you.x;
+    if (you.x > maxX) maxX = you.x;
+    if (you.y < minY) minY = you.y;
+    if (you.y > maxY) maxY = you.y;
+  }
 
   const spanX = Math.max(maxX - minX, 0.5);
   const spanY = Math.max(maxY - minY, 0.5);
@@ -166,9 +262,10 @@ function renderMap(result, you) {
     y: h / 2 - (p.y - cyWorld) * scale,
   });
 
+  const useCanvas = result.points.length > CANVAS_THRESHOLD;
   const svg = svgEl("svg", {
     viewBox: `0 0 ${w} ${h}`,
-    class: "map-svg",
+    class: useCanvas ? "map-svg map-svg-overlay" : "map-svg",
     role: "img",
     "aria-label": t("r.mapTitle"),
   });
@@ -198,22 +295,27 @@ function renderMap(result, you) {
     }
   }
 
-  // 2. 參與者圓點
-  const pts = result.points.map((p, idx) => ({ ...toScreen(p), group: p.group, idx }));
-  for (const pt of pts) {
-    const color = groupColor(pt.group);
-    const circle = svgEl("circle", {
-      cx: pt.x.toFixed(1),
-      cy: pt.y.toFixed(1),
-      r: "4.8",
-      fill: color,
-      "fill-opacity": "0.88",
-      stroke: "var(--surface)",
-      "stroke-width": "1.2",
-      class: "dot",
-    });
-    circle.style.animationDelay = `${Math.min(pt.idx * 12, 400)}ms`;
-    svg.append(circle);
+  // 2. 參與者圓點（少量點用 SVG，> 400 點用高解析度 Canvas 圖層）
+  let canvasNode = null;
+  if (useCanvas) {
+    canvasNode = el("canvas", { class: "map-canvas", "aria-hidden": "true" });
+  } else {
+    for (let idx = 0; idx < result.points.length; idx++) {
+      const pt = toScreen(result.points[idx]);
+      const color = groupColor(result.points[idx].group);
+      const circle = svgEl("circle", {
+        cx: pt.x.toFixed(1),
+        cy: pt.y.toFixed(1),
+        r: "4.8",
+        fill: color,
+        "fill-opacity": "0.88",
+        stroke: "var(--surface)",
+        "stroke-width": "1.2",
+        class: "dot",
+      });
+      circle.style.animationDelay = `${Math.min(idx * 12, 400)}ms`;
+      svg.append(circle);
+    }
   }
 
   // 3. 群體標籤
@@ -280,12 +382,30 @@ function renderMap(result, you) {
     show(document.getElementById("you-note"), false);
   }
 
-  container.append(svg);
+  if (canvasNode) {
+    const stage = el("div", { class: "map-stage" }, [canvasNode, svg]);
+    container.append(stage);
+    drawCanvasDots(canvasNode, result.points, toScreen, w, h);
+  } else {
+    container.append(svg);
+  }
+
+  if (downsampledNote) {
+    if (result.pointsDownsampled) {
+      downsampledNote.textContent = t("r.mapDownsampled", {
+        shown: formatNumber(result.points.length, lang),
+        total: formatNumber(result.pointsTotal || result.nParticipantsClustered, lang),
+      });
+      show(downsampledNote, true);
+    } else {
+      show(downsampledNote, false);
+    }
+  }
 
   for (const g of result.groups) {
     const dot = el("span", { class: "dot" });
     dot.style.backgroundColor = groupColor(g.id);
-    legend.append(el("span", {}, [dot, t("r.groupLabel", { label: g.label, size: g.size })]));
+    legend.append(el("span", {}, [dot, t("r.groupLabel", { label: g.label, size: formatNumber(g.size, lang) })]));
   }
 }
 
@@ -351,7 +471,7 @@ function schedulePendingPoll() {
     pendingPollTimer = null;
     if (document.hidden) return;
     try {
-      const res = await api(`/api/conversations/${convId}/synthesis?lang=${lang}`);
+      const res = await api(`/api/conversations/${convId}/synthesis?lang=${encodeURIComponent(lang)}`);
       if (res) {
         // 輪詢可能取回不同 mathRevision 的已完成綜整（例如投票／陳述在佇列任務期間變更）：
         // 若為非 stale 的 ready 且 revision 與當前結果不一致，直接重整結果與陳述，避免用舊列表渲染新引用
@@ -384,6 +504,7 @@ function schedulePendingPoll() {
     }
   }, pollIntervalMs);
 }
+
 function setModelBadge(synthesis) {
   const modelBadge = document.getElementById("ai-model-badge");
   if (!modelBadge) return;
@@ -455,7 +576,6 @@ function renderAiOverview(synthesis, mathResult) {
     return;
   }
 
-
   if (synthesis.status === "pending") {
     statusBadge.textContent = t("r.aiPending");
     statusBadge.className = "badge ai-status-badge info pulse";
@@ -523,10 +643,7 @@ function renderAiOverview(synthesis, mathResult) {
       pendingPollTimer = null;
     }
     statusBadge.textContent = t("r.aiGeneratedAt", {
-      time: new Date(synthesis.generatedAt).toLocaleTimeString(lang === "en" ? "en-US" : "zh-TW", {
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
+      time: formatTime(synthesis.generatedAt, lang, { hour: "2-digit", minute: "2-digit" }),
     });
     statusBadge.className = "badge ai-status-badge ready";
   }
@@ -566,9 +683,9 @@ function renderAiOverview(synthesis, mathResult) {
       el("p", {
         class: "muted provenance-line",
         text: t("r.provenance", {
-          s: synthesis.provenance.statementCount,
-          v: synthesis.provenance.voteCount,
-          p: synthesis.provenance.participantCount,
+          s: formatNumber(synthesis.provenance.statementCount, lang),
+          v: formatNumber(synthesis.provenance.voteCount, lang),
+          p: formatNumber(synthesis.provenance.participantCount, lang),
         }),
       }),
     );
@@ -610,7 +727,7 @@ function renderThemes(themes) {
     const chipsChildren = previewSids.map((sid) => citationButton(sid));
     if (remaining > 0) {
       chipsChildren.push(
-        el("span", { class: "badge count-badge more-badge", text: `+${remaining}` }),
+        el("span", { class: "badge count-badge more-badge", text: `+${formatNumber(remaining, lang)}` }),
       );
     }
 
@@ -638,7 +755,7 @@ function renderThemes(themes) {
           el("h3", { text: th.title }),
           el("span", {
             class: "badge count-badge",
-            text: t("r.themeStatements", { n: totalCount }),
+            text: t("r.themeStatements", { n: formatNumber(totalCount, lang) }),
           }),
         ]),
         el("p", { class: "muted theme-desc", text: th.description }),
@@ -805,7 +922,9 @@ function renderGroupPortraits(portraits) {
     const card = el("div", { class: "card portrait-card" });
     card.style.borderTop = `4px solid ${color}`;
 
-    const title = el("h4", { text: `${t("r.groupLabel", { label: p.groupLabel, size: p.size })} · ${p.title}` });
+    const title = el("h4", {
+      text: `${t("r.groupLabel", { label: p.groupLabel, size: formatNumber(p.size, lang) })} · ${p.title}`,
+    });
     title.style.color = color;
     card.append(title);
 
@@ -861,7 +980,7 @@ function renderGroups(result) {
   }
   for (const g of result.groups) {
     const card = el("div", { class: "card" });
-    const heading = el("h3", { text: t("r.groupLabel", { label: g.label, size: g.size }) });
+    const heading = el("h3", { text: t("r.groupLabel", { label: g.label, size: formatNumber(g.size, lang) }) });
     heading.style.marginTop = "0";
     heading.style.color = groupColor(g.id);
     card.append(heading);
@@ -884,12 +1003,38 @@ function renderGroups(result) {
   }
 }
 
+function buildStatementTextNode(stat, fallbackText, className = "") {
+  const bodyNode = el("div", className ? { class: className, text: stat ? stat.text : fallbackText } : { text: stat ? stat.text : fallbackText });
+  if (!stat || stat.translated !== true || !stat.originalText) {
+    return [bodyNode, null];
+  }
+  let showingOriginal = false;
+  const noticeTitle = stat.originalLang
+    ? t("r.translatedNotice", { lang: stat.originalLang })
+    : t("r.translatedNotice");
+  const toggleBtn = el("button", {
+    type: "button",
+    class: "pill-toggle inline-toggle",
+    text: t("r.showOriginal"),
+    title: noticeTitle,
+    "aria-pressed": "false",
+  });
+  toggleBtn.addEventListener("click", () => {
+    showingOriginal = !showingOriginal;
+    bodyNode.textContent = showingOriginal ? stat.originalText : stat.text;
+    toggleBtn.textContent = showingOriginal ? t("r.showTranslation") : t("r.showOriginal");
+    toggleBtn.setAttribute("aria-pressed", String(showingOriginal));
+  });
+  return [bodyNode, toggleBtn];
+}
+
 function statementLine(sid, extraNodes) {
   const stat = statementIndex.get(sid);
   if (!stat) return null;
+  const [bodyNode, toggleBtn] = buildStatementTextNode(stat, `#${sid}`);
   return el("div", statementRowAttrs(sid, { canonical: false }), [
     citationButton(sid),
-    el("div", { class: "text" }, [stat.text, el("div", {}, extraNodes)]),
+    el("div", { class: "text" }, [bodyNode, el("div", { class: "statement-meta-row" }, [...extraNodes, toggleBtn])]),
   ]);
 }
 
@@ -902,7 +1047,7 @@ function renderStatements(result) {
   let stats = [...result.statementStats].sort((a, b) => b.agrees - a.agrees);
 
   if (activeThemeFilter !== null && currentSynthesis && currentSynthesis.themes) {
-    const activeTheme = currentSynthesis.themes.find((t) => t.id === activeThemeFilter);
+    const activeTheme = currentSynthesis.themes.find((th) => th.id === activeThemeFilter);
     if (activeTheme) {
       const unionSids = activeTheme.statementIds && activeTheme.statementIds.length > 0
         ? activeTheme.statementIds
@@ -935,22 +1080,26 @@ function renderStatements(result) {
       bar.append(seg);
     }
     const stat = statementIndex.get(s.sid);
+    const [bodyNode, toggleBtn] = buildStatementTextNode(stat, `#${s.sid}`, "statement-body");
     container.append(
       el("div", statementRowAttrs(s.sid, { canonical: true }), [
         citationButton(s.sid),
         el("div", { class: "text" }, [
-          el("div", { class: "statement-body", text: stat ? stat.text : `#${s.sid}` }),
+          bodyNode,
           bar,
-          el("div", {
-            class: "muted counts-line",
-            text: t("r.counts", {
-              a: s.agrees,
-              d: s.disagrees,
-              p: s.passes,
-              ap: Math.round((s.agrees / total) * 100),
-              dp: Math.round((s.disagrees / total) * 100),
+          el("div", { class: "statement-meta-row" }, [
+            el("div", {
+              class: "muted counts-line",
+              text: t("r.counts", {
+                a: formatNumber(s.agrees, lang),
+                d: formatNumber(s.disagrees, lang),
+                p: formatNumber(s.passes, lang),
+                ap: Math.round((s.agrees / total) * 100),
+                dp: Math.round((s.disagrees / total) * 100),
+              }),
             }),
-          }),
+            toggleBtn,
+          ]),
         ]),
       ]),
     );
@@ -958,8 +1107,11 @@ function renderStatements(result) {
 }
 
 async function loadStatementTexts(fetchOptions = {}) {
-  const data = await api(`/api/conversations/${convId}/statements-public`, fetchOptions);
-  statementIndex = new Map(data.statements.map((s) => [s.sid, s]));
+  const data = await api(
+    `/api/conversations/${convId}/statements-public?lang=${encodeURIComponent(lang)}`,
+    fetchOptions,
+  );
+  statementIndex = new Map((data.statements || []).map((s) => [s.sid, s]));
 }
 
 async function refresh(options = {}) {
@@ -968,7 +1120,7 @@ async function refresh(options = {}) {
     : {};
 
   if (!infoLoaded) {
-    const info = await api(`/api/conversations/${convId}`, fetchOptions);
+    const info = await api(`/api/conversations/${convId}?lang=${encodeURIComponent(lang)}`, fetchOptions);
     document.getElementById("conv-title").textContent = info.title;
     document.getElementById("conv-description").textContent = info.description;
     document.title = `${info.title} · ${t("r.title")} — Pocket Polis`;
@@ -985,24 +1137,28 @@ async function refresh(options = {}) {
     infoLoaded = true;
   }
 
-  const pid = pidForReadOnly();
-  const query = pid ? `?pid=${pid}` : "";
-
-  const [resultsRes, synthesisRes] = await Promise.allSettled([
-    api(`/api/conversations/${convId}/results${query}`, fetchOptions),
-    api(`/api/conversations/${convId}/synthesis?lang=${lang}`, fetchOptions),
+  const [resultsRes, synthesisRes, statementsRes] = await Promise.allSettled([
+    api(`/api/conversations/${convId}/results`, fetchOptions),
+    api(`/api/conversations/${convId}/synthesis?lang=${encodeURIComponent(lang)}`, fetchOptions),
+    statementIndex.size === 0
+      ? loadStatementTexts(fetchOptions)
+      : Promise.resolve(),
   ]);
 
   if (resultsRes.status === "rejected") {
     throw resultsRes.reason;
   }
 
-  const { result, you } = resultsRes.value;
+  const { result, you: serverYou } = resultsRes.value;
   currentMathResult = result;
 
-  if (result.statementStats.some((s) => !statementIndex.has(s.sid))) {
+  if (statementsRes.status === "rejected" || result.statementStats.some((s) => !statementIndex.has(s.sid))) {
     await loadStatementTexts(fetchOptions);
   }
+
+  const localVotes = readLocalVotes();
+  const you = projectLocalParticipant(localVotes, result.pcaModel, result.inclusionThreshold) || serverYou || null;
+  currentYou = you;
 
   renderStats(result);
   renderMap(result, you);
@@ -1017,9 +1173,9 @@ async function refresh(options = {}) {
   }
 
   document.getElementById("computed-at").textContent = t("r.computedAt", {
-    time: new Date(result.computedAt).toLocaleString(lang === "en" ? "en-US" : "zh-TW"),
-    n: result.nParticipantsClustered,
-    m: result.inclusionThreshold,
+    time: formatTime(result.computedAt, lang, { dateStyle: "short", timeStyle: "short" }),
+    n: formatNumber(result.nParticipantsClustered, lang),
+    m: formatNumber(result.inclusionThreshold, lang),
   });
 }
 
@@ -1031,7 +1187,20 @@ document.getElementById("clear-theme-filter")?.addEventListener("click", () => {
 
 document.getElementById("refresh").addEventListener("click", () => refresh({ force: true }).catch((e) => fail(e.message)));
 
+window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change", () => {
+  if (currentMathResult) renderMap(currentMathResult, currentYou);
+});
+
 (async () => {
+  await initI18n();
+  applyI18n();
+  mountLangSwitch(document.getElementById("lang-switch"));
+
+  if (lang !== "zh-TW" && lang !== "zh-CN") {
+    const methodLink = document.getElementById("method-link");
+    if (methodLink) methodLink.href = "/en/guide#how-it-works";
+  }
+
   if (!convId) return fail(t("app.badUrl"));
   try {
     await refresh();

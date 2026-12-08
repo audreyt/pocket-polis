@@ -51,7 +51,18 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: "PingFang TC", "Noto Sans TC", -apple-system, "Segoe UI", sans-serif;
+  font-family:
+    "PingFang TC", "Noto Sans TC",
+    "PingFang SC", "Noto Sans SC",
+    "Hiragino Sans", "Noto Sans JP",
+    "Apple SD Gothic Neo", "Noto Sans KR",
+    "Noto Sans Arabic", "Geeza Pro", "Tahoma",
+    "Noto Sans Hebrew", "Arial Hebrew",
+    "Noto Nastaliq Urdu", "Noto Naskh Arabic",
+    "Noto Sans Devanagari", "Kohinoor Devanagari",
+    "Noto Sans Bengali", "Noto Sans Tamil", "Noto Sans Thai",
+    "Noto Sans Ethiopic", "Nyala",
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   line-height: 1.7;
   -webkit-font-smoothing: antialiased;
 }
@@ -99,7 +110,7 @@ a {
 }
 
 ul {
-  padding-left: 1.3rem;
+  padding-inline-start: 1.3rem;
   margin: 0.5rem 0;
 }
 
@@ -146,7 +157,7 @@ li {
   font-size: 1.02rem;
   color: var(--text);
   text-decoration: none;
-  margin-right: auto;
+  margin-inline-end: auto;
 }
 
 .site-nav .wordmark img {
@@ -172,20 +183,32 @@ li {
 }
 
 .lang-switch a,
+.lang-switch select,
 .site-nav .lang {
+  font: inherit;
   font-size: 0.82rem;
   color: var(--muted);
+  background: var(--surface);
   text-decoration: none;
   border: 1px solid var(--border);
   border-radius: 999px;
   padding: 0.14rem 0.7rem;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.lang-switch select {
+  padding-inline: 0.65rem;
+  max-width: 11.5rem;
 }
 
 .lang-switch a:hover,
+.lang-switch select:hover,
+.lang-switch select:focus-visible,
 .site-nav .lang:hover {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--text);
+  outline: none;
 }
 
 .page-top {
@@ -212,7 +235,7 @@ li {
 }
 
 .site-nav.compact .lang-switch {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 /* ---- Hero ---- */
@@ -303,7 +326,7 @@ li {
   content: "✓";
   color: var(--accent-2);
   font-weight: 700;
-  margin-right: 0.35rem;
+  margin-inline-end: 0.35rem;
 }
 
 /* ---- 按鈕 ---- */
@@ -379,6 +402,7 @@ button.pass {
 /* ---- 表單 ---- */
 
 input[type="text"],
+input[type="search"],
 textarea {
   font: inherit;
   width: 100%;
@@ -390,6 +414,7 @@ textarea {
 }
 
 input[type="text"]:focus,
+input[type="search"]:focus,
 textarea:focus {
   outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent);
   border-color: var(--accent);
@@ -424,12 +449,69 @@ label {
 .statement-card {
   min-height: 8.5rem;
   display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
   align-items: center;
   justify-content: center;
   text-align: center;
   font-size: 1.25rem;
   padding: 2.2rem 1.6rem;
   line-height: 1.6;
+}
+
+.translation-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  font-size: 0.82rem;
+}
+
+.translation-meta {
+  font-size: 0.78rem;
+}
+
+.pill-toggle {
+  font: inherit;
+  font-size: 0.76rem;
+  padding: 0.16rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.pill-toggle:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.progress-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.4rem 1rem;
+}
+
+.sync-status {
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin: 0.25rem 0;
+}
+
+.sync-status.saved {
+  color: var(--agree);
+}
+
+.sync-status.syncing {
+  color: var(--accent);
+}
+
+.sync-status.retrying {
+  color: var(--disagree);
 }
 
 .vote-buttons {
@@ -491,6 +573,25 @@ label {
   font-size: 0.82rem;
 }
 
+.map-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 520 / 340;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.map-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
 .map-svg {
   width: 100%;
   height: auto;
@@ -498,6 +599,21 @@ label {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
+}
+
+.map-svg.map-svg-overlay {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  display: block;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+.map-footnote {
+  font-size: 0.84rem;
+  margin-top: 0.45rem;
 }
 
 .map-svg circle.dot {
@@ -532,7 +648,15 @@ label {
   width: 0.7em;
   height: 0.7em;
   border-radius: 50%;
-  margin-right: 0.35em;
+  margin-inline-end: 0.35em;
+}
+
+.statement-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.25rem;
 }
 
 .statement-row {
@@ -677,7 +801,7 @@ label {
 }
 
 .ai-overview-card {
-  border-left: 4px solid var(--accent);
+  border-inline-start: 4px solid var(--accent);
   padding: 1.4rem 1.6rem;
 }
 
@@ -813,7 +937,7 @@ label {
 }
 
 .stale-banner {
-  border-left-color: var(--disagree);
+  border-inline-start-color: var(--disagree);
   background: color-mix(in srgb, var(--disagree) 8%, var(--surface-2));
   margin: 0 0 0.8rem 0;
   padding: 0.45rem 0.8rem;
@@ -838,7 +962,7 @@ label {
 
 /* 跨群共識卡片 */
 .common-ground-card {
-  border-left: 4px solid var(--agree);
+  border-inline-start: 4px solid var(--agree);
 }
 
 .cg-points-list {
@@ -884,7 +1008,7 @@ label {
 
 /* 分歧與張力卡片 */
 .tension-card {
-  border-left: 4px solid var(--group-1);
+  border-inline-start: 4px solid var(--group-1);
   margin: 0.9rem 0;
 }
 
@@ -955,7 +1079,7 @@ label {
   align-items: center;
   gap: 0.35rem;
   font-size: 0.85rem;
-  margin-left: 0.4rem;
+  margin-inline-start: 0.4rem;
 }
 
 .tension-stat-compare .group-stat-pill {
@@ -1075,10 +1199,13 @@ code {
 }
 
 .notice {
-  border-left: 3px solid var(--accent);
+  border-inline-start: 3px solid var(--accent);
   padding: 0.5rem 0.9rem;
   background: var(--surface-2);
-  border-radius: 0 var(--radius) var(--radius) 0;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  border-start-end-radius: var(--radius);
+  border-end-end-radius: var(--radius);
   margin: 1rem 0;
 }
 
@@ -1105,7 +1232,7 @@ code {
 }
 
 .steps {
-  padding-left: 0;
+  padding-inline-start: 0;
   margin: 1rem 0;
   list-style: none;
   counter-reset: step;
@@ -1142,7 +1269,7 @@ code {
 }
 
 ol.steps-plain {
-  padding-left: 1.3rem;
+  padding-inline-start: 1.3rem;
   margin: 0.6rem 0;
 }
 
@@ -1215,13 +1342,105 @@ footer .credit {
   font-weight: 600;
 }
 
+/* ---- 管理頁工具列與批次操作 ---- */
+
+.admin-toolbar {
+  padding: 0.9rem 1.1rem;
+}
+
+.admin-search-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem 0.9rem;
+  align-items: center;
+}
+
+.admin-search-row input[type="search"] {
+  flex: 1 1 13rem;
+}
+
+.inline-check {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.bulk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.6rem 1rem;
+  margin: 0.5rem 0;
+}
+
+.bulk-actions .actions {
+  margin-top: 0;
+}
+
+.pending-row {
+  align-items: center;
+  padding-inline: 0.5rem;
+  border-radius: 8px;
+}
+
+.pending-row.focused-pending {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.pending-check {
+  flex-shrink: 0;
+  width: 1.05rem;
+  height: 1.05rem;
+}
+
+.pending-badges {
+  margin-top: 0.3rem;
+}
+
+.badge.warning-badge {
+  color: var(--disagree);
+  border-color: color-mix(in srgb, var(--disagree) 35%, transparent);
+  background: color-mix(in srgb, var(--disagree) 10%, transparent);
+}
+
+.shortcuts-hint {
+  font-size: 0.8rem;
+  margin: 0.25rem 0 0.5rem;
+}
+
+/* ---- RTL 與多語排版支援 ---- */
+
+[dir="rtl"] .rtl-flip {
+  display: inline-block;
+  transform: scaleX(-1);
+}
+
+[dir="rtl"] .link-row code,
+[dir="rtl"] pre {
+  direction: ltr;
+  text-align: left;
+}
+
+[dir="rtl"] .eyebrow,
+[lang="ar"] .eyebrow,
+[lang="fa"] .eyebrow,
+[lang="ur"] .eyebrow,
+[lang="hi"] .eyebrow,
+[lang="bn"] .eyebrow,
+[lang="ta"] .eyebrow {
+  letter-spacing: 0;
+}
+
 /* 行動裝置觸控目標尺寸（44px 最小觸控範圍） */
 @media (pointer: coarse) {
   .sid-chip,
   .theme-filter-btn,
+  .pill-toggle,
   .button,
   .site-nav .lang,
-  .lang-switch a {
+  .lang-switch a,
+  .lang-switch select {
     min-height: 44px;
     min-width: 44px;
     display: inline-flex;

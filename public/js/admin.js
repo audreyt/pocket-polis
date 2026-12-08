@@ -1,16 +1,27 @@
-import { api, conversationIdFromPath, copyText, el, isNotFoundMessage, show } from "./common.js";
-import { applyI18n, mountLangSwitch, t } from "./i18n.js";
-
-applyI18n();
-mountLangSwitch(document.getElementById("lang-switch"));
+import { api, conversationIdFromPath, copyText, el, formatNumber, formatTime, isNotFoundMessage, show } from "./common.js";
+import { applyI18n, initI18n, lang, mountLangSwitch, t } from "./i18n.js";
 
 const convId = conversationIdFromPath();
 const storageKey = `polis-serverless:admin:${convId}`;
 const panel = document.getElementById("panel");
 const tokenSection = document.getElementById("token-section");
 const loadError = document.getElementById("load-error");
+const statsBar = document.getElementById("admin-stats-bar");
+const searchInput = document.getElementById("statement-search");
+const autoRefreshToggle = document.getElementById("auto-refresh-toggle");
+const regenBtn = document.getElementById("regen-synthesis");
+const regenMessage = document.getElementById("regen-message");
+const bulkToolbar = document.getElementById("bulk-toolbar");
+const selectAllCheckbox = document.getElementById("select-all-pending");
+const bulkApproveBtn = document.getElementById("bulk-approve");
+const bulkRejectBtn = document.getElementById("bulk-reject");
 
 let token = null;
+let latestOverview = null;
+let searchQuery = "";
+let selectedSids = new Set();
+let focusedPendingSid = null;
+let autoRefreshTimer = null;
 
 function fail(message) {
   loadError.textContent = isNotFoundMessage(message) ? t("app.notFound") : message;
@@ -43,9 +54,224 @@ function loadToken() {
 
 const authHeaders = () => ({ Authorization: `Bearer ${token}` });
 
+function normalizeText(text) {
+  return String(text || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s\p{P}\p{S}]+/gu, " ")
+    .trim();
+}
+
+function bigrams(str) {
+  const compact = str.replace(/\s+/g, "");
+  const set = new Set();
+  for (let i = 0; i < compact.length - 1; i++) {
+    set.add(compact.slice(i, i + 2));
+  }
+  return set;
+}
+
+function isNearDuplicate(pendingText, approvedEntries) {
+  const norm = normalizeText(pendingText);
+  if (!norm) return false;
+  const normBigrams = bigrams(norm);
+  for (const app of approvedEntries) {
+    if (norm === app.norm) return true;
+    if (norm.length >= 12 && app.norm.length >= 12 && (app.norm.includes(norm) || norm.includes(app.norm))) {
+      return true;
+    }
+    if (normBigrams.size >= 4 && app.bigrams.size >= 4) {
+      let overlap = 0;
+      for (const bg of normBigrams) {
+        if (app.bigrams.has(bg)) overlap++;
+      }
+      const union = normBigrams.size + app.bigrams.size - overlap;
+      if (union > 0 && overlap / union >= 0.72) return true;
+    }
+  }
+  return false;
+}
+
+function renderStatsBar(overview) {
+  if (!statsBar) return;
+  statsBar.replaceChildren();
+  const statements = overview.statements || [];
+  const stats = overview.stats || {
+    participants: null,
+    votes: null,
+    approved: statements.filter((s) => s.status === "approved").length,
+    pending: statements.filter((s) => s.status === "pending").length,
+    rejected: statements.filter((s) => s.status === "rejected").length,
+    shardCount: null,
+    mathComputedAt: null,
+    synthesisStatus: null,
+  };
+
+  const items = [
+    { label: t("a.statsParticipants"), value: stats.participants !== null && stats.participants !== undefined ? formatNumber(stats.participants, lang) : "—" },
+    { label: t("a.statsVotes"), value: stats.votes !== null && stats.votes !== undefined ? formatNumber(stats.votes, lang) : "—" },
+    { label: t("a.statsApproved"), value: formatNumber(stats.approved ?? 0, lang) },
+    { label: t("a.statsPending"), value: formatNumber(stats.pending ?? 0, lang) },
+    { label: t("a.statsRejected"), value: formatNumber(stats.rejected ?? 0, lang) },
+    { label: t("a.statsShards"), value: stats.shardCount !== null && stats.shardCount !== undefined ? formatNumber(stats.shardCount, lang) : "—" },
+    {
+      label: t("a.statsMathAt"),
+      value: stats.mathComputedAt
+        ? formatTime(stats.mathComputedAt, lang, { dateStyle: "short", timeStyle: "short" })
+        : t("a.statsNever"),
+    },
+    { label: t("a.statsSynthesis"), value: stats.synthesisStatus || "—" },
+  ];
+
+  for (const item of items) {
+    statsBar.append(
+      el("div", { class: "stat" }, [
+        el("div", { class: "value", text: String(item.value) }),
+        el("div", { class: "label", text: item.label }),
+      ]),
+    );
+  }
+}
+
+function matchesSearch(statement, query) {
+  if (!query) return true;
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return statement.text.toLowerCase().includes(q) || `#${statement.sid}`.includes(q);
+}
+
+function updateBulkControls(visiblePending) {
+  const visibleSelectedCount = visiblePending.filter((s) => selectedSids.has(s.sid)).length;
+  if (selectAllCheckbox) {
+    selectAllCheckbox.checked = visiblePending.length > 0 && visibleSelectedCount === visiblePending.length;
+    selectAllCheckbox.indeterminate = visibleSelectedCount > 0 && visibleSelectedCount < visiblePending.length;
+  }
+  const anySelected = selectedSids.size > 0;
+  if (bulkApproveBtn) bulkApproveBtn.disabled = !anySelected;
+  if (bulkRejectBtn) bulkRejectBtn.disabled = !anySelected;
+}
+
+function getVisiblePending() {
+  if (!latestOverview) return [];
+  return (latestOverview.statements || []).filter((s) => s.status === "pending" && matchesSearch(s, searchQuery));
+}
+
+function renderStatementsViews() {
+  if (!latestOverview) return;
+  const statements = latestOverview.statements || [];
+  const allPending = statements.filter((s) => s.status === "pending");
+  const allPendingIds = new Set(allPending.map((s) => s.sid));
+  for (const sid of [...selectedSids]) {
+    if (!allPendingIds.has(sid)) selectedSids.delete(sid);
+  }
+
+  const approvedEntries = statements
+    .filter((s) => s.status === "approved")
+    .map((s) => {
+      const norm = normalizeText(s.text);
+      return { norm, bigrams: bigrams(norm) };
+    });
+
+  const visiblePending = allPending.filter((s) => matchesSearch(s, searchQuery));
+  if (visiblePending.length > 0 && !visiblePending.some((s) => s.sid === focusedPendingSid)) {
+    focusedPendingSid = visiblePending[0].sid;
+  } else if (visiblePending.length === 0) {
+    focusedPendingSid = null;
+  }
+
+  const pendingContainer = document.getElementById("pending-container");
+  pendingContainer.replaceChildren();
+  document.getElementById("pending-heading").textContent = t("a.pendingTitle", { n: formatNumber(allPending.length, lang) });
+
+  if (bulkToolbar) {
+    show(bulkToolbar, visiblePending.length > 0);
+  }
+  updateBulkControls(visiblePending);
+
+  if (visiblePending.length === 0) {
+    pendingContainer.append(el("p", { class: "muted", text: t("a.pendingEmpty") }));
+  }
+
+  for (const s of visiblePending) {
+    const checkbox = el("input", { type: "checkbox", class: "pending-check", "aria-label": `#${s.sid}` });
+    checkbox.checked = selectedSids.has(s.sid);
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) selectedSids.add(s.sid);
+      else selectedSids.delete(s.sid);
+      updateBulkControls(visiblePending);
+    });
+
+    const dupBadge = isNearDuplicate(s.text, approvedEntries)
+      ? el("span", { class: "badge warning-badge", text: t("a.nearDuplicate") })
+      : null;
+
+    const approve = el("button", { type: "button", class: "primary", text: t("a.approve") });
+    approve.addEventListener("click", () => moderate(s.sid, "approve"));
+    const reject = el("button", { type: "button", text: t("a.reject") });
+    reject.addEventListener("click", () => moderate(s.sid, "reject"));
+
+    const rowClass = `statement-row pending-row${s.sid === focusedPendingSid ? " focused-pending" : ""}`;
+    const row = el("div", { class: rowClass, "data-sid": String(s.sid) }, [
+      checkbox,
+      el("div", { class: "text" }, [
+        el("div", { text: s.text }),
+        dupBadge ? el("div", { class: "pending-badges" }, [dupBadge]) : null,
+      ]),
+      el("div", { class: "actions" }, [approve, reject]),
+    ]);
+    row.addEventListener("click", (event) => {
+      if (event.target.closest("button, input")) return;
+      focusedPendingSid = s.sid;
+      renderStatementsViews();
+    });
+    pendingContainer.append(row);
+  }
+
+  const all = document.getElementById("all-statements");
+  all.replaceChildren();
+  const statusText = {
+    approved: t("a.statusApproved"),
+    pending: t("a.statusPending"),
+    rejected: t("a.statusRejected"),
+  };
+  const visibleAll = statements.filter((s) => matchesSearch(s, searchQuery));
+  if (visibleAll.length === 0) {
+    all.append(el("p", { class: "muted", text: t("r.allEmpty") }));
+  }
+  for (const s of visibleAll) {
+    const nodes = [
+      el("span", { class: `tag ${s.status === "pending" ? "pending" : ""}`, text: statusText[s.status] || s.status }),
+      " ",
+      el("span", {
+        class: "muted",
+        text: t("a.countsSeed", {
+          a: formatNumber(s.agrees, lang),
+          d: formatNumber(s.disagrees, lang),
+          p: formatNumber(s.passes, lang),
+          seed: s.isSeed ? t("a.seedMark") : "",
+        }),
+      }),
+    ];
+    const row = el("div", { class: "statement-row" }, [
+      el("div", { class: "text" }, [s.text, el("div", {}, nodes)]),
+    ]);
+    if (s.status === "approved") {
+      const rejectButton = el("button", { type: "button", text: t("a.unpublish") });
+      rejectButton.addEventListener("click", () => moderate(s.sid, "reject"));
+      row.append(el("div", { class: "actions" }, [rejectButton]));
+    } else if (s.status === "rejected") {
+      const approveButton = el("button", { type: "button", text: t("a.republish") });
+      approveButton.addEventListener("click", () => moderate(s.sid, "approve"));
+      row.append(el("div", { class: "actions" }, [approveButton]));
+    }
+    all.append(row);
+  }
+}
+
 async function refresh() {
   const overview = await api(`/api/conversations/${convId}/admin`, { headers: authHeaders() });
-  const { settings, statements } = overview;
+  latestOverview = overview;
+  const { settings } = overview;
   document.getElementById("conv-title").textContent = t("a.manage", { title: settings.title });
   document.title = `${t("a.manage", { title: settings.title })} — Pocket Polis`;
 
@@ -60,56 +286,8 @@ async function refresh() {
   document.getElementById("setting-openData").checked = settings.openData;
   document.getElementById("setting-altUrl").value = settings.altUrl ?? "";
 
-  const pending = statements.filter((s) => s.status === "pending");
-  const pendingContainer = document.getElementById("pending-container");
-  pendingContainer.replaceChildren();
-  document.getElementById("pending-heading").textContent = t("a.pendingTitle", { n: pending.length });
-  if (pending.length === 0) {
-    pendingContainer.append(el("p", { class: "muted", text: t("a.pendingEmpty") }));
-  }
-  for (const s of pending) {
-    const approve = el("button", { class: "primary", text: t("a.approve") });
-    approve.addEventListener("click", () => moderate(s.sid, "approve"));
-    const reject = el("button", { text: t("a.reject") });
-    reject.addEventListener("click", () => moderate(s.sid, "reject"));
-    pendingContainer.append(
-      el("div", { class: "statement-row" }, [
-        el("div", { class: "text", text: s.text }),
-        el("div", { class: "actions" }, [approve, reject]),
-      ]),
-    );
-  }
-
-  const all = document.getElementById("all-statements");
-  all.replaceChildren();
-  const statusText = {
-    approved: t("a.statusApproved"),
-    pending: t("a.statusPending"),
-    rejected: t("a.statusRejected"),
-  };
-  for (const s of statements) {
-    const nodes = [
-      el("span", { class: `tag ${s.status === "pending" ? "pending" : ""}`, text: statusText[s.status] || s.status }),
-      " ",
-      el("span", {
-        class: "muted",
-        text: t("a.countsSeed", { a: s.agrees, d: s.disagrees, p: s.passes, seed: s.isSeed ? t("a.seedMark") : "" }),
-      }),
-    ];
-    const row = el("div", { class: "statement-row" }, [
-      el("div", { class: "text" }, [s.text, el("div", {}, nodes)]),
-    ]);
-    if (s.status === "approved") {
-      const rejectButton = el("button", { text: t("a.unpublish") });
-      rejectButton.addEventListener("click", () => moderate(s.sid, "reject"));
-      row.append(el("div", { class: "actions" }, [rejectButton]));
-    } else if (s.status === "rejected") {
-      const approveButton = el("button", { text: t("a.republish") });
-      approveButton.addEventListener("click", () => moderate(s.sid, "approve"));
-      row.append(el("div", { class: "actions" }, [approveButton]));
-    }
-    all.append(row);
-  }
+  renderStatsBar(overview);
+  renderStatementsViews();
 
   document.getElementById("export-comments").href =
     `/api/conversations/${convId}/export/comments.csv?token=${token}`;
@@ -126,10 +304,47 @@ async function moderate(sid, action) {
       headers: authHeaders(),
       body: { action },
     });
+    selectedSids.delete(sid);
     await refresh();
   } catch (error) {
     fail(t("a.actionFail", { msg: error.message }));
   }
+}
+
+async function moderateBulk(action) {
+  const sids = [...selectedSids];
+  if (sids.length === 0) return;
+  try {
+    await api(`/api/conversations/${convId}/admin/statements/bulk`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: { actions: sids.map((sid) => ({ sid, action })) },
+    });
+    selectedSids.clear();
+    await refresh();
+  } catch (error) {
+    fail(t("a.bulkFail", { msg: error.message }));
+  }
+}
+
+function isTypingTarget(node) {
+  if (!node) return false;
+  const tag = node.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || node.isContentEditable;
+}
+
+function syncAutoRefreshTimer() {
+  if (autoRefreshTimer) {
+    clearInterval(autoRefreshTimer);
+    autoRefreshTimer = null;
+  }
+  if (!autoRefreshToggle?.checked) return;
+  autoRefreshTimer = setInterval(() => {
+    if (document.hidden) return;
+    if (selectedSids.size > 0) return;
+    if (isTypingTarget(document.activeElement)) return;
+    refresh().catch(() => {});
+  }, 10000);
 }
 
 async function saveSettings() {
@@ -159,6 +374,74 @@ for (const id of ["setting-status", "setting-autoApprove", "setting-allowSubmiss
   document.getElementById(id).addEventListener("change", saveSettings);
 }
 document.getElementById("setting-altUrl").addEventListener("change", saveSettings);
+
+searchInput?.addEventListener("input", () => {
+  searchQuery = searchInput.value;
+  renderStatementsViews();
+});
+
+autoRefreshToggle?.addEventListener("change", syncAutoRefreshTimer);
+
+selectAllCheckbox?.addEventListener("change", () => {
+  const visible = getVisiblePending();
+  if (selectAllCheckbox.checked) {
+    for (const s of visible) selectedSids.add(s.sid);
+  } else {
+    for (const s of visible) selectedSids.delete(s.sid);
+  }
+  renderStatementsViews();
+});
+
+bulkApproveBtn?.addEventListener("click", () => moderateBulk("approve"));
+bulkRejectBtn?.addEventListener("click", () => moderateBulk("reject"));
+
+regenBtn?.addEventListener("click", async () => {
+  regenBtn.disabled = true;
+  try {
+    await api(`/api/conversations/${convId}/admin/synthesis/refresh`, {
+      method: "POST",
+      headers: authHeaders(),
+    });
+    if (regenMessage) {
+      regenMessage.textContent = t("a.regenQueued");
+      show(regenMessage, true);
+      setTimeout(() => show(regenMessage, false), 4000);
+    }
+    await refresh();
+  } catch (error) {
+    fail(t("a.actionFail", { msg: error.message }));
+  } finally {
+    regenBtn.disabled = false;
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (panel.classList.contains("hidden")) return;
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (isTypingTarget(event.target) || isTypingTarget(document.activeElement)) return;
+
+  const visible = getVisiblePending();
+  if (visible.length === 0) return;
+
+  const key = event.key.toLowerCase();
+  if (key === "j" || key === "k") {
+    event.preventDefault();
+    const curIdx = visible.findIndex((s) => s.sid === focusedPendingSid);
+    const nextIdx = key === "j"
+      ? Math.min(visible.length - 1, curIdx < 0 ? 0 : curIdx + 1)
+      : Math.max(0, curIdx < 0 ? 0 : curIdx - 1);
+    focusedPendingSid = visible[nextIdx].sid;
+    renderStatementsViews();
+    const rowEl = document.querySelector(`.pending-row[data-sid="${focusedPendingSid}"]`);
+    rowEl?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  } else if (key === "a" && focusedPendingSid !== null) {
+    event.preventDefault();
+    moderate(focusedPendingSid, "approve");
+  } else if (key === "r" && focusedPendingSid !== null) {
+    event.preventDefault();
+    moderate(focusedPendingSid, "reject");
+  }
+});
 
 document.getElementById("seed-add").addEventListener("click", async () => {
   const textarea = document.getElementById("seed-text");
@@ -201,15 +484,20 @@ async function start() {
     await refresh();
     show(tokenSection, false);
     show(panel, true);
+    syncAutoRefreshTimer();
   } catch (error) {
     show(panel, false);
     show(tokenSection, true);
-    if (error.message !== "unauthorized") fail(error.message);
+    if (error.message !== "unauthorized") fail(isNotFoundMessage(error.message) ? t("app.notFound") : error.message);
     else fail(t("a.invalidToken"));
   }
 }
 
 (async () => {
+  await initI18n();
+  applyI18n();
+  mountLangSwitch(document.getElementById("lang-switch"));
+
   if (!convId) return fail(t("app.badUrl"));
   token = loadToken();
   if (!token) {
