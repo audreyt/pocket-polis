@@ -132,7 +132,10 @@ function finalizeOpts(opts) {
     process.exit(1);
   }
   opts.url = opts.url.replace(/\/+$/, "");
-  if (opts.herdConcurrency === null) opts.herdConcurrency = Math.min(Math.max(opts.concurrency, 300), 1000);
+  if (opts.herdConcurrency === null) {
+    const isLoopback = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(opts.url);
+    opts.herdConcurrency = isLoopback ? Math.min(opts.concurrency, 120) : Math.min(Math.max(opts.concurrency, 300), 1000);
+  }
   return opts;
 }
 
@@ -148,12 +151,14 @@ class Bucket {
     this.name = name;
     this.lat = [];
     this.statuses = {};
+    this.netErrors = {};
     this.cacheControl = {};
     this.cfCacheStatus = {};
   }
-  add(status, ms, headers) {
+  add(status, ms, headers, netError) {
     this.lat.push(ms);
     this.statuses[status] = (this.statuses[status] ?? 0) + 1;
+    if (netError) this.netErrors[netError] = (this.netErrors[netError] ?? 0) + 1;
     if (headers) {
       const cc = headers.get("cache-control");
       if (cc) this.cacheControl[cc] = (this.cacheControl[cc] ?? 0) + 1;
@@ -188,7 +193,7 @@ class Bucket {
       `  ${this.name.padEnd(26)} n=${String(s.n).padStart(6)} p50=${fmt(s.p50ms)}ms p95=${fmt(s.p95ms)}ms ` +
         `p99=${fmt(s.p99ms)}ms max=${fmt(s.maxMs)}ms rps=${s.rps}`,
     );
-    console.log(`    狀態：${JSON.stringify(s.statuses)} · Cache-Control：${JSON.stringify(s.cacheControl)} · CF-Cache-Status：${JSON.stringify(s.cfCacheStatus)}`);
+    console.log(`    狀態：${JSON.stringify(s.statuses)}${Object.keys(this.netErrors).length ? ` · 網路錯誤：${JSON.stringify(this.netErrors)}` : ""} · Cache-Control：${JSON.stringify(s.cacheControl)} · CF-Cache-Status：${JSON.stringify(s.cfCacheStatus)}`);
   }
 }
 
@@ -219,6 +224,7 @@ async function call(method, path, bucket, { body, token } = {}) {
   let status = 0;
   let headers = null;
   let text = "";
+  let netError = null;
   try {
     const response = await fetch(BASE + path, {
       method,
@@ -232,12 +238,13 @@ async function call(method, path, bucket, { body, token } = {}) {
     status = response.status;
     headers = response.headers;
     text = await response.text();
-  } catch {
+  } catch (err) {
     status = 0; // 網路錯誤或逾時
     text = "";
+    netError = err?.cause?.code || err?.name || err?.message || "network_error";
   }
   const ms = performance.now() - started;
-  for (const b of bucket ? [bucket, B.all] : [B.all]) b.add(status, ms, headers);
+  for (const b of bucket ? [bucket, B.all] : [B.all]) b.add(status, ms, headers, netError);
   let json = null;
   if (text.trimStart().startsWith("{")) {
     try {
@@ -338,13 +345,19 @@ async function phaseHerd(cid, opts) {
 
 // ---------------------------------------------------------------- 階段 2：投票風暴、投稿與濫用探針
 
-// 三種立場原型：對同一句的基礎立場由 (原型, 句子) 決定，形成三個彼此相干的意見叢；
-// 15% 跳過、8% 翻轉作為雜訊
+// 三種立場原型：前 18 句分三段各自代表三個正交立場（後 2 句為跨群共識），
+// 5% 跳過、2% 翻轉作為真實雜訊，讓 PCA + k-means 穩定分出 k=3 群。
 function voteValue(archetype, sidIndex) {
   const r = Math.random();
-  if (r < 0.15) return 0;
-  const base = (sidIndex * 7 + archetype * 5) % 2 === 0 ? 1 : -1;
-  return r > 0.92 ? -base : base;
+  if (r < 0.05) return 0;
+  let base;
+  if (sidIndex >= 18) {
+    base = 1;
+  } else {
+    const block = Math.floor(sidIndex / 6) % 3;
+    base = block === archetype ? 1 : -1;
+  }
+  return r > 0.98 ? -base : base;
 }
 
 async function runSubmitters(cid, count) {
