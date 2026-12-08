@@ -118,9 +118,9 @@ For a single **10,000-participant × 20-vote** webinar (`200,000` votes):
 - **Edge-cached reads (`/c/:id`, `/api/conversations/:id?lang=`, `/statements-public?lang=`, `/results`, `/synthesis`):** ~`60,000+` client requests absorb `>95%` at the Cloudflare Workers Cache API (`0` DO invocations on cache HITs).
 - **Vote writes (`POST /votes` with `skipNext: true`):** `200,000` requests hit **1 `VoteShard` RPC each** (`200k` DO requests, ~`400k–600k` SQLite rows written including index + `participants` upsert, `0` coordinator DO RPCs on hot path).
 - **Shard sync & math recompute:** `16` shards × ~`10` 3s alarm flushes (`~160` DO RPCs) + ~`10` coordinator math recomputes (`~2M` SQLite rows read total).
-- **AI Synthesis & Translation:** Capped by `NeuronCoordinator` (`9,000` daily neuron ceiling, `10,000` free neurons/day included on Workers AI), plus edge-cached (`s-maxage=86400`) on-demand `/translate`.
+- **AI Synthesis & Translation:** Top-level Free-tier defaults keep `9,000` neurons/day and `24h` cooldown via `NeuronCoordinator` (`10,000` free neurons/day included on Workers AI), while `env.production.vars` (`polis.tw`) raises headroom for live events (`DAILY_NEURON_CEILING=250000`, `SYNTHESIS_COOLDOWN_MS=1800000` = 30 min), plus edge-cached (`s-maxage=86400`) on-demand `/translate`.
 
-**Estimated incremental overage cost for the entire 10k event:** **`$0.00`** (well within the **$5/month Paid Plan** included allowances; even 10× that volume at 100k participants would cost `< $3` in DO request/SQLite overages).
+**Estimated incremental overage cost for the entire 10k event:** **`$0.00`** in Durable Object / SQLite overages (well within the **$5/month Paid Plan** included allowances, plus `< $1` marginal Workers AI cost if multiple live synthesis refreshes or on-demand translations exceed the 10k free daily neurons; even 10× DO volume at 100k participants would cost `< $3`).
 
 ---
 
