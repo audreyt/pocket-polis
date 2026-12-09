@@ -1916,8 +1916,259 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
         targetLang: "zh-TW",
         conversationId: "testconv01",
         reason: "overlay_rejected",
+        rejectField: "overview.summary",
+        rejectDetail: "unexpected_link",
       });
       expect(invalidLogs[1].outputChars).toBeGreaterThan(50);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("accepts natural 3-byte Indic translations (ta/bn/hi at 4.5x-6x UTF-8 bytes) on primary Ember, still rejects extreme Indic bloat, and logs rejectField/rejectDetail on overlay_rejected", async () => {
+    const enSource =
+      "Participants converged on safeguards, local deliberations, and independent AI inspections.";
+    const taTranslation =
+      "பங்கேற்பாளர்கள் பாதுகாப்பு வரம்புகள், உள்ளூர் சமூகக் கலந்துரையாடல்கள் மற்றும் சுயாதீன செயற்கை நுண்ணறிவு ஆய்வுப் பரிசோதனைகள் ஆகியவற்றில் ஒருமித்த கருத்தை எட்டியுள்ளனர்.";
+    const bnTranslation =
+      "অংশগ্রহণকারীরা নিরাপত্তা সুরক্ষাব্যবস্থা, স্থানীয় জনগোষ্ঠীর সম্মিলিত আলোচনা এবং স্বাধীন কৃত্রিম বুদ্ধিমত্তা পরিদর্শন কার্যক্রমের বিষয়ে অভিন্ন ঐকমত্যে উপনীত হয়েছেন।";
+    const hiTranslation =
+      "प्रतिभागियों ने सुरक्षा मानदंडों, स्थानीय सामुदायिक विचार-विमर्श प्रक्रियाओं तथा स्वतंत्र कृत्रिम बुद्धिमत्ता निरीक्षण व्यवस्थाओं पर व्यापक सर्वसम्मति प्राप्त की है।";
+
+    const enc = new TextEncoder();
+    const enBytes = enc.encode(enSource).byteLength;
+    for (const translated of [taTranslation, bnTranslation, hiTranslation]) {
+      const outBytes = enc.encode(translated).byteLength;
+      // Guard that these natural translations exceed the legacy 4x + 48 UTF-8 byte ceiling
+      expect(outBytes).toBeGreaterThan(Math.max(enBytes * 4 + 48, 80));
+      expect(outBytes / enBytes).toBeGreaterThanOrEqual(4.5);
+      expect(outBytes / enBytes).toBeLessThanOrEqual(6);
+      expect(isValidAiTranslation(translated, enSource)).toBe(true);
+    }
+
+    // Extreme Indic bloat still rejected:
+    // 1. >4x codepoints (500 Tamil chars vs 100 ASCII chars; maxAllowedChars = 448)
+    const hundredAscii = "a".repeat(100);
+    expect(isValidAiTranslation("த".repeat(500), hundredAscii)).toBe(false);
+    // 2. >8x UTF-8 bytes while <=4x codepoints (350 Tamil chars = 1050 bytes vs 100 bytes; maxAllowedBytes = 928)
+    expect(isValidAiTranslation("த".repeat(350), hundredAscii)).toBe(false);
+
+    // Natural Tamil & Bengali synthesis translations succeed directly on primary meta/muse-ember-1.1
+    // WITHOUT cascading to google/gemini-4-hydrogen
+    const h = createHarness();
+    const indicSynthesis: any = {
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      generationMode: "ai",
+      model: DEFAULT_TRANSLATION_MODEL,
+      generatedAt: 3000,
+      mathRevision: 2,
+      provenance: {
+        generatedAt: 3000,
+        mathRevision: 2,
+        participantCount: 84,
+        clusteredCount: 70,
+        statementCount: 30,
+        voteCount: 1594,
+        groupCount: 3,
+      },
+      lang: "en",
+      overview: {
+        summary: enSource,
+        participantContext: "84 participants across 3 opinion groups.",
+        citedStatementIds: [1, 4],
+      },
+      themes: [
+        {
+          id: "t1",
+          title: "Safeguards and Oversight",
+          description: enSource,
+          primaryStatementIds: [1],
+          secondaryStatementIds: [],
+          statementIds: [1],
+        },
+      ],
+      commonGround: {
+        summary: enSource,
+        keyPoints: [],
+      },
+      groupPortraits: [],
+      tensions: [
+        {
+          groupAId: 0,
+          groupALabel: "A",
+          groupBId: 1,
+          groupBLabel: "B",
+          topic: "Selection Method",
+          groupAPerspective: "Lottery selection ensures equal chance.",
+          groupBPerspective: "Country quotas ensure broad balance.",
+          tensions: "Equal individual odds versus guaranteed national seats.",
+          bridgingQuestion: enSource,
+          citedStatementIds: [11, 12],
+        },
+      ],
+    };
+
+    for (const [lang, bodyText] of [
+      ["ta", taTranslation],
+      ["bn", bnTranslation],
+    ] as const) {
+      const aiRun = vi.fn(async (model: string) => {
+        if (model === DEFAULT_TRANSLATION_MODEL) {
+          return {
+            output_text: JSON.stringify({
+              overview: {
+                summary: bodyText,
+                participantContext:
+                  lang === "ta"
+                    ? "3 கருத்துக் குழுக்களில் 84 பங்கேற்பாளர்கள்."
+                    : "৩টি মতামত গোষ্ঠীতে ৮৪ জন অংশগ্রহণকারী।",
+              },
+              themes: [
+                {
+                  id: "t1",
+                  title: lang === "ta" ? "பாதுகாப்பு மற்றும் கண்காணிப்பு" : "সুরক্ষা এবং তদারকি",
+                  description: bodyText,
+                },
+              ],
+              commonGround: { summary: bodyText, keyPoints: [] },
+              groupPortraits: [],
+              tensions: [
+                {
+                  idx: 0,
+                  topic: lang === "ta" ? "தேர்வு முறை" : "নির্বাচন পদ্ধতি",
+                  groupAPerspective:
+                    lang === "ta"
+                      ? "குலுக்கல் தேர்வு சம வாய்ப்பை உறுதி செய்கிறது."
+                      : "লটারি নির্বাচন সমান সুযোগ নিশ্চিত করে।",
+                  groupBPerspective:
+                    lang === "ta"
+                      ? "நாட்டு இடஒதுக்கீடு பரந்த சமநிலையை உறுதி செய்கிறது."
+                      : "দেশভিত্তিক কোটা বিস্তৃত ভারসাম্য নিশ্চিত করে।",
+                  tensions:
+                    lang === "ta"
+                      ? "தனிநபர் சம வாய்ப்பு எதிர் நாட்டு இடங்களுக்கான உத்தரவாதம்."
+                      : "ব্যক্তিগত সমান সুযোগ বনাম নিশ্চিত জাতীয় আসন।",
+                  bridgingQuestion: bodyText,
+                },
+              ],
+            }),
+          };
+        }
+        throw new Error(`Unexpected fallback model ${model}`);
+      });
+
+      const res = await translateSynthesisPayload(
+        { AI: { run: aiRun }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR },
+        { synthesis: indicSynthesis, targetLang: lang, conversationId: "mmjan4nhog" },
+      );
+      expect(aiRun).toHaveBeenCalledTimes(1);
+      expect(aiRun).toHaveBeenCalledWith(
+        DEFAULT_TRANSLATION_MODEL,
+        expect.any(Object),
+        expect.any(Object),
+      );
+      expect(res?.source).toBe("ai-ember");
+      expect(res?.synthesis.translated).toBe(true);
+      expect(res?.synthesis.translatedLang).toBe(lang);
+      expect(res?.synthesis.overview.summary).toBe(bodyText);
+      expect(res?.synthesis.tensions[0]?.bridgingQuestion).toBe(bodyText);
+    }
+
+    // Verify gateway_invalid logs rejectField + rejectDetail (without leaking field text) on max_bytes and max_chars
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const tinySourceSynth: any = {
+        ...indicSynthesis,
+        themes: [
+          {
+            id: "t1",
+            title: "Safeguards",
+            description: "a".repeat(100),
+            primaryStatementIds: [1],
+            secondaryStatementIds: [],
+            statementIds: [1],
+          },
+        ],
+        tensions: [
+          {
+            ...indicSynthesis.tensions[0],
+            bridgingQuestion: "b".repeat(80),
+          },
+        ],
+      };
+
+      const aiMaxBytes = vi.fn(async (model: string) => {
+        if (model === DEFAULT_TRANSLATION_MODEL) {
+          return {
+            output_text: JSON.stringify({
+              overview: { summary: taTranslation, participantContext: "84 பங்கேற்பாளர்கள்." },
+              // 350 Tamil chars = 1050 bytes > 928 maxAllowedBytes, <= 448 maxAllowedChars -> "max_bytes"
+              themes: [{ id: "t1", title: "பாதுகாப்பு", description: "த".repeat(350) }],
+              commonGround: { summary: taTranslation, keyPoints: [] },
+              groupPortraits: [],
+              tensions: [{ idx: 0, bridgingQuestion: "சரியான கேள்வி இதுவாகும்." }],
+            }),
+          };
+        }
+        throw new Error(`Skip backup ${model}`);
+      });
+
+      const aiMaxChars = vi.fn(async (model: string) => {
+        if (model === DEFAULT_TRANSLATION_MODEL) {
+          return {
+            output_text: JSON.stringify({
+              overview: { summary: taTranslation, participantContext: "84 பங்கேற்பாளர்கள்." },
+              themes: [{ id: "t1", title: "பாதுகாப்பு", description: taTranslation }],
+              commonGround: { summary: taTranslation, keyPoints: [] },
+              groupPortraits: [],
+              // 390 Tamil chars > max(80*4+48, 80) = 368 chars (and <= 400 maxLen) -> "max_chars"
+              tensions: [{ idx: 0, bridgingQuestion: "த".repeat(390) }],
+            }),
+          };
+        }
+        throw new Error(`Skip backup ${model}`);
+      });
+
+      await translateSynthesisPayload(
+        { AI: { run: aiMaxBytes }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR },
+        { synthesis: tinySourceSynth, targetLang: "ta", conversationId: "mmjan4nhog" },
+      );
+      await translateSynthesisPayload(
+        { AI: { run: aiMaxChars }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR },
+        { synthesis: tinySourceSynth, targetLang: "ta", conversationId: "mmjan4nhog" },
+      );
+
+      const gatewayInvalidLogs = warnSpy.mock.calls
+        .map((args) => {
+          try {
+            return JSON.parse(String(args[0]));
+          } catch {
+            return null;
+          }
+        })
+        .filter((entry) => entry?.event === "synthesis_translation.gateway_invalid");
+
+      expect(gatewayInvalidLogs).toHaveLength(2);
+      expect(gatewayInvalidLogs[0]).toMatchObject({
+        model: DEFAULT_TRANSLATION_MODEL,
+        targetLang: "ta",
+        conversationId: "mmjan4nhog",
+        reason: "overlay_rejected",
+        rejectField: "themes[0].description",
+        rejectDetail: "max_bytes",
+      });
+      expect(gatewayInvalidLogs[1]).toMatchObject({
+        model: DEFAULT_TRANSLATION_MODEL,
+        targetLang: "ta",
+        conversationId: "mmjan4nhog",
+        reason: "overlay_rejected",
+        rejectField: "tensions[0].bridgingQuestion",
+        rejectDetail: "max_chars",
+      });
+      // Ensure no translated user prose leaks into structured warning logs
+      expect(JSON.stringify(gatewayInvalidLogs)).not.toContain("ததத");
     } finally {
       warnSpy.mockRestore();
     }

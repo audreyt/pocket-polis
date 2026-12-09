@@ -846,26 +846,38 @@ function extractUrlsAndContacts(text: string): string[] {
   return [...found];
 }
 
-/**
- * Validate AI-generated translation text before returning or persisting.
- * Rejects empty text, U+FFFD replacement chars, prompt-injection/refusal boilerplate,
- * unexpected injected URLs/links/emails not present in source, and extreme UTF-8 length distortion.
- */
-export function isValidAiTranslation(translated: string, sourceText: string): boolean {
-  if (typeof translated !== "string") return false;
+type AiTranslationRejectReason =
+  | "non_string"
+  | "empty"
+  | "replacement_char"
+  | "malformed_utf16"
+  | "dangerous_uri"
+  | "markdown_link"
+  | "refusal_pattern"
+  | "unexpected_link"
+  | "max_chars"
+  | "max_bytes"
+  | "min_bytes";
+
+function validateAiTranslationReason(
+  translated: string,
+  sourceText: string,
+): AiTranslationRejectReason | null {
+  if (typeof translated !== "string") return "non_string";
   const trimmed = translated.trim();
-  if (!trimmed || trimmed.includes("\uFFFD")) return false;
-  if (toWellFormedUtf16(trimmed) !== trimmed) return false;
-  if (DANGEROUS_URI_RE.test(trimmed)) return false;
+  if (!trimmed) return "empty";
+  if (trimmed.includes("\uFFFD")) return "replacement_char";
+  if (toWellFormedUtf16(trimmed) !== trimmed) return "malformed_utf16";
+  if (DANGEROUS_URI_RE.test(trimmed)) return "dangerous_uri";
 
   const src = typeof sourceText === "string" ? sourceText.trim() : "";
   if (MARKDOWN_LINK_RE.test(trimmed) && !MARKDOWN_LINK_RE.test(src)) {
-    return false;
+    return "markdown_link";
   }
 
   for (const pattern of TRANSLATION_REFUSAL_OR_INJECTION_PATTERNS) {
     if (pattern.test(trimmed) && !pattern.test(src)) {
-      return false;
+      return "refusal_pattern";
     }
   }
 
@@ -875,23 +887,39 @@ export function isValidAiTranslation(translated: string, sourceText: string): bo
     const srcTokenSet = new Set(extractUrlsAndContacts(src));
     for (const token of outTokens) {
       if (!srcTokenSet.has(token) && !srcLower.includes(token)) {
-        return false;
+        return "unexpected_link";
       }
     }
+  }
+
+  const srcChars = Array.from(src).length;
+  const outChars = Array.from(trimmed).length;
+  if (srcChars > 0) {
+    const maxAllowedChars = Math.max(srcChars * 4 + 48, 80);
+    if (outChars > maxAllowedChars) return "max_chars";
   }
 
   const srcBytes = utf8ByteLength(src);
   const outBytes = utf8ByteLength(trimmed);
   if (srcBytes > 0) {
-    const maxAllowedBytes = Math.max(srcBytes * 4 + 48, 80);
-    if (outBytes > maxAllowedBytes) return false;
+    const maxAllowedBytes = Math.max(srcBytes * 8 + 128, 160);
+    if (outBytes > maxAllowedBytes) return "max_bytes";
     if (srcBytes >= 24) {
       const minAllowedBytes = Math.max(4, Math.floor(srcBytes * 0.15));
-      if (outBytes < minAllowedBytes) return false;
+      if (outBytes < minAllowedBytes) return "min_bytes";
     }
   }
 
-  return true;
+  return null;
+}
+
+/**
+ * Validate AI-generated translation text before returning or persisting.
+ * Rejects empty text, U+FFFD replacement chars, prompt-injection/refusal boilerplate,
+ * unexpected injected URLs/links/emails not present in source, and extreme length/UTF-8 distortion.
+ */
+export function isValidAiTranslation(translated: string, sourceText: string): boolean {
+  return validateAiTranslationReason(translated, sourceText) === null;
 }
 
 function parseBatchTranslationsJson(
@@ -1330,27 +1358,38 @@ function cleanSynthesisField(
   val: unknown,
   maxLen: number,
   sourceText: string,
-): { status: "ok"; value: string } | { status: "absent" } | { status: "invalid" } {
+): { status: "ok"; value: string } | { status: "absent" } | { status: "invalid"; reason: AiTranslationRejectReason } {
   if (val === undefined || val === null) return { status: "absent" };
-  if (typeof val !== "string") return { status: "invalid" };
+  if (typeof val !== "string") return { status: "invalid", reason: "non_string" };
   const trimmedRaw = val.trim();
   if (!trimmedRaw) return { status: "absent" };
   const cleaned = toWellFormedUtf16(sanitizeText(trimmedRaw, maxLen));
-  if (!isValidAiTranslation(cleaned, sourceText)) return { status: "invalid" };
+  const rejectReason = validateAiTranslationReason(cleaned, sourceText);
+  if (rejectReason !== null) return { status: "invalid", reason: rejectReason };
   return { status: "ok", value: cleaned };
 }
+
+type OverlayTranslatedSynthesisResult =
+  | { synthesis: SensemakingSynthesis }
+  | { synthesis: null; rejectField: string; rejectDetail: AiTranslationRejectReason | "absent" };
 
 function overlayTranslatedSynthesis(
   base: SensemakingSynthesis,
   parsed: Record<string, unknown>,
   targetLang: CanonicalLocale,
   source: TranslationProviderSource,
-): SensemakingSynthesis | null {
+): OverlayTranslatedSynthesisResult {
   let rejected = false;
-  const pickField = (val: unknown, maxLen: number, fallback: string): string => {
+  let rejectField = "";
+  let rejectDetail: AiTranslationRejectReason = "empty";
+  const pickField = (field: string, val: unknown, maxLen: number, fallback: string): string => {
     const res = cleanSynthesisField(val, maxLen, fallback);
     if (res.status === "invalid") {
-      rejected = true;
+      if (!rejected) {
+        rejected = true;
+        rejectField = field;
+        rejectDetail = res.reason;
+      }
       return fallback;
     }
     return res.status === "ok" ? res.value : fallback;
@@ -1362,10 +1401,17 @@ function overlayTranslatedSynthesis(
     1000,
     base.overview.summary,
   );
-  if (overviewSummaryRes.status !== "ok") return null;
+  if (overviewSummaryRes.status !== "ok") {
+    return {
+      synthesis: null,
+      rejectField: "overview.summary",
+      rejectDetail: overviewSummaryRes.status === "invalid" ? overviewSummaryRes.reason : "absent",
+    };
+  }
   const overviewSummary = overviewSummaryRes.value;
 
   const participantContext = pickField(
+    "overview.participantContext",
     overviewObj?.participantContext,
     500,
     base.overview.participantContext,
@@ -1382,8 +1428,8 @@ function overlayTranslatedSynthesis(
     const match = themeById.get(th.id) ?? rawThemes[idx];
     return {
       ...th,
-      title: pickField(match?.title, 120, th.title),
-      description: pickField(match?.description, 400, th.description),
+      title: pickField(`themes[${idx}].title`, match?.title, 120, th.title),
+      description: pickField(`themes[${idx}].description`, match?.description, 400, th.description),
       primaryStatementIds: [...th.primaryStatementIds],
       secondaryStatementIds: [...th.secondaryStatementIds],
       statementIds: [...th.statementIds],
@@ -1399,13 +1445,13 @@ function overlayTranslatedSynthesis(
     }
   }
   const commonGround = {
-    summary: pickField(cgObj?.summary, 500, base.commonGround.summary),
+    summary: pickField("commonGround.summary", cgObj?.summary, 500, base.commonGround.summary),
     keyPoints: base.commonGround.keyPoints.map((kp, idx) => {
       const match = pointByIdx.get(idx) ?? rawPoints[idx];
       return {
         ...kp,
-        title: pickField(match?.title, 400, kp.title),
-        description: pickField(match?.description, 400, kp.description),
+        title: pickField(`commonGround.keyPoints[${idx}].title`, match?.title, 400, kp.title),
+        description: pickField(`commonGround.keyPoints[${idx}].description`, match?.description, 400, kp.description),
         citedStatementIds: [...kp.citedStatementIds],
       };
     }),
@@ -1418,7 +1464,7 @@ function overlayTranslatedSynthesis(
       portraitByGroupId.set(item.groupId, item);
     }
   }
-  const groupPortraits = base.groupPortraits.map((gp) => {
+  const groupPortraits = base.groupPortraits.map((gp, gpIdx) => {
     const match = portraitByGroupId.get(gp.groupId);
     const rawStances = Array.isArray(match?.keyStances) ? match.keyStances.filter(isPlainObject) : [];
     const stanceBySid = new Map<number, Record<string, unknown>>();
@@ -1429,13 +1475,13 @@ function overlayTranslatedSynthesis(
     }
     return {
       ...gp,
-      title: pickField(match?.title, 120, gp.title),
-      summary: pickField(match?.summary, 600, gp.summary),
-      keyStances: gp.keyStances.map((ks) => {
+      title: pickField(`groupPortraits[${gpIdx}].title`, match?.title, 120, gp.title),
+      summary: pickField(`groupPortraits[${gpIdx}].summary`, match?.summary, 600, gp.summary),
+      keyStances: gp.keyStances.map((ks, ksIdx) => {
         const stMatch = stanceBySid.get(ks.sid);
         return {
           ...ks,
-          summary: pickField(stMatch?.summary, 400, ks.summary),
+          summary: pickField(`groupPortraits[${gpIdx}].keyStances[${ksIdx}].summary`, stMatch?.summary, 400, ks.summary),
         };
       }),
       citedStatementIds: [...gp.citedStatementIds],
@@ -1453,31 +1499,39 @@ function overlayTranslatedSynthesis(
     const match = tensionByIdx.get(idx) ?? rawTensions[idx];
     return {
       ...tn,
-      topic: pickField(match?.topic, 120, tn.topic),
-      groupAPerspective: pickField(match?.groupAPerspective, 350, tn.groupAPerspective),
-      groupBPerspective: pickField(match?.groupBPerspective, 350, tn.groupBPerspective),
-      tensions: pickField(match?.tensions, 650, tn.tensions),
-      bridgingQuestion: pickField(match?.bridgingQuestion, 400, tn.bridgingQuestion),
+      topic: pickField(`tensions[${idx}].topic`, match?.topic, 120, tn.topic),
+      groupAPerspective: pickField(`tensions[${idx}].groupAPerspective`, match?.groupAPerspective, 350, tn.groupAPerspective),
+      groupBPerspective: pickField(`tensions[${idx}].groupBPerspective`, match?.groupBPerspective, 350, tn.groupBPerspective),
+      tensions: pickField(`tensions[${idx}].tensions`, match?.tensions, 650, tn.tensions),
+      bridgingQuestion: pickField(`tensions[${idx}].bridgingQuestion`, match?.bridgingQuestion, 400, tn.bridgingQuestion),
       citedStatementIds: [...tn.citedStatementIds],
     };
   });
 
-  if (rejected) return null;
+  if (rejected) {
+    return {
+      synthesis: null,
+      rejectField,
+      rejectDetail,
+    };
+  }
 
   return {
-    ...base,
-    overview: {
-      summary: overviewSummary,
-      participantContext,
-      citedStatementIds: [...base.overview.citedStatementIds],
+    synthesis: {
+      ...base,
+      overview: {
+        summary: overviewSummary,
+        participantContext,
+        citedStatementIds: [...base.overview.citedStatementIds],
+      },
+      themes,
+      commonGround,
+      groupPortraits,
+      tensions,
+      translated: true,
+      translatedLang: targetLang,
+      translationSource: source,
     },
-    themes,
-    commonGround,
-    groupPortraits,
-    tensions,
-    translated: true,
-    translatedLang: targetLang,
-    translationSource: source,
   };
 }
 
@@ -1631,18 +1685,24 @@ export async function translateSynthesisPayload(
       );
       const rawText = extractGatewayResponseText(raw);
       const parsed = parseJsonObjectSafe(rawText);
+      let overlayReject: { rejectField: string; rejectDetail: string } | null = null;
       if (parsed) {
         const source = sourceLabelForGatewayModel(model);
-        const translated = overlayTranslatedSynthesis(synthesis, parsed, targetLang, source);
-        if (translated) {
-          return { synthesis: translated, source };
+        const overlay = overlayTranslatedSynthesis(synthesis, parsed, targetLang, source);
+        if (overlay.synthesis) {
+          return { synthesis: overlay.synthesis, source };
         }
+        overlayReject = {
+          rejectField: overlay.rejectField,
+          rejectDetail: overlay.rejectDetail,
+        };
       }
       logEvent("warn", "synthesis_translation.gateway_invalid", {
         model,
         targetLang,
         conversationId: input.conversationId,
         reason: parsed ? "overlay_rejected" : "json_parse_failed",
+        ...(overlayReject ?? {}),
         outputChars: rawText.length,
       });
     } catch (err) {
@@ -1708,17 +1768,26 @@ export async function translateSynthesisPayload(
         SYNTHESIS_TRANSLATION_TIMEOUT_MS,
         `synthesis-translation:${tier.model}`,
       );
-      const parsed = parseJsonObjectSafe(extractGatewayResponseText(raw));
+      const rawText = extractGatewayResponseText(raw);
+      const parsed = parseJsonObjectSafe(rawText);
+      let overlayReject: { rejectField: string; rejectDetail: string } | null = null;
       if (parsed) {
-        const translated = overlayTranslatedSynthesis(synthesis, parsed, targetLang, tier.source);
-        if (translated) {
-          return { synthesis: translated, source: tier.source };
+        const overlay = overlayTranslatedSynthesis(synthesis, parsed, targetLang, tier.source);
+        if (overlay.synthesis) {
+          return { synthesis: overlay.synthesis, source: tier.source };
         }
+        overlayReject = {
+          rejectField: overlay.rejectField,
+          rejectDetail: overlay.rejectDetail,
+        };
       }
       logEvent("warn", "synthesis_translation.workers_ai_invalid", {
         model: tier.model,
         targetLang,
         conversationId: input.conversationId,
+        reason: parsed ? "overlay_rejected" : "json_parse_failed",
+        ...(overlayReject ?? {}),
+        outputChars: rawText.length,
       });
     } catch (err) {
       logEvent("warn", "synthesis_translation.workers_ai_error", {
