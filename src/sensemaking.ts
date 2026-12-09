@@ -23,7 +23,7 @@ export const SENSEMAKING_MODEL = "@cf/google/gemma-4-26b-a4b-it" as const;
 export const SENSEMAKING_PRIMARY_MODEL = "meta/muse-ember-1.1" as const;
 export const SENSEMAKING_BACKUP_MODEL = "google/gemini-4-hydrogen" as const;
 export const SENSEMAKING_INKLING_MODEL = "@cf/thinkingmachines/inkling-2-small" as const;
-export const SENSEMAKING_TIER_TIMEOUT_MS = 25_000;
+export const SENSEMAKING_TIER_TIMEOUT_MS = 45_000;
 export const DETERMINISTIC_MODEL = "deterministic" as const;
 export interface StatementItem {
   sid: number;
@@ -108,6 +108,9 @@ export interface SensemakingSynthesis {
   mathRevision: number;
   isStale?: boolean;
   refreshPending?: boolean;
+  translated?: boolean;
+  translatedLang?: string;
+  translationSource?: string;
   provenance: SensemakingProvenance;
   lang: "zh" | "en";
   overview: {

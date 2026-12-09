@@ -34,6 +34,7 @@ import {
 import { CANONICAL_LOCALES } from "../src/cache";
 import { Conversation } from "../src/conversation";
 import { NeuronCoordinator } from "../src/neuron-coordinator";
+import { SYNTHESIS_PRIVACY_VERSION } from "../src/sensemaking";
 import { VoteShard } from "../src/vote-shard";
 
 class NodeSqliteAdapter {
@@ -852,6 +853,434 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     expect(synthAfter.response.status).toBe("ready");
     if (synthAfter.response.status === "ready") {
       expect(synthAfter.response.lang).toBe("en");
+    }
+  });
+
+  it("supports admin POST /admin/translations/refresh (skips fully-manual seeds, forces AI re-translation to ai-ember)", async () => {
+    clearHotMetaCache();
+    let mode: "gemma" | "ember" = "gemma";
+    const aiRun = vi.fn(async (model: string, inputs: any) => {
+      if (model === DEFAULT_TRANSLATION_MODEL) {
+        if (mode === "gemma") throw new Error("credits exhausted before top-up");
+        const locales = JSON.parse(inputs.input[1].content).targetLocales;
+        const map = Object.fromEntries(locales.map((l: string) => [l, `[ember] ${l}`]));
+        return { output_text: JSON.stringify(map) };
+      }
+      if (model === HYDROGEN_TRANSLATION_MODEL) {
+        throw new Error("hydrogen unavailable");
+      }
+      if (model === INKLING_TRANSLATION_MODEL) {
+        throw new Error("inkling skipped");
+      }
+      if (model === FALLBACK_TRANSLATION_MODEL) {
+        const locales = JSON.parse(inputs.messages[1].content).targetLocales;
+        const map = Object.fromEntries(locales.map((l: string) => [l, `[gemma] ${l}`]));
+        return { response: JSON.stringify(map) };
+      }
+      throw new Error(`Unexpected model ${model}`);
+    });
+
+    const h = createHarness({ AI: { run: aiRun } as any });
+    const otherLocales = CANONICAL_LOCALES.filter((l) => l !== "en");
+    const seedTranslations = Object.fromEntries(otherLocales.map((l) => [l, [`[manual] ${l}`]]));
+    const createRes = await worker.fetch(
+      new Request("https://example.test/api/conversations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "Refresh Translations Test",
+          originalLang: "en",
+          seedStatements: ["Curated seed statement."],
+          seedTranslations,
+          autoApprove: true,
+        }),
+      }),
+      h.env,
+      h.execCtx,
+    );
+    const { conversationId: cid, adminToken } = (await createRes.json()) as any;
+    const convStub = h.convInstances.get(`conv:${cid}`)!;
+
+    // Submit a participant statement while Ember is unavailable -> translated by Gemma
+    const subRes = await worker.fetch(
+      new Request(`https://example.test/api/conversations/${cid}/statements`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.44" },
+        body: JSON.stringify({ pid: crypto.randomUUID(), lang: "en", text: "Publish plain summaries early." }),
+      }),
+      h.env,
+      h.execCtx,
+    );
+    expect(subRes.status).toBe(200);
+    expect(h.sentQueueMessages).toHaveLength(1);
+
+    await worker.queue(
+      { messages: [{ body: h.sentQueueMessages[0]!, ack: vi.fn(), retry: vi.fn() }] } as any,
+      h.env,
+      h.execCtx,
+    );
+
+    const gemmaSources = (convStub as any)
+      .sql()
+      .exec(`SELECT DISTINCT source FROM statement_translations WHERE sid = 2`)
+      .toArray();
+    expect(gemmaSources.map((r: any) => r.source)).toEqual(["ai-gemma"]);
+
+    // Top-up credits: unauthenticated refresh is rejected with 401
+    mode = "ember";
+    const unauth = await worker.fetch(
+      new Request(`https://example.test/api/conversations/${cid}/admin/translations/refresh`, {
+        method: "POST",
+      }),
+      h.env,
+      h.execCtx,
+    );
+    expect(unauth.status).toBe(401);
+
+    // Authenticated refresh (no body / force default true) skips manual sid=1, queues sid=2 with force:true
+    h.sentQueueMessages.length = 0;
+    const refreshRes = await worker.fetch(
+      new Request(`https://example.test/api/conversations/${cid}/admin/translations/refresh`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }),
+      h.env,
+      h.execCtx,
+    );
+    expect(refreshRes.status).toBe(200);
+    const refreshBody = (await refreshRes.json()) as any;
+    expect(refreshBody).toEqual({ ok: true, queuedSids: [2], force: true });
+    expect(h.sentQueueMessages).toEqual([
+      {
+        kind: "translate_statement",
+        conversationId: cid,
+        sid: 2,
+        origin: "https://example.test",
+        force: true,
+      },
+    ]);
+
+    await worker.queue(
+      { messages: [{ body: h.sentQueueMessages[0]!, ack: vi.fn(), retry: vi.fn() }] } as any,
+      h.env,
+      h.execCtx,
+    );
+
+    const emberSources = (convStub as any)
+      .sql()
+      .exec(`SELECT DISTINCT source FROM statement_translations WHERE sid = 2`)
+      .toArray();
+    expect(emberSources.map((r: any) => r.source)).toEqual(["ai-ember"]);
+
+    // Manual sid=1 stays manual and untouched
+    const pubZh = (await (
+      await worker.fetch(
+        new Request(`https://example.test/api/conversations/${cid}/statements-public?lang=zh-TW`),
+        h.env,
+        h.execCtx,
+      )
+    ).json()) as any;
+    expect(pubZh.statements.find((s: any) => s.sid === 1).text).toBe("[manual] zh-TW");
+    expect(pubZh.statements.find((s: any) => s.sid === 2).text).toBe("[ember] zh-TW");
+  });
+
+  it("translates ready synthesis via Ember cascade, caches in SQLite, preserves structured IDs, and falls back across backups", async () => {
+    clearHotMetaCache();
+    const deleteEntry = vi.fn().mockResolvedValue(true);
+    vi.stubGlobal("caches", {
+      default: {
+        match: vi.fn().mockResolvedValue(undefined),
+        put: vi.fn().mockResolvedValue(undefined),
+        delete: deleteEntry,
+      },
+    });
+    try {
+
+    const failSet = new Set<string>();
+    const aiRun = vi.fn(async (model: string, inputs: any) => {
+      if (failSet.has(model)) throw new Error(`${model} failed`);
+      const prefix =
+        model === DEFAULT_TRANSLATION_MODEL
+          ? "[ember]"
+          : model === HYDROGEN_TRANSLATION_MODEL
+            ? "[hydrogen]"
+            : model === INKLING_TRANSLATION_MODEL
+              ? "[inkling]"
+              : "[gemma]";
+      const rawUser =
+        model === DEFAULT_TRANSLATION_MODEL
+          ? inputs.input[1].content
+          : model === HYDROGEN_TRANSLATION_MODEL
+            ? inputs.contents[0].parts[0].text
+            : inputs.messages[1].content;
+      const src = JSON.parse(rawUser);
+      const translated = {
+        overview: {
+          summary: `${prefix} ${src.overview.summary}`,
+          participantContext: `${prefix} ${src.overview.participantContext}`,
+        },
+        themes: src.themes.map((th: any) => ({
+          id: th.id,
+          title: `${prefix} ${th.title}`,
+          description: `${prefix} ${th.description}`,
+        })),
+        commonGround: {
+          summary: `${prefix} ${src.commonGround.summary}`,
+          keyPoints: src.commonGround.keyPoints.map((kp: any) => ({
+            idx: kp.idx,
+            title: `${prefix} ${kp.title}`,
+            description: `${prefix} ${kp.description}`,
+          })),
+        },
+        groupPortraits: src.groupPortraits.map((gp: any) => ({
+          groupId: gp.groupId,
+          title: `${prefix} ${gp.title}`,
+          summary: `${prefix} ${gp.summary}`,
+          keyStances: gp.keyStances.map((ks: any) => ({
+            sid: ks.sid,
+            summary: `${prefix} ${ks.summary}`,
+          })),
+        })),
+        tensions: src.tensions.map((tn: any) => ({
+          idx: tn.idx,
+          topic: `${prefix} ${tn.topic}`,
+          groupAPerspective: `${prefix} ${tn.groupAPerspective}`,
+          groupBPerspective: `${prefix} ${tn.groupBPerspective}`,
+          tensions: `${prefix} ${tn.tensions}`,
+          bridgingQuestion: `${prefix} ${tn.bridgingQuestion}`,
+        })),
+      };
+      if (model === DEFAULT_TRANSLATION_MODEL) return { output_text: JSON.stringify(translated) };
+      if (model === HYDROGEN_TRANSLATION_MODEL) {
+        return { candidates: [{ content: { parts: [{ text: JSON.stringify(translated) }] } }] };
+      }
+      return { response: JSON.stringify(translated) };
+    });
+
+    const h = createHarness({ AI: { run: aiRun } as any });
+    const createRes = await worker.fetch(
+      new Request("https://example.test/api/conversations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "Synthesis Translation Test",
+          originalLang: "en",
+          seedStatements: ["One.", "Two.", "Three."],
+          autoApprove: true,
+        }),
+      }),
+      h.env,
+      h.execCtx,
+    );
+    const { conversationId: cid, adminToken } = (await createRes.json()) as any;
+    const convStub = h.convInstances.get(`conv:${cid}`)!;
+
+    const genAt = Date.now() - 10_000;
+    const sampleSynthesis = {
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      generationMode: "ai",
+      model: DEFAULT_TRANSLATION_MODEL,
+      generatedAt: genAt,
+      mathRevision: 777,
+      isStale: false,
+      provenance: {
+        generatedAt: genAt,
+        mathRevision: 777,
+        participantCount: 30,
+        clusteredCount: 28,
+        statementCount: 3,
+        voteCount: 90,
+        groupCount: 2,
+      },
+      lang: "en",
+      overview: {
+        summary: "Participants converged on safeguards.",
+        participantContext: "28 clustered voters across 2 groups.",
+        citedStatementIds: [1, 2],
+      },
+      themes: [
+        {
+          id: "t1",
+          title: "Safeguards",
+          description: "Protect public accountability.",
+          primaryStatementIds: [1],
+          secondaryStatementIds: [2],
+          statementIds: [1, 2],
+        },
+      ],
+      commonGround: {
+        summary: "Shared commitment to openness.",
+        keyPoints: [
+          {
+            title: "Audits matter",
+            description: "Broad support for independent checks.",
+            direction: "agree",
+            citedStatementIds: [1],
+          },
+        ],
+      },
+      groupPortraits: [
+        {
+          groupId: 0,
+          groupLabel: "A",
+          size: 14,
+          title: "Precaution First",
+          summary: "Prioritizes red lines.",
+          keyStances: [{ sid: 1, stance: "agree", summary: "Strongly supports red lines." }],
+          citedStatementIds: [1],
+        },
+        {
+          groupId: 1,
+          groupLabel: "B",
+          size: 14,
+          title: "Open Innovation",
+          summary: "Balances pace and openness.",
+          keyStances: [{ sid: 2, stance: "disagree", summary: "Opposes blanket pauses." }],
+          citedStatementIds: [2],
+        },
+      ],
+      tensions: [
+        {
+          groupAId: 0,
+          groupALabel: "A",
+          groupBId: 1,
+          groupBLabel: "B",
+          topic: "Development pacing",
+          groupAPerspective: "Slow down for safety.",
+          groupBPerspective: "Keep open releases moving.",
+          tensions: "Divergence over moratorium thresholds.",
+          bridgingQuestion: "What milestones satisfy both safety and openness?",
+          citedStatementIds: [2, 3],
+        },
+      ],
+    };
+
+    (convStub as any).setMeta("synthesis_data", JSON.stringify(sampleSynthesis));
+    vi.spyOn(convStub, "getResults").mockResolvedValue({
+      result: {
+        computedAt: 777,
+        nParticipantsTotal: 30,
+        nParticipantsClustered: 28,
+        nVotes: 90,
+        nStatements: 3,
+        inclusionThreshold: 2,
+        k: 2,
+        silhouette: 0.85,
+        points: [],
+        groups: [
+          {
+            id: 0,
+            label: "A",
+            size: 14,
+            center: [1, 0],
+            representative: [{ sid: 1, direction: "agree", repness: 2.1, prob: 0.9 }],
+            statementStats: [
+              { sid: 1, agrees: 13, disagrees: 1, passes: 0, seen: 14 },
+              { sid: 2, agrees: 12, disagrees: 2, passes: 0, seen: 14 },
+              { sid: 3, agrees: 11, disagrees: 3, passes: 0, seen: 14 },
+            ],
+          },
+          {
+            id: 1,
+            label: "B",
+            size: 14,
+            center: [-1, 0],
+            representative: [{ sid: 2, direction: "disagree", repness: 2.0, prob: 0.85 }],
+            statementStats: [
+              { sid: 1, agrees: 13, disagrees: 1, passes: 0, seen: 14 },
+              { sid: 2, agrees: 2, disagrees: 12, passes: 0, seen: 14 },
+              { sid: 3, agrees: 3, disagrees: 11, passes: 0, seen: 14 },
+            ],
+          },
+        ],
+        consensus: { agree: [{ sid: 1, prob: 0.9, pVal: 0.01 }], disagree: [] },
+        statementStats: [
+          { sid: 1, agrees: 26, disagrees: 2, passes: 0, seen: 28 },
+          { sid: 2, agrees: 14, disagrees: 14, passes: 0, seen: 28 },
+          { sid: 3, agrees: 14, disagrees: 14, passes: 0, seen: 28 },
+        ],
+      },
+      you: null,
+    });
+
+    // 1. Base lang ("en") returns no-op cached without invoking AI
+    const enRes = (await (
+      await worker.fetch(
+        new Request(`https://example.test/api/conversations/${cid}/synthesis/translate?lang=en`),
+        h.env,
+        h.execCtx,
+      )
+    ).json()) as any;
+    expect(enRes.translated).toBe(false);
+    expect(enRes.cached).toBe(true);
+    expect(aiRun).not.toHaveBeenCalled();
+
+    // 2. zh-TW translates via Ember, preserves structural IDs/model/provenance
+    const zh1 = await worker.fetch(
+      new Request(`https://example.test/api/conversations/${cid}/synthesis/translate?lang=zh-TW&rev=${genAt}`),
+      h.env,
+      h.execCtx,
+    );
+    expect(zh1.status).toBe(200);
+    expect(zh1.headers.get("Cache-Control")).toContain("max-age=86400");
+    const zh1Body = (await zh1.json()) as any;
+    expect(zh1Body.translated).toBe(true);
+    expect(zh1Body.translatedLang).toBe("zh-TW");
+    expect(zh1Body.translationSource).toBe("ai-ember");
+    expect(zh1Body.model).toBe(DEFAULT_TRANSLATION_MODEL);
+    expect(zh1Body.cached).toBe(false);
+    expect(zh1Body.overview.summary).toBe("[ember] Participants converged on safeguards.");
+    expect(zh1Body.overview.citedStatementIds).toEqual([1, 2]);
+    expect(zh1Body.themes[0].statementIds).toEqual([1, 2]);
+    expect(zh1Body.groupPortraits[0].groupLabel).toBe("A");
+    expect(zh1Body.tensions[0].citedStatementIds).toEqual([2, 3]);
+    expect(aiRun).toHaveBeenCalledTimes(1);
+
+    // 3. Second call hits SQLite cache without calling AI
+    const zh2 = (await (
+      await worker.fetch(
+        new Request(`https://example.test/api/conversations/${cid}/synthesis/translate?lang=zh-TW&rev=${genAt}`),
+        h.env,
+        h.execCtx,
+      )
+    ).json()) as any;
+    expect(zh2.cached).toBe(true);
+    expect(zh2.translationSource).toBe("ai-ember");
+    expect(aiRun).toHaveBeenCalledTimes(1);
+
+    // 4. Fallback chain on another locale ("ja") when Ember -> Hydrogen fail -> Inkling succeeds
+    failSet.add(DEFAULT_TRANSLATION_MODEL);
+    failSet.add(HYDROGEN_TRANSLATION_MODEL);
+    const ja = (await (
+      await worker.fetch(
+        new Request(`https://example.test/api/conversations/${cid}/synthesis/translate?lang=ja`),
+        h.env,
+        h.execCtx,
+      )
+    ).json()) as any;
+    expect(ja.translated).toBe(true);
+    expect(ja.translationSource).toBe("ai-inkling");
+    expect(ja.overview.summary).toBe("[inkling] Participants converged on safeguards.");
+
+    // 5. Force synthesis refresh clears synthesis_translations cache
+    const refRes = await worker.fetch(
+      new Request(`https://example.test/api/conversations/${cid}/admin/synthesis/refresh`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }),
+      h.env,
+      h.execCtx,
+    );
+    expect(refRes.status).toBe(200);
+    const remainingRows = (convStub as any)
+      .sql()
+      .exec(`SELECT COUNT(*) AS n FROM synthesis_translations`)
+      .one().n;
+    expect(Number(remainingRows)).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });

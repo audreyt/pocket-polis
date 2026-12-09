@@ -136,8 +136,10 @@ export async function enqueueTranslationJobs(
   conversationId: string,
   sids: number[],
   origin: string,
+  options?: { force?: boolean },
 ): Promise<void> {
   if (!env.SENSEMAKING_QUEUE || sids.length === 0) return;
+  const force = options?.force === true;
   for (const sid of sids) {
     if (!Number.isInteger(sid) || sid <= 0) continue;
     try {
@@ -146,6 +148,7 @@ export async function enqueueTranslationJobs(
         conversationId,
         sid,
         origin,
+        ...(force ? { force: true } : {}),
       });
     } catch (err) {
       // Queue 無法使用時絕不中斷意見送出；參與與結果頁仍會透過 /translate 即時翻譯並邊緣快取

@@ -214,6 +214,7 @@ export async function invalidateConversationPublicCache(
     const encoded = encodeURIComponent(lang);
     urls.push(`${base}?lang=${encoded}`);
     urls.push(`${base}/statements-public?lang=${encoded}`);
+    urls.push(`${base}/synthesis/translate?lang=${encoded}`);
   }
 
   if (extra?.sids && extra.sids.length > 0) {

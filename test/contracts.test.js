@@ -561,6 +561,9 @@ describe("結果頁主題篩選與綜整一致性", () => {
     expect(refresh).toContain('applySynthesis({ status: "unavailable" }, result)');
     expect(refresh).not.toMatch(/renderStatements\(result\)/);
     expect(refresh).not.toContain("currentSynthesis =");
+    // 綜整按需翻譯：非來源語系時經由 /synthesis/translate 取得翻譯並套用
+    expect(js).toContain("async function translateCurrentSynthesis");
+    expect(js).toContain("/synthesis/translate?lang=");
   });
 
   it("小群遮蔽：結果頁依 statsRedacted 顯示匿名保護說明，字串中英俱備", () => {

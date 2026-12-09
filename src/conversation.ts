@@ -11,6 +11,7 @@ import {
   SYNTHESIS_AI_CLAIM_KEY,
 } from "./ai-budget";
 import {
+  CANONICAL_LOCALES,
   canonicalizeLocale,
   clampUtf16Clean,
   sanitizeStatementInput,
@@ -19,6 +20,7 @@ import {
 import {
   normalizeAiModerationMode,
   translateSingleLocale,
+  translateSynthesisPayload,
   type AiModerationMode,
   type ModerationDecisionResult,
 } from "./ai-moderation-translate";
@@ -94,6 +96,7 @@ export interface TranslateStatementResult {
   translated: boolean;
   cached: boolean;
 }
+export type TranslateSynthesisResult = SensemakingSynthesis & { cached: boolean };
 export interface ConversationSettings {
   title: string;
   description: string;
@@ -241,6 +244,10 @@ export class Conversation extends DurableObject<Env> {
   private recomputingPromise: Promise<MathCache> | null = null;
   private mathCacheMemory: MathCache | null = null;
   private inflightTranslations = new Map<string, Promise<TranslateStatementResult & { fallback?: boolean }>>();
+  private inflightSynthesisTranslations = new Map<
+    string,
+    Promise<TranslateSynthesisResult & { fallback?: boolean }>
+  >();
   private lastRevisionPersistAt = 0;
   private lastIpLimitPruneDay = "";
   /** pid → 上次 touch 時間（省去重複的 participants 讀寫） */
@@ -361,6 +368,17 @@ export class Conversation extends DurableObject<Env> {
       // v5：AI 審核結果與原因紀錄欄位
       [
         `ALTER TABLE statements ADD COLUMN moderation_note TEXT`,
+      ],
+      // v6：AI 綜整多語系翻譯快取表
+      [
+        `CREATE TABLE IF NOT EXISTS synthesis_translations (
+           generated_at INTEGER NOT NULL,
+           lang TEXT NOT NULL,
+           payload_json TEXT NOT NULL,
+           source TEXT NOT NULL,
+           updated_at INTEGER NOT NULL,
+           PRIMARY KEY (generated_at, lang)
+         )`,
       ],
     ];
     for (let v = 1; v <= migrations.length; v++) {
@@ -1494,6 +1512,7 @@ export class Conversation extends DurableObject<Env> {
     this.setMeta("synthesis_data", JSON.stringify(det));
     this.setMeta("synthesis_pending", "");
     this.setMeta("synthesis_failure", "");
+    this.sql().exec(`DELETE FROM synthesis_translations`);
     return det;
   }
 
@@ -1885,6 +1904,7 @@ export class Conversation extends DurableObject<Env> {
         this.setMeta("synthesis_data", JSON.stringify(response));
         this.setMeta("synthesis_pending", "");
         this.setMeta("synthesis_failure", "");
+        this.sql().exec(`DELETE FROM synthesis_translations`);
         return { ok: true };
       }
 
@@ -2125,8 +2145,123 @@ export class Conversation extends DurableObject<Env> {
     };
   }
 
+  async translateSynthesis(
+    rawLang: string,
+    now: number,
+  ): Promise<
+    | { ok: true; result: TranslateSynthesisResult; fallback?: boolean }
+    | { ok: false; error: string; status: number }
+  > {
+    const id = this.getMeta("id");
+    const settings = this.settings();
+    if (!id || !settings) return { ok: false, error: "conversation not found", status: 404 };
+    const lang = canonicalizeLocale(rawLang);
+    if (!lang) return { ok: false, error: "unsupported language", status: 400 };
+
+    const ready = this.readReadySynthesis();
+    if (!ready || !isSynthesisPrivacyCurrent(ready)) {
+      return { ok: false, error: "synthesis not ready", status: 404 };
+    }
+
+    const math = await this.getResults(null, now);
+    const synthesis = math ? dropUnreportableGroups(ready, math.result) : ready;
+
+    if ((synthesis.lang === "en" && lang === "en") || (synthesis.lang === "zh" && lang === "zh-TW")) {
+      return {
+        ok: true,
+        result: { ...synthesis, translated: false, cached: true },
+      };
+    }
+
+    const cachedRow = this.sql()
+      .exec(
+        `SELECT payload_json, source FROM synthesis_translations WHERE generated_at = ? AND lang = ?`,
+        synthesis.generatedAt,
+        lang,
+      )
+      .toArray()[0] as { payload_json?: unknown; source?: unknown } | undefined;
+    if (typeof cachedRow?.payload_json === "string" && cachedRow.payload_json) {
+      try {
+        const parsed = JSON.parse(cachedRow.payload_json) as SensemakingSynthesis;
+        const safeCached = math ? dropUnreportableGroups(parsed, math.result) : parsed;
+        return {
+          ok: true,
+          result: {
+            ...safeCached,
+            translated: true,
+            translatedLang: lang,
+            translationSource: typeof cachedRow.source === "string" ? cachedRow.source : safeCached.translationSource,
+            cached: true,
+          },
+        };
+      } catch {
+        // Corrupted cache row: re-translate below.
+      }
+    }
+
+    const inflightKey = `${synthesis.generatedAt}:${lang}`;
+    let pending = this.inflightSynthesisTranslations.get(inflightKey);
+    if (!pending) {
+      pending = this.runAiSynthesisTranslation(synthesis, lang, settings.title, now).finally(() => {
+        this.inflightSynthesisTranslations.delete(inflightKey);
+      });
+      this.inflightSynthesisTranslations.set(inflightKey, pending);
+    }
+    const resolved = await pending;
+    const { fallback, ...result } = resolved;
+    return { ok: true, result, ...(fallback ? { fallback: true } : {}) };
+  }
+
+  private async runAiSynthesisTranslation(
+    synthesis: SensemakingSynthesis,
+    targetLang: CanonicalLocale,
+    topic: string,
+    now: number,
+  ): Promise<TranslateSynthesisResult & { fallback?: boolean }> {
+    const fallbackResult: TranslateSynthesisResult & { fallback?: boolean } = {
+      ...synthesis,
+      translated: false,
+      cached: false,
+      fallback: true,
+    };
+
+    if (!this.env?.AI) return fallbackResult;
+
+    const translated = await translateSynthesisPayload(this.env, {
+      synthesis,
+      targetLang,
+      topic,
+    });
+    if (!translated) return fallbackResult;
+
+    this.sql().exec(
+      `INSERT INTO synthesis_translations (generated_at, lang, payload_json, source, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(generated_at, lang) DO UPDATE SET
+         payload_json = excluded.payload_json,
+         source = excluded.source,
+         updated_at = excluded.updated_at`,
+      synthesis.generatedAt,
+      targetLang,
+      JSON.stringify(translated.synthesis),
+      translated.source,
+      now,
+    );
+
+    return {
+      ...translated.synthesis,
+      translated: true,
+      translatedLang: targetLang,
+      translationSource: translated.source,
+      cached: false,
+    };
+  }
+
   /** Queue 消費者用：取得核准意見原文與尚缺翻譯之語系清單 */
-  async getStatementForTranslation(sid: number): Promise<{
+  async getStatementForTranslation(
+    sid: number,
+    onlyManual = false,
+  ): Promise<{
     text: string;
     originalLang: CanonicalLocale;
     topic: string;
@@ -2143,9 +2278,10 @@ export class Conversation extends DurableObject<Env> {
     const originalLang =
       canonicalizeLocale(typeof row.original_lang === "string" ? row.original_lang : null) ??
       (inferSourceLanguage(text, "", [{ text }]) === "zh" ? "zh-TW" : this.getOriginalLang(settings));
-    const existingLangs = this.sql()
-      .exec(`SELECT lang FROM statement_translations WHERE sid = ?`, sid)
-      .toArray()
+    const existingRows = onlyManual
+      ? this.sql().exec(`SELECT lang FROM statement_translations WHERE sid = ? AND source = 'manual'`, sid).toArray()
+      : this.sql().exec(`SELECT lang FROM statement_translations WHERE sid = ?`, sid).toArray();
+    const existingLangs = existingRows
       .map((r) => canonicalizeLocale(String(r.lang)))
       .filter((l): l is CanonicalLocale => l !== null);
 
@@ -2155,6 +2291,53 @@ export class Conversation extends DurableObject<Env> {
       topic: settings.title,
       existingLangs,
     };
+  }
+
+  async listSidsForTranslationRefresh(
+    token: string,
+    requestedSids?: number[],
+    force = true,
+    trusted = false,
+  ): Promise<{ ok: true; sids: number[] } | { ok: false; error: string }> {
+    if (!trusted && !(await this.verifyAdmin(token))) return { ok: false, error: "unauthorized" };
+    const settings = this.settings();
+    if (!settings) return { ok: false, error: "not found" };
+
+    const approvedRows = this.sql()
+      .exec(`SELECT sid, text, original_lang FROM statements WHERE status = 'approved' ORDER BY sid`)
+      .toArray();
+
+    if (Array.isArray(requestedSids) && requestedSids.length > 0) {
+      const requestedSet = new Set(
+        requestedSids.filter((s) => typeof s === "number" && Number.isInteger(s) && s > 0),
+      );
+      const sids = approvedRows.map((r) => Number(r.sid)).filter((sid) => requestedSet.has(sid));
+      return { ok: true, sids };
+    }
+
+    const fallbackLang = this.getOriginalLang(settings);
+    const sids: number[] = [];
+    for (const row of approvedRows) {
+      const sid = Number(row.sid);
+      const text = sanitizeStatementInput(String(row.text));
+      const stmtOriginalLang =
+        canonicalizeLocale(typeof row.original_lang === "string" ? row.original_lang : null) ??
+        (inferSourceLanguage(text, "", [{ text }]) === "zh" ? "zh-TW" : fallbackLang);
+      const transRows = force
+        ? this.sql().exec(`SELECT lang FROM statement_translations WHERE sid = ? AND source = 'manual'`, sid).toArray()
+        : this.sql().exec(`SELECT lang FROM statement_translations WHERE sid = ?`, sid).toArray();
+      const existingSet = new Set<CanonicalLocale>();
+      for (const tr of transRows) {
+        const loc = canonicalizeLocale(String(tr.lang));
+        if (loc && loc !== stmtOriginalLang) {
+          existingSet.add(loc);
+        }
+      }
+      if (existingSet.size < CANONICAL_LOCALES.length - 1) {
+        sids.push(sid);
+      }
+    }
+    return { ok: true, sids };
   }
 
   /** Queue 消費者用：批次寫入 29 語系 AI 翻譯，保留既有人工作業翻譯不被覆蓋 */
@@ -2373,6 +2556,7 @@ export class Conversation extends DurableObject<Env> {
     this.setMeta("synthesis_pending", "");
     this.setMeta("synthesis_failure", "");
     this.setMeta(SYNTHESIS_ENQUEUED_REVISION_KEY, "");
+    this.sql().exec(`DELETE FROM synthesis_translations`);
   }
 
   async moderateStatement(
@@ -2569,6 +2753,7 @@ export class Conversation extends DurableObject<Env> {
       this.setMeta("synthesis_pending", "");
       // 讓新修訂的快照可被重新送件（否則舊的 enqueued_revision 會使下一次 GET 直接以確定性摘要結案）
       this.setMeta(SYNTHESIS_ENQUEUED_REVISION_KEY, "");
+      this.sql().exec(`DELETE FROM synthesis_translations`);
     }
     await this.syncRegistry(true);
     return { ok: true, settings: next };

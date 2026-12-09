@@ -24,6 +24,8 @@ let activeThemeFilter = null;
 let infoLoaded = false;
 let presentMode = false;
 const reportTranslateAttempted = new Set();
+const translatedSynthesisCache = new Map();
+const synthesisTranslateAttempted = new Set();
 let reportTranslating = false;
 
 function tf(key, fallbackZh, fallbackEn, vars = {}) {
@@ -477,6 +479,7 @@ function isPendingOrRefreshing(res) {
  * 再渲染綜整區與陳述列表，讓主題卡片與篩選後的列表永遠出自同一份綜整。
  */
 function applySynthesis(res, mathResult) {
+  res = cachedTranslatedSynthesis(res, lang);
   currentSynthesis = res;
   const themes = res && Array.isArray(res.themes) ? res.themes : null;
   if (activeThemeFilter !== null && !(themes && themes.some((th) => th.id === activeThemeFilter))) {
@@ -484,6 +487,9 @@ function applySynthesis(res, mathResult) {
   }
   renderAiOverview(res, mathResult);
   renderStatements(mathResult);
+  if (synthesisNeedsTranslation(res, lang)) {
+    translateCurrentSynthesis(res).catch(() => {});
+  }
 }
 
 function schedulePendingPoll() {
@@ -1193,6 +1199,43 @@ async function fillMissingStatementTranslations() {
     }
   } finally {
     reportTranslating = false;
+  }
+}
+
+function synthesisNeedsTranslation(synthesis, targetLang) {
+  if (!synthesis || synthesis.status !== "ready" || !synthesis.overview) return false;
+  if ((synthesis.lang === "en" && targetLang === "en") || (synthesis.lang === "zh" && targetLang === "zh-TW")) {
+    return false;
+  }
+  return synthesis.translatedLang !== targetLang;
+}
+
+function cachedTranslatedSynthesis(synthesis, targetLang) {
+  if (!synthesisNeedsTranslation(synthesis, targetLang)) return synthesis;
+  return translatedSynthesisCache.get(`${synthesis.generatedAt}:${targetLang}`) || synthesis;
+}
+
+async function translateCurrentSynthesis(baseSynthesis) {
+  if (!convId || !synthesisNeedsTranslation(baseSynthesis, lang)) return;
+  const key = `${baseSynthesis.generatedAt}:${lang}`;
+  if (translatedSynthesisCache.has(key) || synthesisTranslateAttempted.has(key)) return;
+  synthesisTranslateAttempted.add(key);
+  try {
+    const res = await api(
+      `/api/conversations/${convId}/synthesis/translate?lang=${encodeURIComponent(lang)}&rev=${encodeURIComponent(baseSynthesis.generatedAt)}`,
+      { retries: 1 },
+    );
+    if (
+      res &&
+      res.status === "ready" &&
+      res.translated === true &&
+      currentSynthesis?.generatedAt === baseSynthesis.generatedAt
+    ) {
+      translatedSynthesisCache.set(key, res);
+      applySynthesis(res, currentMathResult);
+    }
+  } catch {
+    /* 綜整翻譯失敗時保留原文顯示 */
   }
 }
 

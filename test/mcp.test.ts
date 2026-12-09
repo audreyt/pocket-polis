@@ -46,7 +46,7 @@ describe("MCP authorization and surface", () => {
     await invalidateConversationPublicCache("https://example.test", "conv123456");
 
     const urls = deleteEntry.mock.calls.map(([request]) => (request as Request).url);
-    expect(deleteEntry).toHaveBeenCalledTimes(4 + CANONICAL_LOCALES.length * 2);
+    expect(deleteEntry).toHaveBeenCalledTimes(4 + CANONICAL_LOCALES.length * 3);
     expect(urls.slice(0, 4)).toEqual([
       "https://example.test/api/conversations/conv123456/synthesis",
       "https://example.test/api/conversations/conv123456/results",
@@ -57,6 +57,7 @@ describe("MCP authorization and surface", () => {
       const encoded = encodeURIComponent(loc);
       expect(urls).toContain(`https://example.test/api/conversations/conv123456?lang=${encoded}`);
       expect(urls).toContain(`https://example.test/api/conversations/conv123456/statements-public?lang=${encoded}`);
+      expect(urls).toContain(`https://example.test/api/conversations/conv123456/synthesis/translate?lang=${encoded}`);
     }
   });
 

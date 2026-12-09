@@ -53,6 +53,7 @@ export interface TranslateStatementQueueMessage {
   conversationId: string;
   sid: number;
   origin: string;
+  force?: boolean;
 }
 
 export type WorkerQueueMessage = SensemakingQueueMessage | TranslateStatementQueueMessage;
@@ -81,7 +82,7 @@ export default {
             msg.ack();
             continue;
           }
-          const info = await stub.getStatementForTranslation(sid);
+          const info = await stub.getStatementForTranslation(sid, body.force === true);
           if (!info) {
             msg.ack();
             continue;
@@ -154,6 +155,15 @@ function buildPublicCacheRequest(url: URL): Request {
       ? `${url.origin}${url.pathname}?lang=${encodeURIComponent(lang)}`
       : `${url.origin}${url.pathname}`;
     return new Request(target, { method: "GET" });
+  }
+  if (/^\/api\/conversations\/[a-z0-9]{10}\/synthesis\/translate$/.test(url.pathname)) {
+    const lang = canonicalizeLocale(url.searchParams.get("lang")) ?? "";
+    const rev = url.searchParams.get("rev") ?? "";
+    const revPart = /^\d+$/.test(rev) ? `&rev=${rev}` : "";
+    return new Request(
+      `${url.origin}${url.pathname}?lang=${encodeURIComponent(lang)}${revPart}`,
+      { method: "GET" },
+    );
   }
   if (/^\/api\/conversations\/[a-z0-9]{10}\/translate$/.test(url.pathname)) {
     const sid = url.searchParams.get("sid") ?? "";
@@ -620,6 +630,19 @@ async function handleConversationApi(
     return json(response, 200, { "Cache-Control": cacheControl });
   }
 
+  if (subPath === "/synthesis/translate" && request.method === "GET") {
+    if (!requestedLang) return jsonError("valid lang query param required", 400);
+    const res = await stub.translateSynthesis(requestedLang, now);
+    if (!res.ok) return jsonError(res.error, res.status);
+    const revParam = url.searchParams.get("rev");
+    const cacheControl = res.fallback
+      ? "public, max-age=60, s-maxage=60"
+      : revParam === String(res.result.generatedAt)
+        ? "public, max-age=86400, s-maxage=86400"
+        : "public, max-age=300, s-maxage=300";
+    return json(res.result, 200, { "Cache-Control": cacheControl });
+  }
+
   // pol.is 相容的 comments.csv（Sensemaker 等工具可直接讀取）
   if (subPath === "/export/comments.csv" && request.method === "GET") {
     const csv = await stub.exportCommentsCsv(bearerToken(request, url));
@@ -773,6 +796,27 @@ async function handleConversationApi(
     return result.ok
       ? json(result, 200, { "Cache-Control": "no-store" })
       : jsonError(result.error, result.error === "unauthorized" ? 401 : result.error === "not found" ? 404 : 400);
+  }
+
+  if (subPath === "/admin/translations/refresh" && request.method === "POST") {
+    const token = bearerToken(request, url);
+    if (!token) return jsonError("unauthorized", 401);
+    const parsedBody =
+      request.headers.get("Content-Length") === "0" ? {} : await readJson(request, MAX_LARGE_BODY_BYTES);
+    const body = isRecord(parsedBody) ? parsedBody : {};
+    const sids = Array.isArray(body.sids)
+      ? body.sids.filter((s): s is number => typeof s === "number" && Number.isInteger(s) && s > 0)
+      : undefined;
+    const force = body.force !== false;
+    const result = await stub.listSidsForTranslationRefresh(token, sids, force);
+    if (!result.ok) {
+      return jsonError(
+        result.error,
+        result.error === "unauthorized" ? 401 : result.error === "not found" ? 404 : 400,
+      );
+    }
+    await enqueueTranslationJobs(env, conversationId, result.sids, url.origin, { force });
+    return json({ ok: true, queuedSids: result.sids, force }, 200, { "Cache-Control": "no-store" });
   }
 
   if (subPath === "/admin/synthesis/refresh" && request.method === "POST") {
@@ -1010,7 +1054,7 @@ function isPublicCacheablePath(pathname: string): boolean {
   if (pathname === "/api/health") {
     return true;
   }
-  if (/^\/api\/conversations\/[a-z0-9]{10}(\/(statements-public|results|synthesis|translate))?$/.test(pathname)) {
+  if (/^\/api\/conversations\/[a-z0-9]{10}(\/(statements-public|results|synthesis|synthesis\/translate|translate))?$/.test(pathname)) {
     return true;
   }
   return false;
