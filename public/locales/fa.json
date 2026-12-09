@@ -126,6 +126,7 @@
   "r.exportNote": "همان قالب comments.csv در گزارش pol.is، آماده برای ابزارهای معنابخشی هوش مصنوعی؛ نویسندگان با شماره‌های ترتیبی ناشناس می‌شوند.",
   "r.exportSensemaker": "vTaiwan Sensemaker را امتحان کنید ←",
   "r.translationNotice": "برخی گزاره‌ها به زبان انتخابی شما ترجمه شده‌اند؛ برای مشاهده متن اصلی، حالت را تغییر دهید.",
+  "r.translatingSummary": "در حال ترجمه خلاصه…",
   "r.translatedNotice": "ترجمه از {lang}",
   "r.showOriginal": "نمایش متن اصلی",
   "r.showTranslation": "نمایش ترجمه",

@@ -126,6 +126,7 @@
   "r.exportNote": "Ten sam format co comments.csv z raportu pol.is — gotowy do narzędzi AI do porządkowania opinii; autorzy są anonimizowani jako numery kolejne.",
   "r.exportSensemaker": "Wypróbuj vTaiwan Sensemaker →",
   "r.translationNotice": "Część tez została przetłumaczona na wybrany język; przełącz, aby zobaczyć oryginały.",
+  "r.translatingSummary": "Tłumaczenie podsumowania…",
   "r.translatedNotice": "Przetłumaczono z: {lang}",
   "r.showOriginal": "Pokaż oryginał",
   "r.showTranslation": "Pokaż tłumaczenie",

@@ -1456,6 +1456,15 @@ describe("Edge HTTP Security Hardening", () => {
         { kind: "translate_statement", conversationId: VALID_CID, sid: 1, origin: "javascript:alert(1)" },
         { kind: "translate_statement", conversationId: VALID_CID, sid: 1, origin: "https://evil.workers.dev" },
         { kind: "translate_statement", conversationId: VALID_CID, sid: 1, origin: "https://polis.tw", force: "yes" },
+        { kind: "translate_synthesis", conversationId: VALID_CID, generatedAt: 0, lang: "es" },
+        { kind: "translate_synthesis", conversationId: VALID_CID, generatedAt: -5, lang: "es" },
+        { kind: "translate_synthesis", conversationId: VALID_CID, generatedAt: 1.5, lang: "es" },
+        { kind: "translate_synthesis", conversationId: VALID_CID, generatedAt: "1700000000000", lang: "es" },
+        { kind: "translate_synthesis", conversationId: VALID_CID, generatedAt: 1700000000000, lang: "" },
+        { kind: "translate_synthesis", conversationId: VALID_CID, generatedAt: 1700000000000, lang: "xx-bad" },
+        { kind: "translate_synthesis", conversationId: VALID_CID, generatedAt: 1700000000000, lang: "EN_us" },
+        { kind: "translate_synthesis", conversationId: VALID_CID, generatedAt: 1700000000000, lang: "es", origin: "https://evil.workers.dev" },
+        { kind: "translate_synthesis", conversationId: VALID_CID, generatedAt: 1700000000000, lang: "es", origin: "javascript:alert(1)" },
       ];
 
       const wrapped = badMessages.map((body) => ({
@@ -1471,6 +1480,79 @@ describe("Edge HTTP Security Hardening", () => {
         expect(m.ack).toHaveBeenCalledTimes(1);
         expect(m.retry).not.toHaveBeenCalled();
       }
+      expect(warnSpy).toHaveBeenCalled();
+    });
+
+    it("executes valid translate_synthesis messages, purges edge cache on translated=true, and acks cleanly on fallback/error", async () => {
+      const deleteSpy = vi.fn().mockResolvedValue(true);
+      vi.stubGlobal("caches", { default: { delete: deleteSpy, match: vi.fn(), put: vi.fn() } });
+      const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      const rev = 1700001234567;
+      const translateSynthesis = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          result: {
+            status: "ready",
+            generatedAt: rev,
+            translated: true,
+            translatedLang: "es",
+            translationSource: "ai-ember",
+            cached: false,
+          },
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          fallback: true,
+          result: {
+            status: "ready",
+            generatedAt: rev,
+            translated: false,
+            cached: false,
+          },
+        })
+        .mockResolvedValueOnce({
+          ok: false,
+          error: "synthesis revision mismatch",
+          status: 409,
+        })
+        .mockRejectedValueOnce(new Error("AI Gateway timeout"));
+
+      const env = {
+        CONVERSATION: { getByName: vi.fn().mockReturnValue({ translateSynthesis }) },
+        CANONICAL_HOST: "polis.tw",
+      } as any;
+
+      const messages = [
+        { body: { kind: "translate_synthesis", conversationId: VALID_CID, generatedAt: rev, lang: "es" }, ack: vi.fn(), retry: vi.fn() },
+        { body: { kind: "translate_synthesis", conversationId: VALID_CID, generatedAt: rev, lang: "de" }, ack: vi.fn(), retry: vi.fn() },
+        { body: { kind: "translate_synthesis", conversationId: VALID_CID, generatedAt: rev, lang: "fr" }, ack: vi.fn(), retry: vi.fn() },
+        { body: { kind: "translate_synthesis", conversationId: VALID_CID, generatedAt: rev, lang: "ja" }, ack: vi.fn(), retry: vi.fn() },
+      ];
+
+      await worker.queue({ messages } as any, env, makeExecCtx());
+
+      expect(translateSynthesis).toHaveBeenCalledTimes(4);
+      expect(translateSynthesis).toHaveBeenNthCalledWith(1, "es", expect.any(Number), rev);
+      expect(translateSynthesis).toHaveBeenNthCalledWith(2, "de", expect.any(Number), rev);
+      expect(translateSynthesis).toHaveBeenNthCalledWith(3, "fr", expect.any(Number), rev);
+      expect(translateSynthesis).toHaveBeenNthCalledWith(4, "ja", expect.any(Number), rev);
+
+      // Only the translated=true message purges edge cache keys
+      const deletedUrls = deleteSpy.mock.calls.map(([req]) => (req as Request).url);
+      expect(deletedUrls).toEqual([
+        `https://polis.tw/api/conversations/${VALID_CID}/synthesis/translate?lang=es&rev=${rev}`,
+        `https://polis.tw/api/conversations/${VALID_CID}/synthesis/translate?lang=es`,
+      ]);
+
+      // All 4 ack cleanly; none retry on provider/budget/revision errors
+      for (const m of messages) {
+        expect(m.ack).toHaveBeenCalledTimes(1);
+        expect(m.retry).not.toHaveBeenCalled();
+      }
+      expect(infoSpy).toHaveBeenCalled();
       expect(warnSpy).toHaveBeenCalled();
     });
   });

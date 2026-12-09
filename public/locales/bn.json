@@ -126,6 +126,7 @@
   "r.exportNote": "pol.is রিপোর্টের comments.csv-এর সঙ্গে একই ফরম্যাট, AI সেন্সমেকিং টুলে সরাসরি ব্যবহারযোগ্য; লেখকদের ক্রমিক নম্বর দিয়ে অজ্ঞাতনামা করা হয়েছে।",
   "r.exportSensemaker": "vTaiwan Sensemaker চেষ্টা করুন →",
   "r.translationNotice": "কিছু বিবৃতি আপনার নির্বাচিত ভাষায় অনূদিত হয়েছে; মূল পাঠ দেখতে বদলান।",
+  "r.translatingSummary": "সারসংক্ষেপ অনুবাদ চলছে…",
   "r.translatedNotice": "{lang} থেকে অনূদিত",
   "r.showOriginal": "মূল পাঠ দেখান",
   "r.showTranslation": "অনুবাদ দেখান",

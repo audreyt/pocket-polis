@@ -126,6 +126,7 @@
   "r.exportNote": "Той самий формат, що й comments.csv зі звіту pol.is, придатний для інструментів ШІ-узагальнення; авторів анонімізовано як порядкові номери.",
   "r.exportSensemaker": "Спробувати vTaiwan Sensemaker →",
   "r.translationNotice": "Частина тверджень перекладена вашою мовою; перемкніть, щоб побачити оригінали.",
+  "r.translatingSummary": "Переклад підсумку…",
   "r.translatedNotice": "Перекладено з: {lang}",
   "r.showOriginal": "Показати оригінал",
   "r.showTranslation": "Показати переклад",

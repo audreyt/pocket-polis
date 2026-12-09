@@ -126,6 +126,7 @@
   "r.exportNote": "Formatnya sama dengan comments.csv dari laporan pol.is, siap digunakan untuk alat sintesis AI; penulis dianonimkan sebagai nomor urut.",
   "r.exportSensemaker": "Coba vTaiwan Sensemaker →",
   "r.translationNotice": "Sebagian pernyataan telah diterjemahkan ke bahasa yang Anda pilih; alihkan untuk melihat aslinya.",
+  "r.translatingSummary": "Menerjemahkan ringkasan…",
   "r.translatedNotice": "Diterjemahkan dari {lang}",
   "r.showOriginal": "Tampilkan asli",
   "r.showTranslation": "Tampilkan terjemahan",

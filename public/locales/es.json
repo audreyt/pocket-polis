@@ -126,6 +126,7 @@
   "r.exportNote": "Con el mismo formato que el comments.csv de un informe de pol.is, listo para herramientas de interpretación asistida por IA; los autores se anonimizan como números de secuencia.",
   "r.exportSensemaker": "Prueba vTaiwan Sensemaker →",
   "r.translationNotice": "Algunas opiniones están traducidas al idioma seleccionado; alterna para ver los originales.",
+  "r.translatingSummary": "Traduciendo el resumen…",
   "r.translatedNotice": "Traducido del {lang}",
   "r.showOriginal": "Mostrar original",
   "r.showTranslation": "Mostrar traducción",

@@ -126,6 +126,7 @@
   "r.exportNote": "รูปแบบเดียวกับ comments.csv จากรายงาน pol.is ใช้กับเครื่องมือสังเคราะห์ความเห็นด้วย AI ได้ทันที ผู้เขียนถูกทำให้เป็นนิรนามด้วยหมายเลขลำดับ",
   "r.exportSensemaker": "ลองใช้ vTaiwan Sensemaker →",
   "r.translationNotice": "บางข้อคิดเห็นได้รับการแปลเป็นภาษาที่คุณเลือก กดเพื่อสลับดูต้นฉบับ",
+  "r.translatingSummary": "กำลังแปลสรุปภาพรวม…",
   "r.translatedNotice": "แปลจาก {lang}",
   "r.showOriginal": "แสดงต้นฉบับ",
   "r.showTranslation": "แสดงคำแปล",

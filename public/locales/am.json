@@ -126,6 +126,7 @@
   "r.exportNote": "ከ pol.is ሪፖርት ከሚወጣው comments.csv ጋር ተመሳሳይ ቅርጸት ነው፤ ለ AI የሐሳብ ማጠቃለያ መሣሪያዎች ዝግጁ ነው፤ ደራሲዎች በተራ ቁጥር ብቻ ስም-አልባ ሆነው ይገለጻሉ።",
   "r.exportSensemaker": "vTaiwan Sensemaker ይሞክሩ →",
   "r.translationNotice": "አንዳንድ መግለጫዎች ወደመረጡት ቋንቋ ተተርጉመዋል፤ ዋናውን ለማየት ይቀያይሩ።",
+  "r.translatingSummary": "ማጠቃለያውን በመተርጎም ላይ…",
   "r.translatedNotice": "ከ{lang} ተተርጉሟል",
   "r.showOriginal": "ዋናውን አሳይ",
   "r.showTranslation": "ትርጉም አሳይ",

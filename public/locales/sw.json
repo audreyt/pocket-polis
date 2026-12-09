@@ -126,6 +126,7 @@
   "r.exportNote": "Muundo uleule wa comments.csv kutoka ripoti ya pol.is, tayari kwa zana za AI; waandishi wamewekwa kama namba za mpangilio bila majina.",
   "r.exportSensemaker": "Jaribu vTaiwan Sensemaker →",
   "r.translationNotice": "Baadhi ya kauli zimetafsiriwa kwa lugha uliyochagua; badilisha ili uone asili.",
+  "r.translatingSummary": "Inatafsiri muhtasari…",
   "r.translatedNotice": "Imetafsiriwa kutoka {lang}",
   "r.showOriginal": "Onyesha asili",
   "r.showTranslation": "Onyesha tafsiri",

@@ -13,7 +13,7 @@ vi.mock("cloudflare:workers", () => ({
 
 import worker, { type SensemakingQueueMessage } from "../src/index";
 import { AI_ATTEMPT_WINDOW_MS, SYNTHESIS_AI_CLAIM_KEY } from "../src/ai-budget";
-import { Conversation } from "../src/conversation";
+import { Conversation, orderedSynthesisPrewarmLocales } from "../src/conversation";
 import { NeuronCoordinator } from "../src/neuron-coordinator";
 import { DETERMINISTIC_MODEL, SENSEMAKING_MODEL, SYNTHESIS_PRIVACY_VERSION } from "../src/sensemaking";
 
@@ -1394,6 +1394,120 @@ describe("Per-conversation AI claim and deployment coordinator", () => {
     seedSynthesisReady(conv, ctx, 1000);
     await coord.reserve(4000);
     await conv.processSensemakingJob(42, "job-1", 1000);
+    expect(aiRun).not.toHaveBeenCalled();
+  });
+
+  it("processSensemakingJob enqueues chunked translate_synthesis prewarm jobs in priority order skipping source locale", async () => {
+    const { ctx } = convCtx();
+    const coord = makeCoordinator();
+    const aiRun = topicAi();
+    const sendBatch = vi.fn().mockResolvedValue(undefined);
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+
+    const conv = new Conversation(ctx, {
+      AI: { run: aiRun },
+      NEURON_COORDINATOR: { getByName: () => coord },
+      SENSEMAKING_QUEUE: { sendBatch },
+    } as any);
+    seedSynthesisReady(conv, ctx, 1000);
+
+    const res = await conv.processSensemakingJob(42, "job-1", 1000);
+    expect(res).toEqual({ ok: true });
+
+    // Source synthesis is zh (seedSynthesisReady uses Chinese title/desc) -> skips zh-TW, enqueues 29 locales in 2 batches (25 + 4)
+    expect(sendBatch).toHaveBeenCalledTimes(2);
+    expect(sendBatch.mock.calls[0]![0]).toHaveLength(25);
+    expect(sendBatch.mock.calls[1]![0]).toHaveLength(4);
+    const allBodies = [
+      ...sendBatch.mock.calls[0]![0].map((m: any) => m.body),
+      ...sendBatch.mock.calls[1]![0].map((m: any) => m.body),
+    ];
+    expect(allBodies).toHaveLength(29);
+    expect(allBodies.map((b: any) => b.lang)).toEqual(orderedSynthesisPrewarmLocales("zh"));
+    expect(allBodies.map((b: any) => b.lang).slice(0, 7)).toEqual(["en", "es", "fr", "de", "ja", "ko", "ar"]);
+    expect(allBodies.map((b: any) => b.lang)).not.toContain("zh-TW");
+    for (const body of allBodies) {
+      expect(body).toEqual({
+        kind: "translate_synthesis",
+        conversationId: "conv123456",
+        generatedAt: 1000,
+        lang: body.lang,
+      });
+    }
+
+    // English synthesis skips "en" and puts "zh-TW" first
+    const enOrder = orderedSynthesisPrewarmLocales("en");
+    expect(enOrder).toHaveLength(29);
+    expect(enOrder).not.toContain("en");
+    expect(enOrder.slice(0, 8)).toEqual(["zh-TW", "es", "fr", "de", "ja", "ko", "ar", "zh-CN"]);
+    expect(infoSpy).toHaveBeenCalled();
+  });
+
+  it("processSensemakingJob succeeds and preserves ready synthesis even when SENSEMAKING_QUEUE.sendBatch fails", async () => {
+    const { ctx } = convCtx();
+    const coord = makeCoordinator();
+    const aiRun = topicAi();
+    const sendBatch = vi.fn().mockRejectedValue(new Error("queue temporarily unavailable"));
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const conv = new Conversation(ctx, {
+      AI: { run: aiRun },
+      NEURON_COORDINATOR: { getByName: () => coord },
+      SENSEMAKING_QUEUE: { sendBatch },
+    } as any);
+    seedSynthesisReady(conv, ctx, 2000);
+
+    const res = await conv.processSensemakingJob(42, "job-1", 2000);
+    expect(res).toEqual({ ok: true });
+    expect(sendBatch).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalled();
+
+    const storedRaw = ctx.storage.sql.exec("SELECT value FROM meta WHERE key = ?", "synthesis_data").one()?.value;
+    expect(storedRaw).toBeTruthy();
+    expect(JSON.parse(storedRaw!).status).toBe("ready");
+    expect(JSON.parse(storedRaw!).generatedAt).toBe(2000);
+  });
+
+  it("translateSynthesis rejects stale expectedGeneratedAt with 409 without invoking AI", async () => {
+    const { ctx } = convCtx();
+    const aiRun = vi.fn();
+    const conv = new Conversation(ctx, { AI: { run: aiRun } } as any);
+    ctx.storage.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", "id", "conv123456");
+    ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+      "settings",
+      JSON.stringify({ title: "Topic", description: "Desc", autoApprove: true }),
+    );
+    ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+      "synthesis_data",
+      JSON.stringify({
+        version: "v1",
+        privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+        status: "ready",
+        model: SENSEMAKING_MODEL,
+        generatedAt: 5000,
+        mathRevision: 42,
+        lang: "en",
+        overview: { summary: "Overview", participantContext: "", citedStatementIds: [1] },
+        themes: [],
+        commonGround: { summary: "CG", keyPoints: [] },
+        groupPortraits: [],
+        tensions: [],
+        provenance: {
+          generatedAt: 5000,
+          mathRevision: 42,
+          participantCount: 10,
+          clusteredCount: 10,
+          statementCount: 5,
+          voteCount: 50,
+          groupCount: 2,
+        },
+      }),
+    );
+
+    const staleRes = await conv.translateSynthesis("es", 6000, 4999);
+    expect(staleRes).toEqual({ ok: false, error: "synthesis revision mismatch", status: 409 });
     expect(aiRun).not.toHaveBeenCalled();
   });
 

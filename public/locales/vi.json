@@ -126,6 +126,7 @@
   "r.exportNote": "Cùng định dạng với comments.csv xuất từ trang báo cáo pol.is, sẵn sàng để tải lên các công cụ tổng hợp ý kiến bằng AI; tác giả được ẩn danh dưới dạng số thứ tự.",
   "r.exportSensemaker": "Thử vTaiwan Sensemaker →",
   "r.translationNotice": "Một số nội dung đã được dịch sang ngôn ngữ bạn chọn; nhấp để chuyển giữa bản dịch và bản gốc.",
+  "r.translatingSummary": "Đang dịch tóm tắt…",
   "r.translatedNotice": "Dịch từ {lang}",
   "r.showOriginal": "Xem bản gốc",
   "r.showTranslation": "Xem bản dịch",

@@ -126,6 +126,7 @@
   "r.exportNote": "pol.is のレポートページから書き出される comments.csv と同じ形式で、AIによる意見整理ツールにそのままアップロードできます。投稿者は連番で匿名化されます。",
   "r.exportSensemaker": "vTaiwan Sensemaker を試す →",
   "r.translationNotice": "一部の内容は現在選択中の言語に翻訳されています。切り替えると原文を確認できます。",
+  "r.translatingSummary": "要約を翻訳中…",
   "r.translatedNotice": "{lang} からの翻訳",
   "r.showOriginal": "原文を表示",
   "r.showTranslation": "訳文を表示",

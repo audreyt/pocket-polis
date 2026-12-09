@@ -334,6 +334,61 @@ function aiClaimBlocksAttempt(raw: string | null, now: number, cooldownMs = AI_A
 /** 已為此 revision 送過 Queue 訊息（送件失敗時清除）。防止逾時任務被同一 revision 重複送件。 */
 const SYNTHESIS_ENQUEUED_REVISION_KEY = "synthesis_enqueued_revision";
 const MATH_CACHE_SCHEMA_VERSION = 7;
+const SYNTHESIS_PREWARM_BATCH_SIZE = 25;
+const CONVERSATION_ID_RE = /^[a-z0-9]{10}$/;
+
+/** High-traffic webinar locales first, covering all 30 canonical locales. */
+export const SYNTHESIS_PREWARM_LOCALE_PRIORITY: readonly CanonicalLocale[] = [
+  "zh-TW",
+  "en",
+  "es",
+  "fr",
+  "de",
+  "ja",
+  "ko",
+  "ar",
+  "zh-CN",
+  "pt-BR",
+  "hi",
+  "id",
+  "it",
+  "ru",
+  "vi",
+  "th",
+  "tr",
+  "pl",
+  "nl",
+  "uk",
+  "fa",
+  "he",
+  "ur",
+  "bn",
+  "ms",
+  "sv",
+  "sw",
+  "ta",
+  "tl",
+  "am",
+];
+
+export function orderedSynthesisPrewarmLocales(sourceLang: "zh" | "en"): CanonicalLocale[] {
+  const skipLocale: CanonicalLocale = sourceLang === "en" ? "en" : "zh-TW";
+  const ordered: CanonicalLocale[] = [];
+  const seen = new Set<CanonicalLocale>([skipLocale]);
+  for (const loc of SYNTHESIS_PREWARM_LOCALE_PRIORITY) {
+    if (!seen.has(loc)) {
+      seen.add(loc);
+      ordered.push(loc);
+    }
+  }
+  for (const loc of CANONICAL_LOCALES) {
+    if (!seen.has(loc)) {
+      seen.add(loc);
+      ordered.push(loc);
+    }
+  }
+  return ordered;
+}
 
 function isTranslatedSynthesisComplete(
   cached: SensemakingSynthesis,
@@ -2753,6 +2808,7 @@ export class Conversation extends DurableObject<Env> {
         this.setMeta("synthesis_pending", "");
         this.setMeta("synthesis_failure", "");
         this.sql().exec(`DELETE FROM synthesis_translations`);
+        await this.enqueueSynthesisTranslationPrewarm(convId, response);
         return { ok: true };
       }
 
@@ -2772,6 +2828,55 @@ export class Conversation extends DurableObject<Env> {
         error,
       });
       return finishDeterministic();
+    }
+  }
+
+  private async enqueueSynthesisTranslationPrewarm(
+    conversationId: string | null,
+    synthesis: SensemakingSynthesis,
+  ): Promise<void> {
+    const queue = this.env?.SENSEMAKING_QUEUE;
+    if (!queue || !conversationId || !CONVERSATION_ID_RE.test(conversationId)) return;
+    if (
+      typeof synthesis.generatedAt !== "number" ||
+      !Number.isSafeInteger(synthesis.generatedAt) ||
+      synthesis.generatedAt <= 0
+    ) {
+      return;
+    }
+
+    const targetLocales = orderedSynthesisPrewarmLocales(synthesis.lang);
+    if (targetLocales.length === 0) return;
+
+    const payloads = targetLocales.map((lang) => ({
+      kind: "translate_synthesis" as const,
+      conversationId,
+      generatedAt: synthesis.generatedAt,
+      lang,
+    }));
+
+    try {
+      for (let i = 0; i < payloads.length; i += SYNTHESIS_PREWARM_BATCH_SIZE) {
+        const chunk = payloads.slice(i, i + SYNTHESIS_PREWARM_BATCH_SIZE);
+        if (typeof queue.sendBatch === "function") {
+          await queue.sendBatch(chunk.map((body) => ({ body })));
+        } else if (typeof queue.send === "function") {
+          for (const body of chunk) {
+            await queue.send(body);
+          }
+        }
+      }
+      logEvent("info", "conversation.synthesis_prewarm_enqueued", {
+        conversationId,
+        generatedAt: synthesis.generatedAt,
+        count: payloads.length,
+      });
+    } catch (error) {
+      logEvent("warn", "conversation.synthesis_prewarm_enqueue_error", {
+        conversationId,
+        generatedAt: synthesis.generatedAt,
+        error,
+      });
     }
   }
 
@@ -3170,6 +3275,7 @@ export class Conversation extends DurableObject<Env> {
   async translateSynthesis(
     rawLang: string,
     now: number,
+    expectedGeneratedAt?: number,
   ): Promise<
     | { ok: true; result: TranslateSynthesisResult; fallback?: boolean }
     | { ok: false; error: string; status: number }
@@ -3183,6 +3289,9 @@ export class Conversation extends DurableObject<Env> {
     const ready = this.readReadySynthesis();
     if (!ready || !isSynthesisPrivacyCurrent(ready)) {
       return { ok: false, error: "synthesis not ready", status: 404 };
+    }
+    if (expectedGeneratedAt !== undefined && ready.generatedAt !== expectedGeneratedAt) {
+      return { ok: false, error: "synthesis revision mismatch", status: 409 };
     }
 
     const math = await this.getResults(null, now);

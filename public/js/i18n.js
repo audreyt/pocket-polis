@@ -247,6 +247,7 @@ export const STRINGS = {
   ],
   "r.exportSensemaker": ["試試 vTaiwan Sensemaker →", "Try vTaiwan Sensemaker →"],
   "r.translationNotice": ["部分內容已翻譯為目前語言，可點擊切換查看原文。", "Some statements are translated into your selected language; toggle to inspect originals."],
+  "r.translatingSummary": ["翻譯摘要中…", "Translating summary…"],
   "r.translatedNotice": ["譯自 {lang}", "Translated from {lang}"],
   "r.showOriginal": ["顯示原文", "Show original"],
   "r.showTranslation": ["顯示譯文", "Show translation"],

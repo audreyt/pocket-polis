@@ -851,5 +851,17 @@ describe("即時互動意見地圖與本地投影（#live-map-section / opinion-
     expect(reportJs).not.toContain("synthesis.reason");
     expect(reportJs).not.toContain("synthesis?.reason");
     expect(participateHtml).not.toContain("\u3000");
+
+    // 綜整翻譯中狀態與退避重試（不因單次冷啟動失敗而永久鎖死）
+    expect(STRINGS["r.translatingSummary"]).toEqual(["翻譯摘要中…", "Translating summary…"]);
+    expect(reportJs).toContain("synthesisTranslateInFlight");
+    expect(reportJs).toContain("synthesisTranslateRetryAfter");
+    expect(reportJs).not.toContain("synthesisTranslateAttempted");
+    expect(reportJs).toContain('t("r.translatingSummary")');
+    expect(reportJs).not.toContain("innerHTML");
+
+    // 翻譯改用 low reasoning 加速延遲，審議綜整保留 max 品質
+    expect(wrangler.env.production.vars.TRANSLATION_REASONING_EFFORT).toBe("low");
+    expect(wrangler.env.production.vars.SENSEMAKING_REASONING_EFFORT).toBe("max");
   });
 });

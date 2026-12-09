@@ -126,6 +126,7 @@
   "r.exportNote": "Samma format som comments.csv från en pol.is-rapport, redo för AI-analysverktyg; författare anonymiseras som löpnummer.",
   "r.exportSensemaker": "Prova vTaiwan Sensemaker →",
   "r.translationNotice": "Vissa utsagor är översatta till ditt valda språk; växla för att se originalen.",
+  "r.translatingSummary": "Översätter sammanfattningen…",
   "r.translatedNotice": "Översatt från {lang}",
   "r.showOriginal": "Visa original",
   "r.showTranslation": "Visa översättning",

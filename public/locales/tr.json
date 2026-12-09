@@ -126,6 +126,7 @@
   "r.exportNote": "pol.is raporundaki comments.csv ile aynı biçimdedir; AI destekli görüş sentezi araçlarına doğrudan yüklenebilir, yazarlar sıra numaralarıyla anonimleştirilir.",
   "r.exportSensemaker": "vTaiwan Sensemaker'ı deneyin →",
   "r.translationNotice": "Bazı ifadeler seçtiğiniz dile çevrildi; orijinallerini görmek için geçiş yapın.",
+  "r.translatingSummary": "Özet çevriliyor…",
   "r.translatedNotice": "{lang} dilinden çevrildi",
   "r.showOriginal": "Orijinali göster",
   "r.showTranslation": "Çeviriyi göster",

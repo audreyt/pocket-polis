@@ -126,6 +126,7 @@
   "r.exportNote": "与 pol.is 报告页导出的 comments.csv 格式相同，可直接上传至 AI 意见综合分析工具；作者栏以序号匿名化。",
   "r.exportSensemaker": "试试 vTaiwan Sensemaker →",
   "r.translationNotice": "部分内容已翻译为当前语言，可点击切换查看原文。",
+  "r.translatingSummary": "翻译摘要中…",
   "r.translatedNotice": "译自 {lang}",
   "r.showOriginal": "显示原文",
   "r.showTranslation": "显示译文",

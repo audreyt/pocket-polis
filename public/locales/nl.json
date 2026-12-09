@@ -126,6 +126,7 @@
   "r.exportNote": "Zelfde formaat als de comments.csv uit een pol.is-rapport, direct bruikbaar voor AI-sensemakingtools; auteurs worden geanonimiseerd als volgnummers.",
   "r.exportSensemaker": "Probeer vTaiwan Sensemaker →",
   "r.translationNotice": "Sommige stellingen zijn vertaald naar jouw taal; schakel om de originelen te bekijken.",
+  "r.translatingSummary": "Samenvatting vertalen…",
   "r.translatedNotice": "Vertaald uit het {lang}",
   "r.showOriginal": "Toon origineel",
   "r.showTranslation": "Toon vertaling",

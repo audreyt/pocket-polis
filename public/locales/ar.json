@@ -126,6 +126,7 @@
   "r.exportNote": "بالصيغة نفسها لملف comments.csv الصادر عن تقرير pol.is، وجاهز لأدوات استخلاص المعنى بالذكاء الاصطناعي؛ تُجهَّل أسماء المؤلفين بأرقام متسلسلة.",
   "r.exportSensemaker": "جرّب vTaiwan Sensemaker ←",
   "r.translationNotice": "تمت ترجمة بعض الآراء إلى اللغة التي اخترتها؛ يمكنك التبديل للاطلاع على النصوص الأصلية.",
+  "r.translatingSummary": "جارٍ ترجمة الملخص…",
   "r.translatedNotice": "مترجم من {lang}",
   "r.showOriginal": "عرض الأصل",
   "r.showTranslation": "عرض الترجمة",

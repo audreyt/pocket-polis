@@ -126,6 +126,7 @@
   "r.exportNote": "באותו פורמט כמו comments.csv מדוח של pol.is, מוכן לכלי סינתזה בבינה מלאכותית; שמות המחברים מוחלפים במספרים סידוריים.",
   "r.exportSensemaker": "נסו את vTaiwan Sensemaker ←",
   "r.translationNotice": "חלק מההצהרות מתורגמות לשפה שבחרת; אפשר להחליף כדי לצפות במקור.",
+  "r.translatingSummary": "מתרגם את הסיכום…",
   "r.translatedNotice": "תורגם מ-{lang}",
   "r.showOriginal": "הצג מקור",
   "r.showTranslation": "הצג תרגום",

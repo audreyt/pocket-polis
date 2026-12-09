@@ -30,7 +30,9 @@ const PRESENT_STAGES = ["map", "tensions", "bridging", "summary", "all"];
 const reportTranslateAttempted = new Set();
 const metaTranslateAttempted = new Set();
 const translatedSynthesisCache = new Map();
-const synthesisTranslateAttempted = new Set();
+const synthesisTranslateInFlight = new Map();
+const synthesisTranslateRetryAfter = new Map();
+const SYNTHESIS_TRANSLATE_RETRY_MS = 15000;
 let reportTranslating = false;
 
 const reportMap = createOpinionMapController({
@@ -190,6 +192,8 @@ function applySynthesis(res, mathResult) {
   renderStatements(mathResult);
   if (synthesisNeedsTranslation(res, lang)) {
     translateCurrentSynthesis(res).catch(() => {});
+  } else {
+    setSynthesisTranslatingStatus(false);
   }
 }
 
@@ -1079,36 +1083,89 @@ function cachedTranslatedSynthesis(synthesis, targetLang) {
   return translatedSynthesisCache.get(`${synthesis.generatedAt}:${targetLang}`) || synthesis;
 }
 
-async function translateCurrentSynthesis(baseSynthesis) {
-  if (!convId || !synthesisNeedsTranslation(baseSynthesis, lang)) return;
-  const key = `${baseSynthesis.generatedAt}:${lang}`;
-  if (translatedSynthesisCache.has(key) || synthesisTranslateAttempted.has(key)) return;
-  synthesisTranslateAttempted.add(key);
-  try {
-    const res = await api(
-      `/api/conversations/${convId}/synthesis/translate?lang=${encodeURIComponent(lang)}&rev=${encodeURIComponent(baseSynthesis.generatedAt)}`,
-      { retries: 1 },
-    );
-    if (
-      res &&
-      res.status === "ready" &&
-      res.translated === true &&
-      currentSynthesis?.generatedAt === baseSynthesis.generatedAt
-    ) {
-      const merged = {
-        ...res,
-        isStale: baseSynthesis.isStale,
-        ...(baseSynthesis.refreshPending ? { refreshPending: true } : {}),
-      };
-      translatedSynthesisCache.set(key, merged);
-      applySynthesis(merged, currentMathResult);
+function setSynthesisTranslatingStatus(active) {
+  const row = document.getElementById("ai-badge-row");
+  if (!row) return;
+  let badge = document.getElementById("ai-translating-badge");
+  if (active) {
+    if (!badge) {
+      badge = el("span", {
+        class: "badge ai-status-badge info pulse",
+        id: "ai-translating-badge",
+        role: "status",
+      });
+      row.append(badge);
     }
-  } catch {
-    /* 綜整翻譯失敗時保留原文顯示 */
+    badge.textContent = t("r.translatingSummary");
+    show(badge, true);
+  } else if (badge) {
+    badge.textContent = "";
+    show(badge, false);
   }
 }
 
+async function translateCurrentSynthesis(baseSynthesis) {
+  if (!convId || !synthesisNeedsTranslation(baseSynthesis, lang)) {
+    setSynthesisTranslatingStatus(false);
+    return;
+  }
+  const key = `${baseSynthesis.generatedAt}:${lang}`;
+  if (translatedSynthesisCache.has(key)) {
+    setSynthesisTranslatingStatus(false);
+    return;
+  }
+  const existing = synthesisTranslateInFlight.get(key);
+  if (existing) {
+    setSynthesisTranslatingStatus(true);
+    return existing;
+  }
+  const retryAfter = synthesisTranslateRetryAfter.get(key) || 0;
+  if (Date.now() < retryAfter) {
+    setSynthesisTranslatingStatus(false);
+    return;
+  }
+  setSynthesisTranslatingStatus(true);
+  const task = (async () => {
+    try {
+      const res = await api(
+        `/api/conversations/${convId}/synthesis/translate?lang=${encodeURIComponent(lang)}&rev=${encodeURIComponent(baseSynthesis.generatedAt)}`,
+        { retries: 1 },
+      );
+      if (res && res.status === "ready" && res.translated === true) {
+        synthesisTranslateRetryAfter.delete(key);
+        const merged = {
+          ...res,
+          isStale: baseSynthesis.isStale,
+          ...(baseSynthesis.refreshPending ? { refreshPending: true } : {}),
+        };
+        translatedSynthesisCache.set(key, merged);
+        synthesisTranslateInFlight.delete(key);
+        if (currentSynthesis?.generatedAt === baseSynthesis.generatedAt) {
+          applySynthesis(merged, currentMathResult);
+        }
+        return;
+      }
+      synthesisTranslateRetryAfter.set(key, Date.now() + SYNTHESIS_TRANSLATE_RETRY_MS);
+    } catch {
+      /* 綜整翻譯失敗時保留原文顯示，短暫退避後允許重試 */
+      synthesisTranslateRetryAfter.set(key, Date.now() + SYNTHESIS_TRANSLATE_RETRY_MS);
+    } finally {
+      synthesisTranslateInFlight.delete(key);
+      const activeKey =
+        currentSynthesis && synthesisNeedsTranslation(currentSynthesis, lang)
+          ? `${currentSynthesis.generatedAt}:${lang}`
+          : null;
+      setSynthesisTranslatingStatus(Boolean(activeKey && synthesisTranslateInFlight.has(activeKey)));
+    }
+  })();
+  synthesisTranslateInFlight.set(key, task);
+  return task;
+}
+
 async function refresh(options = {}) {
+  if (options.force) {
+    synthesisTranslateRetryAfter.clear();
+  }
   const fetchOptions = options.force
     ? { cache: "no-store", headers: { "Cache-Control": "no-cache" } }
     : {};

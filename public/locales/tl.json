@@ -126,6 +126,7 @@
   "r.exportNote": "Parehong format sa comments.csv mula sa ulat ng pol.is, handa na para sa mga kasangkapan ng AI sa pagbibigay-kahulugan; ang mga may-akda ay ginagawang anonimo bilang mga sunod-sunod na numero.",
   "r.exportSensemaker": "Subukan ang vTaiwan Sensemaker →",
   "r.translationNotice": "Ang ilang pahayag ay isinalin sa piniling wika mo; palitan para makita ang orihinal.",
+  "r.translatingSummary": "Isinasalin ang buod…",
   "r.translatedNotice": "Isinalin mula sa {lang}",
   "r.showOriginal": "Ipakita ang orihinal",
   "r.showTranslation": "Ipakita ang salin",

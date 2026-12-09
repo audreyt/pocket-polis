@@ -126,6 +126,7 @@
   "r.exportNote": "pol.is रिपोर्ट की comments.csv के समान प्रारूप, AI विश्लेषण उपकरणों के लिए तैयार; लेखकों को क्रम संख्याओं के रूप में गुमनाम किया गया है।",
   "r.exportSensemaker": "vTaiwan Sensemaker आज़माएँ →",
   "r.translationNotice": "कुछ कथन आपकी चुनी हुई भाषा में अनुवादित हैं; मूल देखने के लिए बदलें।",
+  "r.translatingSummary": "सारांश का अनुवाद हो रहा है…",
   "r.translatedNotice": "{lang} से अनुवादित",
   "r.showOriginal": "मूल दिखाएँ",
   "r.showTranslation": "अनुवाद दिखाएँ",

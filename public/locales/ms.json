@@ -126,6 +126,7 @@
   "r.exportNote": "Format sama dengan comments.csv daripada laporan pol.is, sedia untuk alat AI sensemaking; penulis dianonimkan sebagai nombor urutan.",
   "r.exportSensemaker": "Cuba vTaiwan Sensemaker →",
   "r.translationNotice": "Sebahagian pernyataan telah diterjemahkan ke bahasa pilihan anda; togol untuk melihat teks asal.",
+  "r.translatingSummary": "Menterjemahkan ringkasan…",
   "r.translatedNotice": "Diterjemahkan daripada {lang}",
   "r.showOriginal": "Tunjuk asal",
   "r.showTranslation": "Tunjuk terjemahan",
