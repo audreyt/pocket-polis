@@ -860,9 +860,14 @@ describe("即時互動意見地圖與本地投影（#live-map-section / opinion-
     expect(reportJs).toContain('t("r.translatingSummary")');
     expect(reportJs).not.toContain("innerHTML");
 
-    // 翻譯改用 low reasoning 加速延遲，審議綜整保留 max 品質
+    // 翻譯改用 low reasoning 加速延遲，審議綜整保留 max 品質；正式環境 2 分鐘刷新週期與相應神經元上限
     expect(wrangler.env.production.vars.TRANSLATION_REASONING_EFFORT).toBe("low");
     expect(wrangler.env.production.vars.SENSEMAKING_REASONING_EFFORT).toBe("max");
+    expect(wrangler.env.production.vars.SYNTHESIS_COOLDOWN_MS).toBe("120000");
+    expect(wrangler.env.production.vars.DAILY_NEURON_CEILING).toBe("2000000");
+    expect(wrangler.env.production.vars.PER_POLL_DAILY_NEURON_CEILING).toBe("1000000");
+    expect(STRINGS["r.aiStaleNotice"][0]).not.toMatch(/24/);
+    expect(STRINGS["r.aiStaleNotice"][1]).not.toMatch(/24/);
 
     // 參與頁強制刷新傳遞 cache: "no-store" 至即時地圖 /results 與 /synthesis
     expect(participateJs).toContain("refreshLiveMap({ force: options.force })");

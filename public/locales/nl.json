@@ -58,7 +58,7 @@
   "r.aiModelDeterministic": "Statistisch overzicht (geen generatief model)",
   "r.aiGeneratedAt": "Gegenereerd op {time}",
   "r.aiStale": "Vorige momentopname (stellingen bijgewerkt)",
-  "r.aiStaleNotice": "Sinds de laatste analyse zijn er nieuwe stemmen of stellingen toegevoegd. De vorige momentopname wordt getoond (vernieuwing hooguit eens per 24 uur):",
+  "r.aiStaleNotice": "Sinds de laatste analyse zijn er nieuwe stemmen of stellingen toegevoegd. De nieuwste momentopname wordt getoond terwijl de volgende vernieuwing binnen enkele minuten in de wachtrij komt:",
   "r.provenance": "Gebaseerd op {s} stellingen, {v} stemmen, {p} deelnemers op het moment van genereren",
   "r.evidenceQuote": "Geciteerde stelling",
   "r.clearFilter": "Filter wissen",

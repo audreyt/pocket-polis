@@ -429,6 +429,7 @@ describe("configurable scaling & budget env resolvers", () => {
     expect(resolveSynthesisCooldownMs(undefined)).toBe(AI_ATTEMPT_WINDOW_MS);
     expect(resolveSynthesisCooldownMs("bad")).toBe(AI_ATTEMPT_WINDOW_MS);
     expect(resolveSynthesisCooldownMs("0")).toBe(0);
+    expect(resolveSynthesisCooldownMs("120000")).toBe(120_000);
     expect(resolveSynthesisCooldownMs("3600000")).toBe(3_600_000);
 
     expect(resolveVoteShardCount(undefined)).toBe(DEFAULT_VOTE_SHARD_COUNT);
@@ -469,22 +470,23 @@ describe("configurable scaling & budget env resolvers", () => {
     }
 
     expect(resolveDailyNeuronCeiling("1")).toBe(1);
-    expect(resolveDailyNeuronCeiling(" 250000 ")).toBe(250_000);
+    expect(resolveDailyNeuronCeiling(" 2000000 ")).toBe(2_000_000);
     expect(resolveDailyNeuronCeiling(String(MAX_DAILY_NEURON_CEILING))).toBe(MAX_DAILY_NEURON_CEILING);
   });
 
   it("M-12: resolvePerPollDailyNeuronCeiling enforces bounded positive ints and clamps to globalCeiling", () => {
     expect(resolvePerPollDailyNeuronCeiling(undefined)).toBe(DEFAULT_PER_POLL_DAILY_NEURON_CEILING);
-    expect(resolvePerPollDailyNeuronCeiling(undefined, 250_000)).toBe(
+    expect(resolvePerPollDailyNeuronCeiling(undefined, 2_000_000)).toBe(
       DEFAULT_PER_POLL_DAILY_NEURON_CEILING,
     );
     expect(resolvePerPollDailyNeuronCeiling(undefined, 9_000)).toBe(9_000);
-    expect(resolvePerPollDailyNeuronCeiling("5000", 250_000)).toBe(5_000);
-    expect(resolvePerPollDailyNeuronCeiling("500000", 250_000)).toBe(250_000);
-    expect(resolvePerPollDailyNeuronCeiling("0.5", 250_000)).toBe(
+    expect(resolvePerPollDailyNeuronCeiling("5000", 2_000_000)).toBe(5_000);
+    expect(resolvePerPollDailyNeuronCeiling("1000000", 2_000_000)).toBe(1_000_000);
+    expect(resolvePerPollDailyNeuronCeiling("2500000", 2_000_000)).toBe(2_000_000);
+    expect(resolvePerPollDailyNeuronCeiling("0.5", 2_000_000)).toBe(
       DEFAULT_PER_POLL_DAILY_NEURON_CEILING,
     );
-    expect(resolvePerPollDailyNeuronCeiling("1e20", 250_000)).toBe(
+    expect(resolvePerPollDailyNeuronCeiling("1e20", 2_000_000)).toBe(
       DEFAULT_PER_POLL_DAILY_NEURON_CEILING,
     );
     expect(resolvePerPollDailyNeuronCeiling("0", 9_000)).toBe(9_000);

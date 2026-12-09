@@ -147,8 +147,8 @@ export const STRINGS = {
   "r.aiGeneratedAt": ["生成於 {time}", "Generated at {time}"],
   "r.aiStale": ["先前分析快照（意見已更新）", "Previous snapshot (statements updated)"],
   "r.aiStaleNotice": [
-    "自上次分析產出後已有新投票或意見，下方展示先前產出時之完整分析（每 24 小時至多重新綜整一次）：",
-    "New votes or statements have been added since last analysis. Showing prior snapshot (refreshes at most once every 24h):",
+    "自上次分析產出後已有新投票或意見，下方先展示最新分析快照，系統將隨討論進展自動更新：",
+    "New votes or statements have been added since the last analysis. Showing the latest snapshot while the next refresh queues within a few minutes:",
   ],
   "r.provenance": [
     "依據 {s} 則意見、{v} 票、{p} 位參與者之數據分析",

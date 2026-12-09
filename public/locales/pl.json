@@ -58,7 +58,7 @@
   "r.aiModelDeterministic": "Podsumowanie statystyczne (bez modelu generatywnego)",
   "r.aiGeneratedAt": "Wygenerowano {time}",
   "r.aiStale": "Poprzednia migawka (tezy zaktualizowane)",
-  "r.aiStaleNotice": "Od ostatniej analizy dodano nowe głosy lub tezy. Pokazujemy poprzednią migawkę (odświeżenie najwyżej raz na 24 godziny):",
+  "r.aiStaleNotice": "Od ostatniej analizy dodano nowe głosy lub tezy. Pokazujemy najnowszą migawkę, a kolejne odświeżenie pojawi się w kolejce w ciągu kilku minut:",
   "r.provenance": "Na podstawie tez: {s}, głosów: {v} i uczestników: {p} w chwili generowania",
   "r.evidenceQuote": "Cytowana teza",
   "r.clearFilter": "Wyczyść filtr",

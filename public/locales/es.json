@@ -58,7 +58,7 @@
   "r.aiModelDeterministic": "Resumen estadístico (sin modelo generativo)",
   "r.aiGeneratedAt": "Generado el {time}",
   "r.aiStale": "Instantánea anterior (las opiniones se actualizaron)",
-  "r.aiStaleNotice": "Se han añadido nuevos votos u opiniones desde el último análisis. Se muestra la instantánea anterior (se actualiza como máximo una vez cada 24 h):",
+  "r.aiStaleNotice": "Se han añadido nuevos votos u opiniones desde el último análisis. Se muestra la instantánea más reciente mientras se prepara la próxima actualización en unos minutos:",
   "r.provenance": "Basado en {s} opiniones, {v} votos y {p} participantes en el momento de la generación",
   "r.evidenceQuote": "Opinión citada",
   "r.clearFilter": "Limpiar filtro",

@@ -58,7 +58,7 @@
   "r.aiModelDeterministic": "Résumé statistique (sans modèle génératif)",
   "r.aiGeneratedAt": "Généré à {time}",
   "r.aiStale": "Instantané précédent (propositions mises à jour)",
-  "r.aiStaleNotice": "De nouveaux votes ou de nouvelles propositions ont été ajoutés depuis la dernière analyse. Affichage de l'instantané précédent (actualisé au plus une fois toutes les 24 h) :",
+  "r.aiStaleNotice": "De nouveaux votes ou de nouvelles propositions ont été ajoutés depuis la dernière analyse. Affichage du dernier instantané pendant que la prochaine actualisation se prépare d'ici quelques minutes :",
   "r.provenance": "Basé sur {s} propositions, {v} votes et {p} participants au moment de la génération",
   "r.evidenceQuote": "Proposition citée",
   "r.clearFilter": "Effacer le filtre",

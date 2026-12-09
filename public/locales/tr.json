@@ -58,7 +58,7 @@
   "r.aiModelDeterministic": "İstatistiksel özet (üretken model yok)",
   "r.aiGeneratedAt": "Üretilme zamanı: {time}",
   "r.aiStale": "Önceki anlık görüntü (ifadeler güncellendi)",
-  "r.aiStaleNotice": "Son analizden bu yana yeni oylar veya ifadeler eklendi. Önceki anlık görüntü gösteriliyor (en fazla 24 saatte bir yenilenir):",
+  "r.aiStaleNotice": "Son analizden bu yana yeni oylar veya ifadeler eklendi. Bir sonraki yenileme birkaç dakika içinde sıraya alınırken en güncel anlık görüntü gösteriliyor:",
   "r.provenance": "Üretilme anındaki verilere göre {s} ifade, {v} oy ve {p} katılımcıya dayanmaktadır",
   "r.evidenceQuote": "Alıntılanan ifade",
   "r.clearFilter": "Filtreyi temizle",

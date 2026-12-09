@@ -58,7 +58,7 @@
   "r.aiModelDeterministic": "Tóm tắt thống kê (không dùng mô hình sinh)",
   "r.aiGeneratedAt": "Tạo lúc {time}",
   "r.aiStale": "Bản chụp trước (đã cập nhật ý kiến)",
-  "r.aiStaleNotice": "Kể từ lần phân tích trước, đã có thêm phiếu bầu hoặc ý kiến mới. Dưới đây là toàn bộ phân tích được tạo lúc trước (tổng hợp lại nhiều nhất một lần trong mỗi 24 giờ):",
+  "r.aiStaleNotice": "Kể từ lần phân tích trước, đã có thêm phiếu bầu hoặc ý kiến mới. Đang hiển thị bản chụp mới nhất trong khi lượt cập nhật tiếp theo sẽ tự động xếp hàng sau ít phút:",
   "r.provenance": "Dựa trên {s} ý kiến, {v} phiếu bầu và {p} người tham gia tại thời điểm tạo",
   "r.evidenceQuote": "Ý kiến được dẫn",
   "r.clearFilter": "Xóa bộ lọc",

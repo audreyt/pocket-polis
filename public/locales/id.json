@@ -58,7 +58,7 @@
   "r.aiModelDeterministic": "Ringkasan statistik (tanpa model generatif)",
   "r.aiGeneratedAt": "Dihasilkan pada {time}",
   "r.aiStale": "Cuplikan sebelumnya (pernyataan telah diperbarui)",
-  "r.aiStaleNotice": "Ada suara atau pernyataan baru sejak analisis terakhir. Menampilkan cuplikan sebelumnya (diperbarui paling banyak sekali setiap 24 jam):",
+  "r.aiStaleNotice": "Ada suara atau pernyataan baru sejak analisis terakhir. Menampilkan cuplikan terbaru sementara pembaruan berikutnya dijadwalkan dalam beberapa menit:",
   "r.provenance": "Berdasarkan {s} pernyataan, {v} suara, {p} partisipan saat dihasilkan",
   "r.evidenceQuote": "Pernyataan yang dikutip",
   "r.clearFilter": "Hapus filter",

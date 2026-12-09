@@ -1790,6 +1790,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       { AI: { run: aiSynth }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR },
       { synthesis: baseSynthesis, targetLang: "zh-TW" },
     );
+    expect(aiSynth.mock.calls[0]?.[1]).toMatchObject({ max_output_tokens: 6144 });
     expect(translatedSynth?.source).toBe("ai-hydrogen");
     expect(translatedSynth?.synthesis.tensions[0]!.bridgingQuestion).toBe(
       "是否可先針對高風險系統實施年度稽核？",

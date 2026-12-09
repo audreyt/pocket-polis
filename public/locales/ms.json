@@ -58,7 +58,7 @@
   "r.aiModelDeterministic": "Ringkasan statistik (tiada model generatif)",
   "r.aiGeneratedAt": "Dijana pada {time}",
   "r.aiStale": "Petikan terdahulu (pernyataan telah dikemas kini)",
-  "r.aiStaleNotice": "Terdapat undian atau pernyataan baharu sejak analisis terakhir. Memaparkan petikan terdahulu (disegarkan semula paling banyak sekali setiap 24 jam):",
+  "r.aiStaleNotice": "Terdapat undian atau pernyataan baharu sejak analisis terakhir. Memaparkan petikan terkini sementara kemas kini seterusnya dijadualkan dalam beberapa minit:",
   "r.provenance": "Berdasarkan {s} pernyataan, {v} undian, {p} peserta pada masa penjanaan",
   "r.evidenceQuote": "Pernyataan yang dipetik",
   "r.clearFilter": "Kosongkan penapis",

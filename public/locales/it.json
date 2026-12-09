@@ -58,7 +58,7 @@
   "r.aiModelDeterministic": "Riepilogo statistico (nessun modello generativo)",
   "r.aiGeneratedAt": "Generato alle {time}",
   "r.aiStale": "Istantanea precedente (affermazioni aggiornate)",
-  "r.aiStaleNotice": "Dall'ultima analisi sono stati aggiunti nuovi voti o nuove affermazioni. Viene mostrata l'istantanea precedente (aggiornata al massimo una volta ogni 24 ore):",
+  "r.aiStaleNotice": "Dall'ultima analisi sono stati aggiunti nuovi voti o nuove affermazioni. Viene mostrata l'istantanea più recente mentre il prossimo aggiornamento si prepara nel giro di pochi minuti:",
   "r.provenance": "Basato su {s} affermazioni, {v} voti e {p} partecipanti al momento della generazione",
   "r.evidenceQuote": "Affermazione citata",
   "r.clearFilter": "Rimuovi filtro",

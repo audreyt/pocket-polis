@@ -58,7 +58,7 @@
   "r.aiModelDeterministic": "Statistisk sammanfattning (ingen generativ modell)",
   "r.aiGeneratedAt": "Genererad {time}",
   "r.aiStale": "Tidigare ögonblicksbild (utsagor har uppdaterats)",
-  "r.aiStaleNotice": "Nya röster eller utsagor har lagts till sedan den senaste analysen. En tidigare ögonblicksbild visas (uppdateras högst en gång per 24 timmar):",
+  "r.aiStaleNotice": "Nya röster eller utsagor har lagts till sedan den senaste analysen. Den senaste ögonblicksbilden visas medan nästa uppdatering köas inom några minuter:",
   "r.provenance": "Baserad på {s} utsagor, {v} röster och {p} deltagare vid genereringstillfället",
   "r.evidenceQuote": "Citerad utsaga",
   "r.clearFilter": "Rensa filter",

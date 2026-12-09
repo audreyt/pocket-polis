@@ -560,10 +560,10 @@ describe("M-10, M-12, C-F4: Translation upsert deduplication/caps and admin refr
     );
     expect(tr3).toEqual({ ok: true, sids: [1] });
 
-    // M-12: forceSynthesisRefresh enforces 5-minute cooldown
+    // M-12: forceSynthesisRefresh enforces 60-second cooldown
     const sr1 = await conv.forceSynthesisRefresh(token, id, now);
     expect(sr1.ok).toBe(true);
-    const sr2 = await conv.forceSynthesisRefresh(token, id, now + 60_000);
+    const sr2 = await conv.forceSynthesisRefresh(token, id, now + 5_000);
     expect(sr2).toMatchObject({ ok: false, status: 429, code: "rate_limited" });
     const sr3 = await conv.forceSynthesisRefresh(token, id, now + SYNTHESIS_FORCE_REFRESH_COOLDOWN_MS + 1);
     expect(sr3.ok).toBe(true);

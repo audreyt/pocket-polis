@@ -58,7 +58,7 @@
   "r.aiModelDeterministic": "Muhtasari wa takwimu (bila modeli zalishi)",
   "r.aiGeneratedAt": "Imetengenezwa {time}",
   "r.aiStale": "Picha iliyotangulia (kauli zimesasishwa)",
-  "r.aiStaleNotice": "Kura au kauli mpya zimeongezwa tangu uchambuzi wa mwisho. Inaonyesha picha iliyotangulia (inasasishwa mara moja tu kila masaa 24):",
+  "r.aiStaleNotice": "Kura au kauli mpya zimeongezwa tangu uchambuzi wa mwisho. Inaonyesha picha ya hivi karibuni huku usasishaji unaofuata ukiandaliwa ndani ya dakika chache:",
   "r.provenance": "Kulingana na kauli {s}, kura {v}, washiriki {p} wakati wa utengenezaji",
   "r.evidenceQuote": "Kauli iliyonukuliwa",
   "r.clearFilter": "Ondoa kichujio",

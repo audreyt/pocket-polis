@@ -11,13 +11,13 @@ interface Env {
   TURNSTILE_SECRET_KEY?: string;
   /** Optional deployment-wide HMAC secret mixed into per-conversation admission token signing. */
   ADMISSION_SECRET?: string;
-  /** Optional deployment-wide UTC-day neuron ceiling override (default env: 9,000; env.production: 250,000). */
+  /** Optional deployment-wide UTC-day neuron ceiling override (default env: 9,000; env.production: 2,000,000). */
   DAILY_NEURON_CEILING?: string;
-  /** Optional per-conversation UTC-day neuron cap under DAILY_NEURON_CEILING. */
+  /** Optional per-conversation UTC-day neuron cap under DAILY_NEURON_CEILING (default: 25,000; env.production: 1,000,000). */
   PER_POLL_DAILY_NEURON_CEILING?: string;
   /** Optional max new participant IDs admitted per IP window before throttling. */
   MAX_NEW_PIDS_PER_IP_WINDOW?: string;
-  /** Optional per-conversation AI synthesis cooldown override in ms (default env: 24h; env.production: 1,800,000 / 30 min). */
+  /** Optional per-conversation AI synthesis cooldown override in ms (default env: 24h; env.production: 120,000 / 2 min). */
   SYNTHESIS_COOLDOWN_MS?: string;
   /** Optional vote shard count per conversation (defaults to 16; persisted per conversation at creation). */
   VOTE_SHARD_COUNT?: string;

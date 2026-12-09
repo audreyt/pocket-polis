@@ -58,7 +58,7 @@
   "r.aiModelDeterministic": "统计摘要（非生成式模型）",
   "r.aiGeneratedAt": "生成时间：{time}",
   "r.aiStale": "此前的分析快照（意见已更新）",
-  "r.aiStaleNotice": "自上次分析生成后，又有新的投票或意见。以下展示的是上次生成时的完整分析（每 24 小时最多重新综合分析一次）：",
+  "r.aiStaleNotice": "自上次分析生成后已有新的投票或意见，下方先展示最新分析快照，系统将随讨论进展自动更新：",
   "r.provenance": "基于生成时的 {s} 条意见、{v} 票、{p} 位参与者的数据分析",
   "r.evidenceQuote": "引用意见",
   "r.clearFilter": "清除筛选",

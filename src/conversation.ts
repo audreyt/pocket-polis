@@ -262,7 +262,7 @@ const ALARM_CIRCUIT_OPEN_MS = 10 * 60 * 1000;
 // M-10 / M-12 / M-16 / M-27 / M-56 hardening constants
 const MAX_UPSERT_TRANSLATION_ITEMS = 2_000;
 export const TRANSLATION_REFRESH_COOLDOWN_MS = 60_000;
-export const SYNTHESIS_FORCE_REFRESH_COOLDOWN_MS = 5 * 60 * 1000;
+export const SYNTHESIS_FORCE_REFRESH_COOLDOWN_MS = 60_000;
 const PUBLIC_REFRESH_MIN_VOTE_DELTA = 3;
 const PUBLIC_REFRESH_MIN_PARTICIPANT_DELTA = 3;
 const PUBLIC_REFRESH_MAX_DEFER_MS = 60_000;
@@ -4164,7 +4164,7 @@ export class Conversation extends DurableObject<Env> {
     if (!trusted && !(await this.verifyAdmin(token))) return { ok: false, error: "unauthorized", status: 401 };
     if (!this.settings()) return { ok: false, error: "not found", status: 404 };
 
-    // M-12: Enforce per-poll 5-minute cooldown on forced synthesis refresh.
+    // M-12: Enforce per-poll 60-second cooldown on forced synthesis refresh.
     const lastRefreshAt = Number(this.getMeta("lastSynthesisForceRefreshAt") ?? "0");
     if (lastRefreshAt > 0 && now - lastRefreshAt < SYNTHESIS_FORCE_REFRESH_COOLDOWN_MS) {
       return {

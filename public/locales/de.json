@@ -58,7 +58,7 @@
   "r.aiModelDeterministic": "Statistische Zusammenfassung (ohne generatives Modell)",
   "r.aiGeneratedAt": "Erstellt um {time}",
   "r.aiStale": "Früherer Schnappschuss (Aussagen aktualisiert)",
-  "r.aiStaleNotice": "Seit der letzten Analyse sind neue Stimmen oder Aussagen hinzugekommen. Es wird der vorherige Schnappschuss angezeigt (Erneuerung höchstens einmal alle 24 Stunden):",
+  "r.aiStaleNotice": "Seit der letzten Analyse sind neue Stimmen oder Aussagen hinzugekommen. Es wird der aktuellste Schnappschuss angezeigt, während die nächste Aktualisierung in wenigen Minuten ansteht:",
   "r.provenance": "Basierend auf {s} Aussagen, {v} Stimmen und {p} Teilnehmenden zum Zeitpunkt der Erstellung",
   "r.evidenceQuote": "Zitierte Aussage",
   "r.clearFilter": "Filter löschen",

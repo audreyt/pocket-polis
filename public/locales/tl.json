@@ -58,7 +58,7 @@
   "r.aiModelDeterministic": "Buod ng estadistika (walang modelong lumilikha)",
   "r.aiGeneratedAt": "Ginawa noong {time}",
   "r.aiStale": "Nakaraang kuha (nabago na ang mga pahayag)",
-  "r.aiStaleNotice": "May bagong boto o pahayag mula noong huling analisis. Ipinapakita ang nakaraang kuha (nire-refresh nang hanggang isang beses kada 24 oras):",
+  "r.aiStaleNotice": "May bagong boto o pahayag mula noong huling analisis. Ipinapakita ang pinakabagong kuha habang nakapila ang susunod na pag-update sa loob ng ilang minuto:",
   "r.provenance": "Batay sa {s} pahayag, {v} boto, {p} kalahok noong oras ng pagbuo",
   "r.evidenceQuote": "Binanggit na pahayag",
   "r.clearFilter": "Alisin ang filter",

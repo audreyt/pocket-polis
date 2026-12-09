@@ -58,7 +58,7 @@
   "r.aiModelDeterministic": "Resumo estatístico (sem modelo generativo)",
   "r.aiGeneratedAt": "Gerado em {time}",
   "r.aiStale": "Instantâneo anterior (afirmações atualizadas)",
-  "r.aiStaleNotice": "Novos votos ou afirmações foram adicionados desde a última análise. Exibindo o instantâneo anterior (atualiza no máximo uma vez a cada 24h):",
+  "r.aiStaleNotice": "Novos votos ou afirmações foram adicionados desde a última análise. Exibindo o instantâneo mais recente enquanto a próxima atualização entra na fila em alguns minutos:",
   "r.provenance": "Baseado em {s} afirmações, {v} votos e {p} participantes no momento da geração",
   "r.evidenceQuote": "Afirmação citada",
   "r.clearFilter": "Limpar filtro",

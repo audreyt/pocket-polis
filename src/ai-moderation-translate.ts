@@ -1489,7 +1489,7 @@ function buildGatewaySynthesisTranslationPayload(
   effort: string,
 ): { payload: Record<string, unknown>; maxOutputTokens: number } {
   if (model.startsWith("meta/muse-")) {
-    const maxOutputTokens = 16384;
+    const maxOutputTokens = 6144;
     return {
       maxOutputTokens,
       payload: {
