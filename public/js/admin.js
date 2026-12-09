@@ -161,10 +161,16 @@ async function downloadAdminCsv(endpointName, filename, button) {
     document.body.append(link);
     link.click();
     link.remove();
+    const urlToRevoke = objectUrl;
+    objectUrl = null;
+    setTimeout(() => URL.revokeObjectURL(urlToRevoke), 1000);
   } catch (error) {
+    if (objectUrl) {
+      URL.revokeObjectURL(objectUrl);
+      objectUrl = null;
+    }
     fail(t("a.actionFail", { msg: error.message }));
   } finally {
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
     if (button) button.disabled = false;
   }
 }

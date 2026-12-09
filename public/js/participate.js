@@ -101,7 +101,7 @@ function removeStorageKey(key) {
 let localVotes = sanitizeLocalVotes(readStorageJson(votesStorageKey, {}));
 const rawPendingQueue = readStorageJson(queueStorageKey, []);
 let pendingQueue = sanitizePendingVotes(rawPendingQueue);
-if (Array.isArray(rawPendingQueue) && pendingQueue.length !== rawPendingQueue.length) {
+if (!Array.isArray(rawPendingQueue) || pendingQueue.length !== rawPendingQueue.length) {
   writeStorageJson(queueStorageKey, pendingQueue);
 }
 
@@ -938,7 +938,7 @@ window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change"
       scheduleStatementsRefresh();
       if (pendingQueue.length > 0) {
         flushVoteQueue();
-      } else if (!readAdmissionCache()) {
+      } else if (!readAdmissionCache() && (current || !turnstileSiteKey)) {
         ensureAdmissionToken().catch(() => {});
       }
     }
