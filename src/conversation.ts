@@ -3914,6 +3914,10 @@ export class Conversation extends DurableObject<Env> {
       const gen = this.bumpExportPolicyGen();
       if (next.openData) {
         this.setMeta("openDataEnabledAt", String(now));
+      } else {
+        // Once openData has been turned off, later re-enabling must enforce openDataEnabledAt
+        // so votes cast during the private period are never retroactively exported (M-15).
+        this.setMeta("openDataInitiallyEnabled", "0");
       }
       exportGenToPush = { gen, openData: next.openData };
     }
@@ -3969,6 +3973,7 @@ export class Conversation extends DurableObject<Env> {
       this.bumpSettingsRevision();
       newCloseGen = this.bumpCloseGeneration();
       newExportGen = this.bumpExportPolicyGen();
+      this.setMeta("openDataInitiallyEnabled", "0");
       this.setMeta("takedownReason", cleanReason);
       this.setMeta("takenDownAt", String(now));
       this.clearSynthesisForModeration();

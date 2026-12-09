@@ -688,6 +688,65 @@ describe("M-14, M-15, C-F7, M-59: Public CSV filtering, timestamp coarsening, op
     expect(revokedShard.revoked).toBe(true);
     expect(revokedShard.votes).toEqual([]);
   });
+
+  it("M-15 regression: poll toggled openData true -> false -> true does not retroactively export votes cast while private", async () => {
+    const h = createDoHarness();
+    const t0 = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { id, conv, token } = await h.initPoll("m15toggle1", { openData: true }, ["S1", "S2", "S3"], t0);
+
+    // 1. Toggle openData OFF at t1 -> enters private era
+    const tOff = t0 + 10_000;
+    await conv.updateSettings(token, { openData: false }, false, tOff);
+
+    // 2. Cast private-era vote at t2 while openData is OFF
+    const pidPrivate = crypto.randomUUID();
+    const shardIdPrivate = shardIndexForPid(pidPrivate, 16);
+    const shardPrivate = h.env.VOTE_SHARD.getByName(voteShardName(id, shardIdPrivate)) as VoteShard;
+    await shardPrivate.castVote({
+      conversationId: id,
+      shardId: shardIdPrivate,
+      pid: pidPrivate,
+      sid: 1,
+      value: 1,
+      now: tOff + 5_000,
+      skipNext: true,
+    });
+    await shardPrivate.flushToCoordinator();
+
+    // 3. Re-enable openData ON at t3 -> openDataEnabledAt = t3, openDataInitiallyEnabled is now "0"
+    const tReopen = tOff + 20_000;
+    await conv.updateSettings(token, { openData: true }, false, tReopen);
+
+    // 4. Cast new public-era vote at t4 > t3
+    const pidPublic = crypto.randomUUID();
+    const shardIdPublic = shardIndexForPid(pidPublic, 16);
+    const shardPublic = h.env.VOTE_SHARD.getByName(voteShardName(id, shardIdPublic)) as VoteShard;
+    await shardPublic.castVote({
+      conversationId: id,
+      shardId: shardIdPublic,
+      pid: pidPublic,
+      sid: 2,
+      value: -1,
+      now: tReopen + 5_000,
+      skipNext: true,
+    });
+    await shardPublic.flushToCoordinator();
+
+    // Public export MUST set openDataEnabledAt = tReopen and exclude the private-era vote on sid=1!
+    const prep = await conv.prepareVotesExport(null);
+    expect(prep).not.toBeNull();
+    expect(prep!.openDataEnabledAt).toBe(tReopen);
+
+    const pubCsv = await conv.exportVotesCsv(null);
+    expect(pubCsv).not.toBeNull();
+    const pubLines = pubCsv!.trim().split("\n");
+    expect(pubLines).toHaveLength(2); // header + only sid=2 post-re-enable vote
+    expect(pubLines[1]).toContain(",2,-1,2026-12-09T00:00:00.000Z");
+
+    // Admin export still retrieves both historical and post-re-enable votes
+    const adminCsv = await conv.exportVotesCsv(token);
+    expect(adminCsv!.trim().split("\n")).toHaveLength(3);
+  });
 });
 
 describe("M-16: Public /results single-vote timing-differencing guard", () => {
