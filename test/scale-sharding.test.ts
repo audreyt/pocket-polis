@@ -115,6 +115,20 @@ function createHarness(overrides: Partial<Env> = {}) {
     shardInstances,
     convAlarms,
     shardAlarms,
+    async admit(cid: string, pid: string): Promise<string> {
+      const res = await worker.fetch(
+        new Request(`https://example.test/api/conversations/${cid}/admit`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pid }),
+        }),
+        env as Env,
+        execCtx,
+      );
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as { admissionToken: string };
+      return data.admissionToken;
+    },
     async flushAllShards() {
       for (const [name, shard] of shardInstances) {
         if ((shardAlarms.get(name) ?? null) !== null) {
@@ -202,19 +216,31 @@ describe("Sharding, zero-coordinator hot votes, idempotent alarms, & SQLITE_TOOB
     const cid = created.conversationId;
     const convStub = h.convInstances.get(`conv:${cid}`)!;
 
+    // Cast 40 votes across 10 participants (4 votes each) using skipNext: true
+    const pids = Array.from({ length: 10 }, () => crypto.randomUUID());
+    const legacyPid = crypto.randomUUID();
+    const admissionTokens = new Map<string, string>();
+    for (const pid of [...pids, legacyPid]) {
+      admissionTokens.set(pid, await h.admit(cid, pid));
+    }
+    clearHotMetaCache();
+
     const hotMetaSpy = vi.spyOn(convStub, "getHotMetadata");
     const castVoteSpy = vi.spyOn(convStub, "castVote");
 
-    // Cast 40 votes across 10 participants (4 votes each) using skipNext: true
-    const pids = Array.from({ length: 10 }, () => crypto.randomUUID());
     for (let p = 0; p < pids.length; p++) {
+      const pid = pids[p]!;
+      const admission = admissionTokens.get(pid)!;
       for (let sid = 1; sid <= 4; sid++) {
         const value = p < 5 ? (sid <= 2 ? 1 : -1) : sid <= 2 ? -1 : 1;
         const voteRes = await worker.fetch(
           new Request(`https://example.test/api/conversations/${cid}/votes`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ pid: pids[p], sid, value, skipNext: true }),
+            headers: {
+              "Content-Type": "application/json",
+              "X-Polis-Admission": admission,
+            },
+            body: JSON.stringify({ pid, sid, value, skipNext: true }),
           }),
           h.env,
           h.execCtx,
@@ -263,7 +289,10 @@ describe("Sharding, zero-coordinator hot votes, idempotent alarms, & SQLITE_TOOB
     await worker.fetch(
       new Request(`https://example.test/api/conversations/${cid}/votes`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Polis-Admission": admissionTokens.get(extraPid)!,
+        },
         body: JSON.stringify({ pid: extraPid, sid: 1, value: -1, skipNext: false }),
       }),
       h.env,
@@ -273,8 +302,11 @@ describe("Sharding, zero-coordinator hot votes, idempotent alarms, & SQLITE_TOOB
     const legacyVoteRes = await worker.fetch(
       new Request(`https://example.test/api/conversations/${cid}/votes`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pid: crypto.randomUUID(), sid: 1, value: 1 }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Polis-Admission": admissionTokens.get(legacyPid)!,
+        },
+        body: JSON.stringify({ pid: legacyPid, sid: 1, value: 1 }),
       }),
       h.env,
       h.execCtx,
@@ -313,16 +345,21 @@ describe("Sharding, zero-coordinator hot votes, idempotent alarms, & SQLITE_TOOB
     const convStub = h.convInstances.get(`conv:${cid}`)!;
 
     const pid = crypto.randomUUID();
+    const admission = await h.admit(cid, pid);
     for (let sid = 1; sid <= 4; sid++) {
-      await worker.fetch(
+      const vr = await worker.fetch(
         new Request(`https://example.test/api/conversations/${cid}/votes`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-Polis-Admission": admission,
+          },
           body: JSON.stringify({ pid, sid, value: sid <= 2 ? 1 : -1, skipNext: true }),
         }),
         h.env,
         h.execCtx,
       );
+      expect(vr.status).toBe(200);
     }
     await h.flushAllShards();
 
@@ -399,15 +436,20 @@ describe("Sharding, zero-coordinator hot votes, idempotent alarms, & SQLITE_TOOB
 
     const voters = Array.from({ length: 24 }, () => crypto.randomUUID());
     for (const pid of voters) {
-      await worker.fetch(
+      const admission = await h.admit(cid, pid);
+      const vr = await worker.fetch(
         new Request(`https://example.test/api/conversations/${cid}/votes`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-Polis-Admission": admission,
+          },
           body: JSON.stringify({ pid, sid: 1, value: 1, skipNext: true }),
         }),
         h.env,
         h.execCtx,
       );
+      expect(vr.status).toBe(200);
     }
     await h.flushAllShards();
 
@@ -526,7 +568,7 @@ describe("Multilingual APIs, rate limiting, caps, duplicate rejection, and admin
       h.execCtx,
     );
     expect(trHitRes.status).toBe(200);
-    expect(trHitRes.headers.get("Cache-Control")).toContain("s-maxage=86400");
+    expect(trHitRes.headers.get("Cache-Control")).toContain("s-maxage=300");
     expect(((await trHitRes.json()) as any)).toMatchObject({
       sid: 1,
       lang: "es",
@@ -543,7 +585,7 @@ describe("Multilingual APIs, rate limiting, caps, duplicate rejection, and admin
       h.execCtx,
     );
     expect(trMissRes.status).toBe(200);
-    expect(trMissRes.headers.get("Cache-Control")).toContain("s-maxage=86400");
+    expect(trMissRes.headers.get("Cache-Control")).toContain("s-maxage=300");
     expect(((await trMissRes.json()) as any)).toMatchObject({
       sid: 1,
       lang: "ja",
@@ -811,15 +853,20 @@ describe("Multilingual APIs, rate limiting, caps, duplicate rejection, and admin
 
     // Vote via shard on sid=1, then GET /next must not return sid=1
     const voter = crypto.randomUUID();
-    await worker.fetch(
+    const voterAdmission = await h.admit(cid, voter);
+    const vr = await worker.fetch(
       new Request(`https://example.test/api/conversations/${cid}/votes`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Polis-Admission": voterAdmission,
+        },
         body: JSON.stringify({ pid: voter, sid: 1, value: 1, skipNext: true }),
       }),
       h.env,
       h.execCtx,
     );
+    expect(vr.status).toBe(200);
     const nextRes = await worker.fetch(
       new Request(`https://example.test/api/conversations/${cid}/next?pid=${voter}`),
       h.env,
@@ -854,18 +901,23 @@ describe("Multilingual APIs, rate limiting, caps, duplicate rejection, and admin
     const rawVotes: Array<{ pid: string; sid: number; value: 1 | -1 | 0 }> = [];
     for (let p = 0; p < pids.length; p++) {
       const pid = pids[p]!;
+      const admission = await h.admit(cid, pid);
       for (let sid = 1; sid <= 8; sid++) {
         const value: 1 | -1 = p < 6 ? (sid <= 4 ? 1 : -1) : sid <= 4 ? -1 : 1;
         rawVotes.push({ pid, sid, value });
-        await worker.fetch(
+        const vr = await worker.fetch(
           new Request(`https://example.test/api/conversations/${cid}/votes`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              "X-Polis-Admission": admission,
+            },
             body: JSON.stringify({ pid, sid, value, skipNext: true }),
           }),
           h.env,
           h.execCtx,
         );
+        expect(vr.status).toBe(200);
       }
     }
     await h.flushAllShards();
@@ -1025,12 +1077,23 @@ describe("Multilingual APIs, rate limiting, caps, duplicate rejection, and admin
     const { conversationId: cid } = (await createRes.json()) as { conversationId: string };
     const convStub = h.convInstances.get(`conv:${cid}`)!;
 
+    const pid1 = crypto.randomUUID();
+    const pid2 = crypto.randomUUID();
+    const pidBad = crypto.randomUUID();
+    const admit1 = await h.admit(cid, pid1);
+    const admit2 = await h.admit(cid, pid2);
+    const admitBad = await h.admit(cid, pidBad);
+    clearHotMetaCache();
+
     // Warm hotMetaCache with approvedSids = {1}
     const v1 = await worker.fetch(
       new Request(`https://example.test/api/conversations/${cid}/votes`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pid: crypto.randomUUID(), sid: 1, value: 1, skipNext: true }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Polis-Admission": admit1,
+        },
+        body: JSON.stringify({ pid: pid1, sid: 1, value: 1, skipNext: true }),
       }),
       h.env,
       h.execCtx,
@@ -1049,8 +1112,11 @@ describe("Multilingual APIs, rate limiting, caps, duplicate rejection, and admin
     const v2 = await worker.fetch(
       new Request(`https://example.test/api/conversations/${cid}/votes`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pid: crypto.randomUUID(), sid: 2, value: 1, skipNext: true }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Polis-Admission": admit2,
+        },
+        body: JSON.stringify({ pid: pid2, sid: 2, value: 1, skipNext: true }),
       }),
       h.env,
       h.execCtx,
@@ -1061,8 +1127,11 @@ describe("Multilingual APIs, rate limiting, caps, duplicate rejection, and admin
     const vBad = await worker.fetch(
       new Request(`https://example.test/api/conversations/${cid}/votes`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pid: crypto.randomUUID(), sid: 999, value: 1, skipNext: true }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Polis-Admission": admitBad,
+        },
+        body: JSON.stringify({ pid: pidBad, sid: 999, value: 1, skipNext: true }),
       }),
       h.env,
       h.execCtx,

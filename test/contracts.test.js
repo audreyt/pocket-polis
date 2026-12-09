@@ -86,8 +86,8 @@ describe("wrangler.jsonc", () => {
     expect(conversation).toContain("registryVersion");
   });
 
-  it("Workers AI 與 Queues binding 頂層與 production 均存在且相容日為 2026-09-01", () => {
-    expect(wrangler.compatibility_date).toBe("2026-09-01");
+  it("Workers AI 與 Queues binding 頂層與 production 均存在且相容日為 2026-12-01", () => {
+    expect(wrangler.compatibility_date).toBe("2026-12-01");
     expect(wrangler.ai).toEqual({ binding: "AI" });
     expect(wrangler.env.production.ai).toEqual({ binding: "AI" });
     expect(wrangler.queues.producers[0].binding).toBe("SENSEMAKING_QUEUE");

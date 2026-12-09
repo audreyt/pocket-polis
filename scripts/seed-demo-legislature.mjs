@@ -229,12 +229,13 @@ function sampleVote(probs, offset) {
   return -1;
 }
 
-async function api(path, { method = "GET", body, token } = {}) {
+async function api(path, { method = "GET", body, token, admissionToken } = {}) {
   const response = await fetch(BASE + path, {
     method,
     headers: {
       "Content-Type": "application/json",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(admissionToken ? { "X-Polis-Admission": admissionToken } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -272,6 +273,11 @@ async function main() {
       const leg = queue.shift();
       if (!leg) return;
       leg.pid = crypto.randomUUID();
+      const admitted = await api(`/api/conversations/${cid}/admit`, {
+        method: "POST",
+        body: { pid: leg.pid },
+      });
+      const admissionToken = admitted.admissionToken;
       for (let j = 0; j < STATEMENTS.length; j++) {
         const probsByBloc = STATEMENTS[j][1];
         const probs = probsByBloc[leg.bloc] ?? probsByBloc.blue; // 無黨籍沿用藍營基準
@@ -280,6 +286,7 @@ async function main() {
         await api(`/api/conversations/${cid}/votes`, {
           method: "POST",
           body: { pid: leg.pid, sid: sids[j], value },
+          admissionToken,
         });
         voteCount++;
         if (voteCount % 300 === 0) console.log(`  已投 ${voteCount} 票…`);

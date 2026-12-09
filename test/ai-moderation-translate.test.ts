@@ -966,8 +966,8 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       h.env,
       h.execCtx,
     );
-    expect(bigMultiByte.status).toBe(400);
-    expect(((await bigMultiByte.json()) as any).error).toBe("invalid body");
+    expect(bigMultiByte.status).toBe(413);
+    expect(((await bigMultiByte.json()) as any).error).toBe("request body too large");
 
     // 4. Strip NUL/BEL control bytes and RLO bidi override on submission
     const dirtyRes = await worker.fetch(
@@ -1440,7 +1440,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       h.execCtx,
     );
     expect(zh1.status).toBe(200);
-    expect(zh1.headers.get("Cache-Control")).toContain("max-age=86400");
+    expect(zh1.headers.get("Cache-Control")).toContain("max-age=300");
     const zh1Body = (await zh1.json()) as any;
     expect(zh1Body.translated).toBe(true);
     expect(zh1Body.translatedLang).toBe("zh-TW");

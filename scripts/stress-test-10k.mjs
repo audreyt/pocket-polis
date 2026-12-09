@@ -231,6 +231,7 @@ const B = {
   herdPage: new Bucket("P1 GET /c/:id"),
   herdMeta: new Bucket("P1 GET conversation"),
   herdPublic: new Bucket("P1 statements-public"),
+  admit: new Bucket("P2 POST /admit"),
   vote: new Bucket("P2 POST /votes"),
   submit: new Bucket("P2 POST /statements"),
   probe: new Bucket("P2 abuse probes"),
@@ -248,7 +249,9 @@ function check(name, pass, { critical = false, detail = "" } = {}) {
 }
 
 let BASE = "";
-async function call(method, path, bucket, { body, token } = {}) {
+const admissionTokens = new Map();
+
+async function call(method, path, bucket, { body, token, admissionToken } = {}) {
   const started = performance.now();
   let status = 0;
   let headers = null;
@@ -261,6 +264,7 @@ async function call(method, path, bucket, { body, token } = {}) {
       headers: {
         "Content-Type": "application/json",
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(admissionToken ? { "X-Polis-Admission": admissionToken } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -297,6 +301,15 @@ async function pool(count, concurrency, worker) {
 }
 
 const no5xx = (bucket) => Object.keys(bucket.statuses).every((s) => Number(s) < 500);
+
+async function ensureAdmitted(cid, pid, bucket = B.admit) {
+  const existing = admissionTokens.get(pid);
+  if (existing) return existing;
+  const res = await call("POST", `/api/conversations/${cid}/admit`, bucket, { body: { pid } });
+  const tok = res.ok && typeof res.json?.admissionToken === "string" ? res.json.admissionToken : null;
+  if (tok) admissionTokens.set(pid, tok);
+  return tok;
+}
 
 // ---------------------------------------------------------------- 種子內容
 
@@ -433,7 +446,11 @@ async function runFloodAndCanaryProbes(cid, sids) {
 
   // 金絲雀：探針之後，全新正常參與者的投票必須成功；投稿在單機壓測時可能共用到同 IP 速率上限（非 5xx 即正常）
   const canaryPid = randomUUID();
-  const canaryVote = await call("POST", `/api/conversations/${cid}/votes`, B.probe, { body: { pid: canaryPid, sid: sids[0], value: 1, skipNext: true } });
+  const canaryAdmission = await ensureAdmitted(cid, canaryPid, B.probe);
+  const canaryVote = await call("POST", `/api/conversations/${cid}/votes`, B.probe, {
+    body: { pid: canaryPid, sid: sids[0], value: 1, skipNext: true },
+    admissionToken: canaryAdmission ?? undefined,
+  });
   const canarySubmit = await submit(canaryPid, `Canary probe ${randomUUID()}: ordinary participants must still be heard after abuse probes.`);
   console.log(`    金絲雀：投票 ${canaryVote.status} · 投稿 ${canarySubmit.status}`);
   check("金絲雀：探針後的正常投票回 200", canaryVote.status === 200, { critical: true, detail: `狀態 ${canaryVote.status}` });
@@ -453,20 +470,26 @@ async function phaseVoting(cid, opts, sids, pids) {
   const submitterCount = Math.min(80, Math.max(10, Math.floor(opts.users / 100)));
   console.log(`\n【階段 2】${opts.users} 人 × ${votesPerUser} 票 = ${totalVotes} 票（並發 ${opts.concurrency}）＋ ${submitterCount} 位參與者投稿`);
   const dup = await runDuplicateProbe(cid, SEED_STATEMENTS[0]);
+  await pool(opts.users, opts.concurrency, async (user) => {
+    await ensureAdmitted(cid, pids[user], B.admit);
+  });
   const voteRequestsBefore = B.vote.n;
   const started = performance.now();
   await Promise.all([
     pool(totalVotes, opts.concurrency, async (i) => {
       const user = Math.floor(i / votesPerUser);
       const sidIndex = (user + (i % votesPerUser)) % sids.length;
+      const pid = pids[user];
       await call("POST", `/api/conversations/${cid}/votes`, B.vote, {
-        body: { pid: pids[user], sid: sids[sidIndex], value: voteValue(user % 3, sidIndex), skipNext: true },
+        body: { pid, sid: sids[sidIndex], value: voteValue(user % 3, sidIndex), skipNext: true },
+        admissionToken: admissionTokens.get(pid),
       });
     }),
     runSubmitters(cid, submitterCount),
   ]);
   const seconds = (performance.now() - started) / 1000;
   const votesCast = B.vote.n - voteRequestsBefore;
+  B.admit.print(seconds);
   B.vote.print(seconds);
   B.submit.print(seconds);
   console.log(`  吞吐 ${round(votesCast / seconds)} 票/秒 · 含投稿 ${round((votesCast + B.submit.n) / seconds)} 請求/秒`);
@@ -635,8 +658,11 @@ async function phaseAdmin(cid, token, pids, sids) {
     while (running) {
       await call("GET", `/api/conversations/${cid}/statements-public`, B.background);
       if (!running) break;
+      const bgPid = pids[(i * 37 + 11) % pids.length];
+      const bgAdmission = await ensureAdmitted(cid, bgPid, B.background);
       await call("POST", `/api/conversations/${cid}/votes`, B.background, {
-        body: { pid: pids[(i * 37 + 11) % pids.length], sid: sids[i % sids.length], value: (i % 3) - 1, skipNext: true },
+        body: { pid: bgPid, sid: sids[i % sids.length], value: (i % 3) - 1, skipNext: true },
+        admissionToken: bgAdmission ?? undefined,
       });
     }
   });

@@ -4,7 +4,7 @@
   // 資料延續（比照 call-in 保留 live-deck-kit 的做法），請勿更名。
   "name": "polis-serverless",
   "main": "src/index.ts",
-  "compatibility_date": "2026-09-01",
+  "compatibility_date": "2026-12-01",
   "workers_dev": true,
   "preview_urls": true,
   "assets": {
@@ -81,6 +81,7 @@
       },
       "vars": {
         "CANONICAL_HOST": "polis.tw",
+        "TURNSTILE_SITE_KEY": "0x4AAAAAAGnsb4ftY8ZqZmb5",
         "DAILY_NEURON_CEILING": "250000",
         "SYNTHESIS_COOLDOWN_MS": "1800000",
         "VOTE_SHARD_COUNT": "16",

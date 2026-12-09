@@ -1194,15 +1194,21 @@ describe("C-F5 & C-F6: Post-await revalidation on translations and pre-claim/pre
       await gate;
       return { response: "日本語に翻訳された意見です。" };
     });
-    const h = createDoHarness({ AI: { run: aiRun } });
+    const h = createDoHarness({
+      AI: { run: aiRun },
+      NEURON_COORDINATOR: { getByName: () => ({ reserve: vi.fn().mockResolvedValue(true) }) },
+    });
     const now = Date.UTC(2026, 11, 9, 10, 0, 0);
     const { conv, token, sql } = await h.initPoll("cf5stmt001", {}, ["Statement to revoke mid-flight"], now);
 
     const inflight = conv.translateStatement(1, "ja", now);
     await Promise.resolve();
     await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
 
     // Moderator rejects sid=1 while AI translation is awaited
+    expect(aiRun).toHaveBeenCalledTimes(1);
     await conv.moderateStatement(token, 1, "reject");
     releaseAi();
 
@@ -1226,6 +1232,8 @@ describe("C-F5 & C-F6: Post-await revalidation on translations and pre-claim/pre
     const failInflight = conv.translateStatement(2, "fr", now + 20);
     await Promise.resolve();
     await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
     await conv.moderateStatement(token, 2, "reject");
     releaseFail();
     const failRes = await failInflight;
@@ -1241,7 +1249,10 @@ describe("C-F5 & C-F6: Post-await revalidation on translations and pre-claim/pre
       await gate;
       return { response: JSON.stringify({ overview: { summary: "Translated", participantContext: "" }, themes: [], commonGround: { summary: "", keyPoints: [] }, groupPortraits: [], tensions: [] }) };
     });
-    const h = createDoHarness({ AI: { run: aiRun } });
+    const h = createDoHarness({
+      AI: { run: aiRun },
+      NEURON_COORDINATOR: { getByName: () => ({ reserve: vi.fn().mockResolvedValue(true) }) },
+    });
     const now = Date.UTC(2026, 11, 9, 10, 0, 0);
     const { conv, token, sql } = await h.initPoll("cf5syn0001", {}, ["S1", "S2", "S3"], now);
 
@@ -1295,8 +1306,11 @@ describe("C-F5 & C-F6: Post-await revalidation on translations and pre-claim/pre
     await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
 
     // Moderator rejects sid=1 -> clears synthesis_data & synthesis_translations while AI translation is awaited
+    expect(aiRun).toHaveBeenCalledTimes(1);
     await conv.moderateStatement(token, 1, "reject");
     releaseAi();
 

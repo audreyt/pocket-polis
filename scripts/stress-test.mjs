@@ -30,7 +30,7 @@ if ((baseHost === "polis.tw" || baseHost.endsWith(".polis.tw") || BASE.toLowerCa
   process.exit(1);
 }
 
-const latencies = { next: [], vote: [], results: [] };
+const latencies = { admit: [], next: [], vote: [], results: [] };
 const errors = [];
 
 async function timed(bucket, fn) {
@@ -45,13 +45,14 @@ async function timed(bucket, fn) {
   }
 }
 
-async function api(path, { method = "GET", body, token } = {}) {
+async function api(path, { method = "GET", body, token, admissionToken } = {}) {
   const response = await fetch(BASE + path, {
     method,
     redirect: token ? "error" : "follow",
     headers: {
       "Content-Type": "application/json",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(admissionToken ? { "X-Polis-Admission": admissionToken } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -113,13 +114,23 @@ async function main() {
       const idx = queue.shift();
       if (idx === undefined) return;
       const pid = crypto.randomUUID();
+      const admitted = await timed("admit", () =>
+        api(`/api/conversations/${cid}/admit`, { method: "POST", body: { pid } }),
+      );
+      const admissionToken = admitted?.admissionToken ?? null;
       // 首次抽題一次；之後用投票回應附帶的下一句（正式前端同款流程）
-      const first = await timed("next", () => api(`/api/conversations/${cid}/next?pid=${pid}`));
+      const first = admissionToken
+        ? await timed("next", () => api(`/api/conversations/${cid}/next?pid=${pid}`))
+        : null;
       let statement = first?.statement ?? null;
-      for (let v = 0; v < N_STATEMENTS && statement; v++) {
+      for (let v = 0; v < N_STATEMENTS && statement && admissionToken; v++) {
         const value = [1, 1, -1, 0][Math.floor(Math.random() * 4)];
         const result = await timed("vote", () =>
-          api(`/api/conversations/${cid}/votes`, { method: "POST", body: { pid, sid: statement.sid, value } }),
+          api(`/api/conversations/${cid}/votes`, {
+            method: "POST",
+            body: { pid, sid: statement.sid, value },
+            admissionToken,
+          }),
         );
         statement = result?.next ?? null;
       }
@@ -136,6 +147,7 @@ async function main() {
 
   const wallSeconds = (performance.now() - t0) / 1000;
   console.log(`\n完成：${latencies.vote.length} 票 / ${wallSeconds.toFixed(1)}s（吞吐 ${(latencies.vote.length / wallSeconds).toFixed(0)} 票/秒；含抽題共 ${(latencies.vote.length + latencies.next.length)} 個請求，${((latencies.vote.length + latencies.next.length) / wallSeconds).toFixed(0)} 請求/秒）`);
+  report("admit  ", latencies.admit);
   report("next   ", latencies.next);
   report("vote   ", latencies.vote);
   report("results", latencies.results);

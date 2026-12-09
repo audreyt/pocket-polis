@@ -198,7 +198,7 @@ type ExtendedConvStub = Omit<
     options?: { turnstileVerified?: boolean; maxNewPidsPerIpWindow?: number },
   ) => Promise<
     | { ok: true; pid: string; admissionToken: string; expiresAt: number }
-    | { ok: false; error: string; status: number }
+    | { ok: false; error: string; code?: string; status: number }
   >;
   verifyAdmissionToken?: (
     token: string,
@@ -1640,7 +1640,11 @@ async function handleAdmit(
       ...(maxNewPids > 0 ? { maxNewPidsPerIpWindow: maxNewPids } : {}),
     });
     if (!issued.ok) {
-      return jsonError(issued.error, issued.status);
+      return json(
+        { error: issued.error, ...(issued.code ? { code: issued.code } : {}) },
+        issued.status,
+        { "Cache-Control": "no-store, no-cache, must-revalidate" },
+      );
     }
     return json(
       {
