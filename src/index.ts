@@ -383,10 +383,13 @@ async function getHotMetadataCached(
   stub: DurableObjectStub<Conversation>,
   conversationId: string,
   now: number,
+  forceRefresh = false,
 ): Promise<CachedHotMetaEntry["meta"]> {
-  const cached = getHotMetaCacheEntry(conversationId, now);
-  if (cached) {
-    return cached.meta;
+  if (!forceRefresh) {
+    const cached = getHotMetaCacheEntry(conversationId, now);
+    if (cached) {
+      return cached.meta;
+    }
   }
   const raw = await stub.getHotMetadata(now);
   const meta = raw
@@ -458,8 +461,12 @@ async function handleConversationApi(
     const shardNs = env.VOTE_SHARD;
     const supportsHotMeta = typeof (stub as { getHotMetadata?: unknown }).getHotMetadata === "function";
     if (shardNs && supportsHotMeta) {
-      const hotMeta = await getHotMetadataCached(stub, conversationId, now);
+      let hotMeta = await getHotMetadataCached(stub, conversationId, now);
       if (!hotMeta) return jsonError("conversation not found", 404);
+      if (hotMeta.status !== "open" || !hotMeta.approvedSids.has(sid)) {
+        hotMeta = await getHotMetadataCached(stub, conversationId, now, true);
+        if (!hotMeta) return jsonError("conversation not found", 404);
+      }
       if (hotMeta.status !== "open") return jsonError("conversation closed", 400);
       if (!hotMeta.approvedSids.has(sid)) return jsonError("statement not available", 400);
 

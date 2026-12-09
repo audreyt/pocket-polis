@@ -1002,4 +1002,68 @@ describe("Multilingual APIs, rate limiting, caps, duplicate rejection, and admin
       vi.unstubAllGlobals();
     }
   });
+
+  it("refreshes stale hotMetaCache automatically on POST /votes when a newly approved sid arrives", async () => {
+    const h = createHarness();
+    const createRes = await worker.fetch(
+      new Request("https://example.test/api/conversations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "Hot Meta Refresh",
+          seedStatements: ["Seed one"],
+          autoApprove: false,
+        }),
+      }),
+      h.env,
+      h.execCtx,
+    );
+    const { conversationId: cid } = (await createRes.json()) as { conversationId: string };
+    const convStub = h.convInstances.get(`conv:${cid}`)!;
+
+    // Warm hotMetaCache with approvedSids = {1}
+    const v1 = await worker.fetch(
+      new Request(`https://example.test/api/conversations/${cid}/votes`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pid: crypto.randomUUID(), sid: 1, value: 1, skipNext: true }),
+      }),
+      h.env,
+      h.execCtx,
+    );
+    expect(v1.status).toBe(200);
+
+    // Simulate another isolate inserting & auto-approving sid=2 in DO without clearing this isolate's hotMetaCache
+    (convStub as any).sql().exec(
+      `INSERT INTO statements (text, submitter_pid, status, is_seed, created_at) VALUES (?, ?, 'approved', 0, ?)`,
+      "Fresh machine-approved statement",
+      crypto.randomUUID(),
+      Date.now(),
+    );
+
+    // Immediate vote on sid=2 succeeds 200 (cache auto-refreshes invisibly instead of 400 statement not available)
+    const v2 = await worker.fetch(
+      new Request(`https://example.test/api/conversations/${cid}/votes`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pid: crypto.randomUUID(), sid: 2, value: 1, skipNext: true }),
+      }),
+      h.env,
+      h.execCtx,
+    );
+    expect(v2.status).toBe(200);
+
+    // Genuinely non-existent/unapproved sid=999 still rejects cleanly with 400
+    const vBad = await worker.fetch(
+      new Request(`https://example.test/api/conversations/${cid}/votes`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pid: crypto.randomUUID(), sid: 999, value: 1, skipNext: true }),
+      }),
+      h.env,
+      h.execCtx,
+    );
+    expect(vBad.status).toBe(400);
+    expect(((await vBad.json()) as any).error).toBe("statement not available");
+  });
 });

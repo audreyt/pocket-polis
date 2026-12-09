@@ -7,7 +7,10 @@ import {
   inferSourceLanguage,
   pickDeterministicTensionPair,
   rankConsensusSids,
+  SENSEMAKING_BACKUP_MODEL,
+  SENSEMAKING_INKLING_MODEL,
   SENSEMAKING_MODEL,
+  SENSEMAKING_PRIMARY_MODEL,
   type SensemakingResponse,
 } from "../src/sensemaking";
 import type { MathResult, StatementStat, VoteRow } from "../src/math/types";
@@ -1244,5 +1247,141 @@ describe("張力配對證據：引用必須真的區分被指名的那一對群�
     for (const g of flat.groups) g.statementStats = [stat(1, g.size, 0), stat(2, g.size, 0), stat(3, g.size, 0), stat(4, g.size, 0)];
     const flatDet = generateDeterministicSensemaking({ lang: "en", title: "T", mathResult: flat, statements: fourStatements, mathRevision: 1, now: 1 });
     expect(flatDet.tensions).toEqual([]);
+  });
+});
+
+describe("4-tier Sensemaking Cascade (Muse Ember 1.1 Max -> Gemini 4 Hydrogen -> Inkling 2 Small -> Gemma 4)", () => {
+  function phaseJsonResponse(sys: string) {
+    if (sys.includes("mutually exclusive")) {
+      return JSON.stringify({
+        topics: [
+          { id: "t1", title: "Theme A", description: "Desc A" },
+          { id: "t2", title: "Theme B", description: "Desc B" },
+          { id: "t3", title: "Theme C", description: "Desc C" },
+        ],
+      });
+    }
+    if (sys.includes("precise classifier")) {
+      return JSON.stringify({
+        assignments: [
+          { sid: 1, primaryTopicId: "t1", secondaryTopicId: null },
+          { sid: 2, primaryTopicId: "t1", secondaryTopicId: null },
+          { sid: 3, primaryTopicId: "t2", secondaryTopicId: null },
+          { sid: 4, primaryTopicId: "t2", secondaryTopicId: null },
+        ],
+      });
+    }
+    return JSON.stringify({
+      overview: { summary: "Summary", citedStatementIds: [1] },
+      commonGround: { keyPoints: [] },
+      groupPortraits: [],
+      tensions: [{ groupAId: 0, groupBId: 2, topic: "Real A vs C", groupAPerspective: "a", groupBPerspective: "c", tensions: "t", bridgingQuestion: "q", citedStatementIds: [1] }],
+    });
+  }
+
+  function promptFromPayload(payload: Record<string, unknown>): string {
+    if (Array.isArray(payload.input)) return String((payload.input[0] as any)?.content ?? "");
+    if (payload.systemInstruction) return String((payload.systemInstruction as any)?.parts?.[0]?.text ?? "");
+    if (Array.isArray(payload.messages)) return String((payload.messages[0] as any)?.content ?? "");
+    return "";
+  }
+
+  it("routes via AI Gateway to Muse Ember 1.1 Max first and fails over through Hydrogen -> Inkling -> Gemma 4", async () => {
+    const mathResult = threeGroupMathResult();
+
+    // 1. Primary succeeds (Muse Ember 1.1 Max Responses API format)
+    const aiEmber = vi.fn(async (model: string, payload: Record<string, unknown>, opts?: { gateway?: { id: string } }) => {
+      expect(model).toBe(SENSEMAKING_PRIMARY_MODEL);
+      expect(opts?.gateway?.id).toBe("default");
+      const jsonText = phaseJsonResponse(promptFromPayload(payload));
+      return {
+        output: [
+          { type: "reasoning", content: [{ type: "reasoning_text", text: "hidden thoughts" }] },
+          { type: "message", content: [{ type: "output_text", text: jsonText }] },
+        ],
+      };
+    });
+    const rEmber = await generateSensemaking({
+      ai: { run: aiEmber } as unknown as Ai,
+      gatewayId: "default",
+      reserveGlobal: async () => true,
+      lang: "en",
+      title: "Title",
+      description: "Desc",
+      mathResult,
+      statements: fourStatements,
+      mathRevision: 1,
+      now: 1000,
+    });
+    expect(rEmber.status).toBe("ready");
+    if (rEmber.status === "ready") expect(rEmber.model).toBe(SENSEMAKING_PRIMARY_MODEL);
+
+    // 2. Ember fails -> Gemini 4 Hydrogen succeeds
+    const aiHydrogen = vi.fn(async (model: string, payload: Record<string, unknown>, opts?: { gateway?: { id: string } }) => {
+      if (model === SENSEMAKING_PRIMARY_MODEL) throw new Error("Ember rate limit");
+      expect(model).toBe(SENSEMAKING_BACKUP_MODEL);
+      expect(opts?.gateway?.id).toBe("default");
+      const jsonText = phaseJsonResponse(promptFromPayload(payload));
+      return {
+        candidates: [
+          { content: { parts: [{ thought: true, text: "thinking" }, { text: jsonText }] } },
+        ],
+      };
+    });
+    const rHydrogen = await generateSensemaking({
+      ai: { run: aiHydrogen } as unknown as Ai,
+      gatewayId: "default",
+      reserveGlobal: async () => true,
+      lang: "en",
+      title: "Title",
+      description: "Desc",
+      mathResult,
+      statements: fourStatements,
+      mathRevision: 1,
+      now: 1000,
+    });
+    expect(rHydrogen.status).toBe("ready");
+    if (rHydrogen.status === "ready") expect(rHydrogen.model).toBe(SENSEMAKING_BACKUP_MODEL);
+
+    // 3. Ember + Hydrogen fail -> Inkling 2 Small succeeds
+    const aiInkling = vi.fn(async (model: string, payload: Record<string, unknown>) => {
+      if (model === SENSEMAKING_PRIMARY_MODEL || model === SENSEMAKING_BACKUP_MODEL) throw new Error("Gateway outage");
+      expect(model).toBe(SENSEMAKING_INKLING_MODEL);
+      return { response: phaseJsonResponse(promptFromPayload(payload)) };
+    });
+    const rInkling = await generateSensemaking({
+      ai: { run: aiInkling } as unknown as Ai,
+      gatewayId: "default",
+      reserveGlobal: async () => true,
+      lang: "en",
+      title: "Title",
+      description: "Desc",
+      mathResult,
+      statements: fourStatements,
+      mathRevision: 1,
+      now: 1000,
+    });
+    expect(rInkling.status).toBe("ready");
+    if (rInkling.status === "ready") expect(rInkling.model).toBe(SENSEMAKING_INKLING_MODEL);
+
+    // 4. Ember + Hydrogen + Inkling fail -> Gemma 4 succeeds
+    const aiGemma = vi.fn(async (model: string, payload: Record<string, unknown>) => {
+      if (model !== SENSEMAKING_MODEL) throw new Error(`${model} unavailable`);
+      return { response: phaseJsonResponse(promptFromPayload(payload)) };
+    });
+    const rGemma = await generateSensemaking({
+      ai: { run: aiGemma } as unknown as Ai,
+      gatewayId: "default",
+      reserveGlobal: async () => true,
+      lang: "en",
+      title: "Title",
+      description: "Desc",
+      mathResult,
+      statements: fourStatements,
+      mathRevision: 1,
+      now: 1000,
+    });
+    expect(rGemma.status).toBe("ready");
+    if (rGemma.status === "ready") expect(rGemma.model).toBe(SENSEMAKING_MODEL);
   });
 });

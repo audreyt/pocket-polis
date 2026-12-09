@@ -20,6 +20,10 @@ import {
 } from "./ai-budget";
 
 export const SENSEMAKING_MODEL = "@cf/google/gemma-4-26b-a4b-it" as const;
+export const SENSEMAKING_PRIMARY_MODEL = "meta/muse-ember-1.1" as const;
+export const SENSEMAKING_BACKUP_MODEL = "google/gemini-4-hydrogen" as const;
+export const SENSEMAKING_INKLING_MODEL = "@cf/thinkingmachines/inkling-2-small" as const;
+export const SENSEMAKING_TIER_TIMEOUT_MS = 25_000;
 export const DETERMINISTIC_MODEL = "deterministic" as const;
 export interface StatementItem {
   sid: number;
@@ -99,7 +103,7 @@ export interface SensemakingSynthesis {
   privacyVersion: number;
   status: "ready";
   generationMode: "ai" | "deterministic";
-  model: typeof SENSEMAKING_MODEL | typeof DETERMINISTIC_MODEL;
+  model: string;
   generatedAt: number;
   mathRevision: number;
   isStale?: boolean;
@@ -142,6 +146,14 @@ export type GlobalNeuronReserve = (neurons: number) => Promise<boolean>;
 
 export interface GenerateSensemakingInput {
   ai: Ai;
+  /** Optional Cloudflare AI Gateway ID; when set, runs Ember -> Hydrogen -> Inkling -> Gemma cascade. */
+  gatewayId?: string;
+  /** Optional primary gateway model override (defaults to meta/muse-ember-1.1). */
+  primaryModel?: string;
+  /** Optional backup gateway model override (defaults to google/gemini-4-hydrogen). */
+  backupModel?: string;
+  /** Optional reasoning effort for gateway primary calls (defaults to "low"). */
+  reasoningEffort?: string;
   /** Missing/omitted/denying reserve fails closed (no AI). */
   reserveGlobal?: GlobalNeuronReserve;
   lang: "zh" | "en";
@@ -151,6 +163,14 @@ export interface GenerateSensemakingInput {
   statements: StatementItem[];
   mathRevision: number;
   now: number;
+}
+
+interface SensemakingAiContext {
+  gatewayId?: string;
+  primaryModel?: string;
+  backupModel?: string;
+  reasoningEffort?: string;
+  lastModelUsed: string;
 }
 
 const MIN_PARTICIPANTS_FOR_SYNTHESIS = 4;
@@ -543,6 +563,14 @@ export async function generateSensemaking(
   const buckets = computeEvidenceBuckets(mathResult, statementIds);
 
   const ledger = new NeuronLedger();
+  const gatewayId = (input.gatewayId ?? "").trim();
+  const aiCtx: SensemakingAiContext = {
+    gatewayId: gatewayId || undefined,
+    primaryModel: input.primaryModel?.trim() || undefined,
+    backupModel: input.backupModel?.trim() || undefined,
+    reasoningEffort: input.reasoningEffort?.trim() || undefined,
+    lastModelUsed: SENSEMAKING_MODEL,
+  };
   const fallback = () =>
     generateDeterministicSensemaking({ lang, title, mathResult, statements, mathRevision, now });
 
@@ -553,13 +581,13 @@ export async function generateSensemaking(
     }
 
     // 階段一：主題發現（max_tokens = DISCOVER_MAX_OUTPUT_TOKENS，UTF-8 byte cap）
-    const topics = await discoverTopics(ai, lang, title, description, statements, ledger, reserveGlobal);
+    const topics = await discoverTopics(ai, lang, title, description, statements, ledger, reserveGlobal, aiCtx);
     if (!topics || topics.length === 0) {
       return fallback();
     }
 
     // 階段二：陳述歸類（每批 50 筆，max_tokens = CATEGORIZE_MAX_OUTPUT_TOKENS）
-    const themes = await categorizeStatements(ai, lang, topics, statements, ledger, reserveGlobal);
+    const themes = await categorizeStatements(ai, lang, topics, statements, ledger, reserveGlobal, aiCtx);
     if (!themes || themes.length === 0) {
       return fallback();
     }
@@ -579,6 +607,7 @@ export async function generateSensemaking(
       now,
       ledger,
       reserveGlobal,
+      aiCtx,
     );
     if (!synthesis) {
       return fallback();
@@ -600,6 +629,7 @@ async function discoverTopics(
   statements: StatementItem[],
   ledger: NeuronLedger,
   reserveGlobal: GlobalNeuronReserve,
+  aiCtx?: SensemakingAiContext,
 ): Promise<SensemakingTopic[] | null> {
   const count = statements.length;
   const targetMin = Math.min(3, count);
@@ -639,7 +669,7 @@ Description: ${sanitizeUntrusted(description)}
   const promptStatements = formatStatementsUtf8(statements, Math.max(0, bodyBudget));
   const userPrompt = `${prefix}${promptStatements}${suffix}`;
 
-  const raw = await runAiModel(ai, systemPrompt, userPrompt, DISCOVER_MAX_OUTPUT_TOKENS, ledger, reserveGlobal);
+  const raw = await runAiModel(ai, systemPrompt, userPrompt, DISCOVER_MAX_OUTPUT_TOKENS, ledger, reserveGlobal, false, aiCtx);
   if (raw === null) return null;
   const parsed = parseJsonSafe<{ topics?: unknown }>(raw);
   if (!parsed || !Array.isArray(parsed.topics)) return null;
@@ -689,6 +719,7 @@ async function categorizeStatements(
   statements: StatementItem[],
   ledger: NeuronLedger,
   reserveGlobal: GlobalNeuronReserve,
+  aiCtx?: SensemakingAiContext,
 ): Promise<SensemakingTheme[] | null> {
   const topicIdSet = new Set(topics.map((t) => t.id));
   const allAssignments = new Map<number, { primary: string; secondary: string | null }>();
@@ -701,7 +732,7 @@ async function categorizeStatements(
 
   // 以有限並行（上限 3）跑批次分類
   await mapConcurrent(batches, CATEGORIZE_CONCURRENCY, async (batch) => {
-    const batchAssignments = await runCategorizeBatch(ai, lang, topics, batch, ledger, reserveGlobal);
+    const batchAssignments = await runCategorizeBatch(ai, lang, topics, batch, ledger, reserveGlobal, aiCtx);
     for (const [sid, val] of batchAssignments.entries()) {
       if (topicIdSet.has(val.primary)) {
         allAssignments.set(sid, val);
@@ -719,7 +750,7 @@ async function categorizeStatements(
       retryBatches.push(missingStatements.slice(i, i + CATEGORIZE_BATCH_SIZE));
     }
     await mapConcurrent(retryBatches, CATEGORIZE_CONCURRENCY, async (batch) => {
-      const retryAssignments = await runCategorizeBatch(ai, lang, topics, batch, ledger, reserveGlobal);
+      const retryAssignments = await runCategorizeBatch(ai, lang, topics, batch, ledger, reserveGlobal, aiCtx);
       for (const [sid, val] of retryAssignments.entries()) {
         if (topicIdSet.has(val.primary)) {
           allAssignments.set(sid, val);
@@ -901,6 +932,7 @@ async function runCategorizeBatch(
   batch: StatementItem[],
   ledger: NeuronLedger,
   reserveGlobal: GlobalNeuronReserve,
+  aiCtx?: SensemakingAiContext,
 ): Promise<Map<number, { primary: string; secondary: string | null }>> {
   const result = new Map<number, { primary: string; secondary: string | null }>();
   const validBatchSids = new Set(batch.map((s) => s.sid));
@@ -929,7 +961,7 @@ Statements to Categorize:
   const userPrompt = `${prefix}${statementsList}`;
 
   try {
-    const raw = await runAiModel(ai, systemPrompt, userPrompt, CATEGORIZE_MAX_OUTPUT_TOKENS, ledger, reserveGlobal);
+    const raw = await runAiModel(ai, systemPrompt, userPrompt, CATEGORIZE_MAX_OUTPUT_TOKENS, ledger, reserveGlobal, false, aiCtx);
     if (raw === null) return result;
     const parsed = parseJsonSafe<unknown>(raw);
     const assignments = extractAssignmentsArray(parsed);
@@ -1014,6 +1046,7 @@ async function synthesizeDeliberation(
   now: number,
   ledger: NeuronLedger,
   reserveGlobal: GlobalNeuronReserve,
+  aiCtx?: SensemakingAiContext,
 ): Promise<SensemakingSynthesis | null> {
   const {
     consensusAgreeSids,
@@ -1221,7 +1254,7 @@ ${groupPortraitsPrompt}`;
 
   // Synthesis neurons were pre-reserved (hold); do not reserve again.
   void ledger;
-  const raw = await runAiModel(ai, systemPrompt, userPrompt, SYNTHESIS_MAX_OUTPUT_TOKENS, ledger, reserveGlobal, true);
+  const raw = await runAiModel(ai, systemPrompt, userPrompt, SYNTHESIS_MAX_OUTPUT_TOKENS, ledger, reserveGlobal, true, aiCtx);
   if (raw === null) return null;
   const parsed = parseJsonSafe<Record<string, unknown>>(raw);
   const p = parsed ?? {};
@@ -1514,7 +1547,7 @@ ${groupPortraitsPrompt}`;
     privacyVersion: SYNTHESIS_PRIVACY_VERSION,
     status: "ready",
     generationMode: "ai",
-    model: SENSEMAKING_MODEL,
+    model: aiCtx?.lastModelUsed || SENSEMAKING_MODEL,
     generatedAt: now,
     mathRevision,
     isStale: false,
@@ -1719,6 +1752,138 @@ export function buildDeterministicSynthesis(
 
 // ---- Workers AI 呼叫與輔助函式 ----
 
+function extractModelResponseText(result: unknown): string {
+  if (typeof result === "string") return result;
+  if (!result || typeof result !== "object") return "";
+  const rec = result as Record<string, unknown>;
+  const root =
+    rec.result && typeof rec.result === "object"
+      ? (rec.result as Record<string, unknown>)
+      : rec;
+
+  if (typeof root.output_text === "string" && root.output_text.trim()) {
+    return root.output_text;
+  }
+
+  if (Array.isArray(root.output)) {
+    const parts: string[] = [];
+    for (const item of root.output) {
+      if (!item || typeof item !== "object") continue;
+      const msg = item as Record<string, unknown>;
+      if (msg.type === "reasoning") continue;
+      const content = msg.content;
+      if (typeof content === "string") {
+        parts.push(content);
+      } else if (Array.isArray(content)) {
+        for (const chunk of content) {
+          if (!chunk || typeof chunk !== "object") continue;
+          const c = chunk as Record<string, unknown>;
+          if (
+            typeof c.text === "string" &&
+            (!c.type || c.type === "output_text" || c.type === "text")
+          ) {
+            parts.push(c.text);
+          }
+        }
+      }
+    }
+    const joined = parts.join("");
+    if (joined.trim()) return joined;
+  }
+
+  if (Array.isArray(root.candidates) && root.candidates.length > 0) {
+    const first = root.candidates[0] as Record<string, unknown> | undefined;
+    const content = first?.content as Record<string, unknown> | undefined;
+    const parts = Array.isArray(content?.parts) ? content.parts : [];
+    const texts: string[] = [];
+    for (const part of parts) {
+      if (!part || typeof part !== "object") continue;
+      const p = part as Record<string, unknown>;
+      if (p.thought === true) continue;
+      if (typeof p.text === "string") texts.push(p.text);
+    }
+    const joined = texts.join("");
+    if (joined.trim()) return joined;
+  }
+
+  if (typeof root.response === "string" && root.response) return root.response;
+  const fromResponseParts = flattenAiContent(root.response);
+  if (fromResponseParts) return fromResponseParts;
+  const fromRootParts = flattenAiContent(root);
+  if (fromRootParts) return fromRootParts;
+
+  if (Array.isArray(root.choices) && root.choices.length > 0) {
+    const choice = root.choices[0];
+    if (typeof choice === "object" && choice !== null && !Array.isArray(choice)) {
+      const choiceRec = choice as Record<string, unknown>;
+      if (typeof choiceRec.message === "object" && choiceRec.message !== null) {
+        const msgRec = choiceRec.message as Record<string, unknown>;
+        if (typeof msgRec.content === "string" && msgRec.content) {
+          return msgRec.content;
+        }
+        const fromContentParts = flattenAiContent(msgRec.content);
+        if (fromContentParts) return fromContentParts;
+      }
+      if (typeof choiceRec.text === "string" && choiceRec.text.trim()) {
+        return choiceRec.text;
+      }
+    }
+  }
+  return "";
+}
+
+function buildGatewaySensemakingPayload(
+  model: string,
+  systemPrompt: string,
+  userPrompt: string,
+  maxTokens: number,
+  effort: string,
+): Record<string, unknown> {
+  if (model.startsWith("meta/muse-")) {
+    return {
+      input: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userPrompt },
+      ],
+      reasoning: { effort },
+      max_output_tokens: Math.max(maxTokens * 2, 4096),
+    };
+  }
+  if (model.startsWith("google/gemini-")) {
+    return {
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+      generationConfig: {
+        temperature: 0.2,
+        maxOutputTokens: Math.max(maxTokens, 2048),
+        responseMimeType: "application/json",
+      },
+    };
+  }
+  return {
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userPrompt },
+    ],
+    max_tokens: maxTokens,
+    temperature: 0.2,
+  };
+}
+
+async function withTierTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 async function runAiModel(
   ai: Ai,
   systemPrompt: string,
@@ -1727,6 +1892,7 @@ async function runAiModel(
   ledger: NeuronLedger,
   reserveGlobal: GlobalNeuronReserve,
   skipLocalReserve = false,
+  aiCtx?: SensemakingAiContext,
 ): Promise<string | null> {
   const cost = neuronsForPrompts(systemPrompt, userPrompt, maxTokens);
   if (!skipLocalReserve) {
@@ -1739,7 +1905,8 @@ async function runAiModel(
     return null;
   }
   if (!granted) return null;
-  const payload: Record<string, unknown> = {
+
+  const gemmaPayload: Record<string, unknown> = {
     messages: [
       { role: "system", content: systemPrompt },
       { role: "user", content: userPrompt },
@@ -1748,31 +1915,83 @@ async function runAiModel(
     temperature: 0.2,
     chat_template_kwargs: { enable_thinking: false },
   };
-  const result = await ai.run(SENSEMAKING_MODEL, payload as never);
-  if (typeof result === "string") return result;
-  if (typeof result === "object" && result !== null) {
-    const res = result as unknown as Record<string, unknown>;
-    if (typeof res.response === "string" && res.response) return res.response;
-    const fromResponseParts = flattenAiContent(res.response);
-    if (fromResponseParts) return fromResponseParts;
-    const fromRootParts = flattenAiContent(result);
-    if (fromRootParts) return fromRootParts;
-    if (Array.isArray(res.choices) && res.choices.length > 0) {
-      const choice = res.choices[0];
-      if (typeof choice === "object" && choice !== null && !Array.isArray(choice)) {
-        const choiceRec = choice as Record<string, unknown>;
-        if (typeof choiceRec.message === "object" && choiceRec.message !== null) {
-          const msgRec = choiceRec.message as Record<string, unknown>;
-          if (typeof msgRec.content === "string" && msgRec.content) {
-            return msgRec.content;
-          }
-          const fromContentParts = flattenAiContent(msgRec.content);
-          if (fromContentParts) return fromContentParts;
-        }
-      }
+
+  if (!aiCtx?.gatewayId) {
+    const result = await ai.run(SENSEMAKING_MODEL, gemmaPayload as never);
+    const extracted = extractModelResponseText(result);
+    if (extracted) return extracted;
+    if (typeof result === "object" && result !== null) return JSON.stringify(result);
+    return null;
+  }
+
+  const gatewayId = aiCtx.gatewayId;
+  const primaryModel = aiCtx.primaryModel || SENSEMAKING_PRIMARY_MODEL;
+  const backupModel = aiCtx.backupModel || SENSEMAKING_BACKUP_MODEL;
+  const effort = aiCtx.reasoningEffort || "low";
+
+  const tiers: Array<{
+    model: string;
+    viaGateway: boolean;
+    payload: Record<string, unknown>;
+  }> = [];
+  const seen = new Set<string>();
+
+  for (const m of [primaryModel, backupModel]) {
+    if (m && !m.startsWith("@cf/") && !seen.has(m)) {
+      seen.add(m);
+      tiers.push({
+        model: m,
+        viaGateway: true,
+        payload: buildGatewaySensemakingPayload(m, systemPrompt, userPrompt, maxTokens, effort),
+      });
     }
   }
-  return JSON.stringify(result);
+
+  if (!seen.has(SENSEMAKING_INKLING_MODEL)) {
+    seen.add(SENSEMAKING_INKLING_MODEL);
+    tiers.push({
+      model: SENSEMAKING_INKLING_MODEL,
+      viaGateway: false,
+      payload: {
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userPrompt },
+        ],
+        max_tokens: Math.max(maxTokens, 1024),
+        temperature: 0.2,
+        reasoning_effort: "low",
+      },
+    });
+  }
+
+  if (!seen.has(SENSEMAKING_MODEL)) {
+    seen.add(SENSEMAKING_MODEL);
+    tiers.push({
+      model: SENSEMAKING_MODEL,
+      viaGateway: false,
+      payload: gemmaPayload,
+    });
+  }
+
+  for (const tier of tiers) {
+    try {
+      const call = tier.viaGateway
+        ? (ai as unknown as {
+            run: (model: string, payload: unknown, options?: { gateway: { id: string } }) => Promise<unknown>;
+          }).run(tier.model, tier.payload, { gateway: { id: gatewayId } })
+        : ai.run(tier.model as never, tier.payload as never);
+      const raw = await withTierTimeout(call, SENSEMAKING_TIER_TIMEOUT_MS, `sensemaking:${tier.model}`);
+      const extracted = extractModelResponseText(raw);
+      if (extracted.trim() && parseJsonSafe(extracted) !== null) {
+        aiCtx.lastModelUsed = tier.model;
+        return extracted;
+      }
+      console.warn(`Sensemaking model ${tier.model} returned empty or non-JSON output, trying next backup.`);
+    } catch (err) {
+      console.warn(`Sensemaking model ${tier.model} failed, trying next backup:`, err);
+    }
+  }
+  return null;
 }
 
 function parseJsonSafe<T>(text: string): T | null {

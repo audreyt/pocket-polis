@@ -92,6 +92,10 @@ function setSyncState(state, count = 0) {
   show(syncStatus, true);
 }
 
+function isVotableStatement(s) {
+  return Boolean(s && Number.isInteger(s.sid) && s.sid > 0 && (!s.status || s.status === "approved"));
+}
+
 function getProgress() {
   const total = statements.length;
   let voted = 0;
@@ -111,7 +115,7 @@ function renderProgress(progress) {
 }
 
 function pickNextStatement() {
-  const unvoted = statements.filter((s) => !Object.prototype.hasOwnProperty.call(localVotes, String(s.sid)));
+  const unvoted = statements.filter((s) => isVotableStatement(s) && !Object.prototype.hasOwnProperty.call(localVotes, String(s.sid)));
   if (unvoted.length === 0) return null;
   let totalWeight = 0;
   const weights = new Array(unvoted.length);
@@ -202,9 +206,12 @@ function showNext(statement, progress) {
   }
 }
 
-function scheduleQueueRetry() {
+function scheduleQueueRetry(overrideDelayMs = null) {
   if (retryTimer) return;
-  const delay = Math.min(30000, 3000 * Math.pow(2, retryFailures)) + Math.floor(Math.random() * 500);
+  const delay =
+    overrideDelayMs !== null
+      ? overrideDelayMs
+      : Math.min(30000, 3000 * Math.pow(2, Math.max(0, retryFailures - 1))) + Math.floor(Math.random() * 500);
   retryTimer = setTimeout(() => {
     retryTimer = null;
     flushVoteQueue();
@@ -221,7 +228,9 @@ async function flushVoteQueue() {
   let hadSync = false;
   try {
     while (pendingQueue.length > 0) {
-      setSyncState("syncing", pendingQueue.length);
+      if (retryFailures === 0 && !pendingQueue[0]?.unavailableRetries) {
+        setSyncState("syncing", pendingQueue.length);
+      }
       const item = pendingQueue[0];
       try {
         await api(`/api/conversations/${convId}/votes`, {
@@ -235,16 +244,44 @@ async function flushVoteQueue() {
         retryFailures = 0;
         hadSync = true;
       } catch (error) {
+        const msg = String(error.message || "");
+        if (error.status === 400 && /statement not available/i.test(msg)) {
+          item.unavailableRetries = (item.unavailableRetries || 0) + 1;
+          if (item.unavailableRetries <= 2) {
+            writeStorageJson(queueStorageKey, pendingQueue);
+            scheduleQueueRetry(item.unavailableRetries === 1 ? 1500 : 4500);
+            return;
+          }
+          if (pendingQueue[0] && pendingQueue[0].sid === item.sid && pendingQueue[0].ts === item.ts) {
+            pendingQueue.shift();
+            writeStorageJson(queueStorageKey, pendingQueue);
+          }
+          delete localVotes[String(item.sid)];
+          writeStorageJson(votesStorageKey, localVotes);
+          statements = statements.filter((s) => s.sid !== item.sid);
+          const progress = getProgress();
+          renderProgress(progress);
+          if (current && current.sid === item.sid) {
+            showNext(pickNextStatement(), progress);
+          }
+          refreshStatements({ force: true }).catch(() => {});
+          continue;
+        }
         if (error.status >= 400 && error.status < 500 && error.status !== 429) {
           // 永久性用戶端錯誤（如討論已關閉或無效 sid），移出佇列避免卡死
           if (pendingQueue[0] && pendingQueue[0].sid === item.sid && pendingQueue[0].ts === item.ts) {
             pendingQueue.shift();
             writeStorageJson(queueStorageKey, pendingQueue);
           }
+          if (/conversation closed/i.test(msg)) {
+            refreshStatements({ force: true }).catch(() => {});
+          }
           continue;
         }
         retryFailures++;
-        setSyncState("retrying");
+        if (retryFailures >= 2) {
+          setSyncState("retrying");
+        }
         scheduleQueueRetry();
         return;
       }
@@ -296,7 +333,7 @@ async function refreshStatements(options = {}) {
     api(`/api/conversations/${convId}?lang=${encodeURIComponent(lang)}`, fetchOptions),
     api(`/api/conversations/${convId}/statements-public?lang=${encodeURIComponent(lang)}`, fetchOptions),
   ]);
-  statements = Array.isArray(data?.statements) ? data.statements : [];
+  statements = Array.isArray(data?.statements) ? data.statements.filter(isVotableStatement) : [];
   applyConversationState(info);
   const progress = getProgress();
   renderProgress(progress);
@@ -361,8 +398,8 @@ submitButton.addEventListener("click", async () => {
     textarea.value = "";
     submitMessage.textContent = result.status === "approved" ? t("p.submitApproved") : t("p.submitPending");
     show(submitMessage, true);
-    if (result.status === "approved") {
-      if (result.sid && !statements.some((s) => s.sid === result.sid)) {
+    if (result.status === "approved" && Number.isInteger(result.sid) && result.sid > 0) {
+      if (!statements.some((s) => s.sid === result.sid)) {
         statements.push({
           sid: result.sid,
           text,
@@ -466,7 +503,7 @@ document.addEventListener("visibilitychange", () => {
     document.getElementById("report-link").href = reportUrl;
     document.getElementById("footer-report").href = reportUrl;
 
-    statements = Array.isArray(statementsData?.statements) ? statementsData.statements : [];
+    statements = Array.isArray(statementsData?.statements) ? statementsData.statements.filter(isVotableStatement) : [];
     applyConversationState(info);
 
     if (convOpen) {

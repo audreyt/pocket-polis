@@ -15,4 +15,10 @@ interface Env {
   TRANSLATION_FALLBACK_MODEL?: string;
   /** Optional reasoning effort for gateway translation batches (defaults to "max"). */
   TRANSLATION_REASONING_EFFORT?: string;
+  /** Optional primary opinion-map synthesis model via AI Gateway (defaults to "meta/muse-ember-1.1"). */
+  SENSEMAKING_MODEL?: string;
+  /** Optional backup gateway synthesis model (defaults to "google/gemini-4-hydrogen"). */
+  SENSEMAKING_FALLBACK_MODEL?: string;
+  /** Optional reasoning effort for gateway synthesis calls (defaults to "low"). */
+  SENSEMAKING_REASONING_EFFORT?: string;
 }

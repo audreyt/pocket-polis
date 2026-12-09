@@ -1855,6 +1855,10 @@ export class Conversation extends DurableObject<Env> {
     try {
       const response = await generateSensemaking({
         ai: this.env.AI,
+        gatewayId: this.env.AI_GATEWAY_ID,
+        primaryModel: this.env.SENSEMAKING_MODEL || this.env.TRANSLATION_MODEL,
+        backupModel: this.env.SENSEMAKING_FALLBACK_MODEL || this.env.TRANSLATION_FALLBACK_MODEL,
+        reasoningEffort: this.env.SENSEMAKING_REASONING_EFFORT,
         reserveGlobal: async (neurons: number) => {
           try {
             return await coordinatorNs.getByName(NEURON_COORDINATOR_INSTANCE).reserve(neurons);

@@ -526,6 +526,16 @@ function schedulePendingPoll() {
   }, pollIntervalMs);
 }
 
+function formatAiModelName(model) {
+  const m = String(model || "").trim();
+  if (!m) return "Muse Ember 1.1 Max";
+  if (m.includes("muse-ember-1.1")) return "Muse Ember 1.1 Max";
+  if (m.includes("gemini-4-hydrogen")) return "Gemini 4 Hydrogen";
+  if (m.includes("inkling-2-small")) return "Inkling 2 Small";
+  if (m.includes("gemma-4-26b")) return "Gemma 4 26B";
+  return m;
+}
+
 function setModelBadge(synthesis) {
   const modelBadge = document.getElementById("ai-model-badge");
   if (!modelBadge) return;
@@ -538,7 +548,7 @@ function setModelBadge(synthesis) {
   modelBadge.textContent =
     synthesis.generationMode === "deterministic" || synthesis.model === "deterministic"
       ? t("r.aiModelDeterministic")
-      : t("r.aiModelTag");
+      : t("r.aiModelTag").replace("Gemma 4 26B", formatAiModelName(synthesis.model));
   show(modelBadge, true);
 }
 

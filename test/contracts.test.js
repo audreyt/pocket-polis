@@ -530,10 +530,19 @@ describe("結果頁無障礙、樣式與 CSP 合約", () => {
     expect(unavailable).toContain("setModelBadge(null)");
     const insufficient = js.slice(js.indexOf('synthesis.status === "insufficient"'), js.indexOf('synthesis.status === "pending"'));
     expect(insufficient).toContain("setModelBadge(null)");
-    // setModelBadge 無 overview 時清空並隱藏
+    // setModelBadge 無 overview 時清空並隱藏，有模型時依 synthesis.model 動態對應顯示名稱
     const fn = js.slice(js.indexOf("function setModelBadge"), js.indexOf("function clearSynthesisDom"));
     expect(fn).toMatch(/if \(!synthesis \|\| !synthesis\.overview\)[\s\S]*?textContent = ""[\s\S]*?show\(modelBadge, false\)/);
-    expect(fn).toMatch(/r\.aiModelDeterministic[\s\S]*?r\.aiModelTag[\s\S]*?show\(modelBadge, true\)/);
+    expect(fn).toMatch(/r\.aiModelDeterministic[\s\S]*?r\.aiModelTag[\s\S]*?formatAiModelName\(synthesis\.model\)[\s\S]*?show\(modelBadge, true\)/);
+    expect(js).toContain('return "Muse Ember 1.1 Max"');
+  });
+
+  it("參與頁只顯示可投票（已核准）陳述，且遇到 statement not available 時在背景靜默重試不干擾 UI", () => {
+    const participateJs = read("public/js/participate.js");
+    expect(participateJs).toContain("function isVotableStatement");
+    expect(participateJs).toContain(".filter(isVotableStatement)");
+    expect(participateJs).toContain("unavailableRetries");
+    expect(participateJs).toMatch(/\/statement not available\/i\.test\(msg\)/);
   });
 });
 
