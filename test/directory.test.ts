@@ -1,5 +1,41 @@
-import { describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("cloudflare:workers", () => ({
+  DurableObject: class MockDurableObject {
+    ctx: any;
+    env: any;
+    constructor(ctx: any, env: any) {
+      this.ctx = ctx;
+      this.env = env;
+    }
+  },
+}));
+
+import { Conversation } from "../src/conversation";
 import { directoryCacheKeySuffix, parseDirectoryQuery } from "../src/service";
+
+class TestSqliteAdapter {
+  db = new DatabaseSync(":memory:");
+  exec(query: string, ...params: unknown[]) {
+    const stmt = this.db.prepare(query);
+    const bindParams = params.map((p) => (p === undefined ? null : p));
+    const trimmed = query.trim().toUpperCase();
+    const returnsRows = trimmed.startsWith("SELECT") || trimmed.startsWith("WITH") || /\bRETURNING\b/i.test(query);
+    if (!returnsRows) {
+      stmt.run(...(bindParams as any[]));
+      return { toArray: () => [], one: () => ({}) };
+    }
+    const rows = stmt.all(...(bindParams as any[])).map((r) => ({ ...r }));
+    return {
+      toArray: () => rows,
+      one: () => {
+        if (rows.length === 0) throw new Error(`Expected one row for query: ${query}`);
+        return rows[0]!;
+      },
+    };
+  }
+}
 
 const parse = (query: string) => parseDirectoryQuery(new URLSearchParams(query));
 
@@ -54,5 +90,82 @@ describe("議題列表的邊緣快取鍵值", () => {
 
   it("空白查詢與沒有查詢視為同一份快取", () => {
     expect(directoryCacheKeySuffix(parse("q=%20%20"))).toBe(directoryCacheKeySuffix(parse("")));
+  });
+});
+
+describe("M-56 & M-07: registry search UTF-8 > 44 bytes and uninitialized read safety", () => {
+  it("handles CJK (>= 17 chars, > 50 UTF-8 bytes) and long ASCII queries in JS without SQLite LIKE errors", async () => {
+    const adapter = new TestSqliteAdapter();
+    const ctx = {
+      storage: {
+        sql: adapter,
+        transactionSync: <T>(fn: () => T): T => fn(),
+      },
+    } as any;
+    const registry = new Conversation(ctx, {} as Env);
+
+    // Uninitialized registry returns empty without creating any tables (M-07)
+    const empty = await registry.listRegisteredConversations({ includePrivate: false, limit: 20 });
+    expect(empty).toEqual({ conversations: [], total: 0, nextCursor: null });
+    const tablesBefore = adapter.exec(`SELECT name FROM sqlite_master WHERE type='table'`).toArray();
+    expect(tablesBefore).toHaveLength(0);
+
+    const longCjkTitle = "台灣公共政策數位審議平台人工智慧治理與公民參與共識討論場次";
+    const longAsciiDesc = "A very long deliberation description discussing climate adaptation infrastructure across coastal municipalities";
+
+    await registry.registerConversation(
+      {
+        id: "cjkconv001",
+        title: longCjkTitle,
+        description: "中文說明",
+        status: "open",
+        allowSubmissions: true,
+        autoApprove: true,
+        openData: true,
+        altUrl: "",
+        counts: { statements: 3, participants: 5, votes: 15 },
+        createdAt: 1000,
+      },
+      1000,
+    );
+    await registry.registerConversation(
+      {
+        id: "ascconv002",
+        title: "Coastal Resilience",
+        description: longAsciiDesc,
+        status: "open",
+        allowSubmissions: true,
+        autoApprove: true,
+        openData: true,
+        altUrl: "",
+        counts: { statements: 2, participants: 4, votes: 8 },
+        createdAt: 2000,
+      },
+      2000,
+    );
+
+    const execSpy = vi.spyOn(adapter, "exec");
+
+    // 20 CJK chars = 60 UTF-8 bytes (> 44 bytes) -> JS filter path, never executes LIKE
+    const cjkQuery = "公共政策數位審議平台人工智慧治理與公民參與";
+    const cjkRes = await registry.listRegisteredConversations({
+      includePrivate: false,
+      query: cjkQuery,
+      limit: 10,
+    });
+    expect(cjkRes.total).toBe(1);
+    expect(cjkRes.conversations[0]!.id).toBe("cjkconv001");
+    expect(execSpy.mock.calls.some(([q]) => String(q).includes("LIKE"))).toBe(false);
+
+    // 60 ASCII bytes (> 44 bytes) -> case-insensitive JS filter path
+    execSpy.mockClear();
+    const asciiRes = await registry.listRegisteredConversations({
+      includePrivate: false,
+      query: "DELIBERATION DESCRIPTION DISCUSSING CLIMATE ADAPTATION INFRASTRUCTURE",
+      limit: 10,
+    });
+    expect(asciiRes.total).toBe(1);
+    expect(asciiRes.conversations[0]!.id).toBe("ascconv002");
+    expect(execSpy.mock.calls.some(([q]) => String(q).includes("LIKE"))).toBe(false);
   });
 });

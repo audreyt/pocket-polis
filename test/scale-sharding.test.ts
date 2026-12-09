@@ -678,7 +678,7 @@ describe("Multilingual APIs, rate limiting, caps, duplicate rejection, and admin
     expect(bulkRes.status).toBe(200);
     expect(((await bulkRes.json()) as any)).toMatchObject({ ok: true, updated: 2, skipped: 0 });
 
-    // Admin overview includes stats
+    // Admin overview includes stats (C-F1: rejected retention capped at 200 on moderation/rejection)
     const adminRes = await worker.fetch(
       new Request(`https://example.test/api/conversations/${cid}/admin`, {
         headers: { Authorization: `Bearer ${adminToken}` },
@@ -691,8 +691,12 @@ describe("Multilingual APIs, rate limiting, caps, duplicate rejection, and admin
     expect(adminData.stats).toMatchObject({
       approved: 2,
       pending: 4,
-      rejected: 511,
+      rejected: 200,
       shardCount: 16,
+    });
+    expect(adminData.rejectedPagination).toMatchObject({
+      retainedCap: 200,
+      hasMore: false,
     });
 
     // Force synthesis refresh clears 24h AI claim and enqueues immediately

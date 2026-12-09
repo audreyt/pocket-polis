@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { fnv1a, shardIndexForPid, voteShardName } from "./ai-budget";
+import { coarsenVoteTimestamp } from "./export";
 import type { VoteValue } from "./math/types";
 
 export { fnv1a, shardIndexForPid, voteShardName };
@@ -16,6 +17,15 @@ export { fnv1a, shardIndexForPid, voteShardName };
 
 export const SHARD_FLUSH_INTERVAL_MS = 3_000;
 export const PARTICIPANT_TOUCH_INTERVAL_MS = 5 * 60 * 1000;
+export const SHARD_PID_BURST_WINDOW_MS = 60_000;
+export const SHARD_PID_BURST_MAX = 60;
+export const SHARD_MAX_VOTES = 50_000;
+export const SHARD_MAX_PARTICIPANTS = 10_000;
+const TOUCH_CACHE_MAX_ENTRIES = 10_000;
+const PID_BURST_CACHE_MAX_ENTRIES = 10_000;
+const SHARD_ALARM_MAX_FAILURES = 5;
+const SHARD_ALARM_BACKOFF_BASE_MS = 5_000;
+const SHARD_ALARM_CIRCUIT_OPEN_MS = 10 * 60 * 1000;
 
 export interface ShardStatementTotal {
   sid: number;
@@ -36,6 +46,14 @@ export interface ShardVoteBatchItem {
 export interface ShardVoteBatch {
   votes: ShardVoteBatchItem[];
   nextCursor: number | null;
+  revoked?: boolean;
+}
+
+export interface DumpVotesBatchOptions {
+  expectedExportPolicyGen?: number;
+  isAdmin?: boolean;
+  minUpdatedAt?: number | null;
+  coarsenTimestamps?: boolean;
 }
 
 export interface ShardCastVoteInput {
@@ -46,13 +64,23 @@ export interface ShardCastVoteInput {
   value: VoteValue;
   now: number;
   skipNext?: boolean;
+  expectedCloseGeneration?: number;
 }
 
-export interface ShardCastVoteResult {
-  ok: true;
-  sharded: true;
-  votedSids?: number[];
-}
+export type ShardCastVoteResult =
+  | {
+      ok: true;
+      sharded: true;
+      votedSids?: number[];
+    }
+  | {
+      ok: false;
+      sharded?: true;
+      error: string;
+      code?: string;
+      status?: number;
+      votedSids?: undefined;
+    };
 
 /**
  * The part of the Conversation object's RPC that shards call. The binding
@@ -79,6 +107,32 @@ export class VoteShard extends DurableObject<Env> {
   /** True while an alarm is believed to be pending, so a vote needs no storage read. */
   private alarmScheduled = false;
   private touchCache = new Map<string, number>();
+  private pidBurstCache = new Map<string, { windowStart: number; count: number }>();
+
+  private isInitialized(): boolean {
+    if (this.migrated) return true;
+    const rawSql = this.ctx.storage.sql;
+    try {
+      const rows = rawSql
+        .exec(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'`)
+        .toArray();
+      if (rows.length > 0) return true;
+    } catch {
+      // Fall through to mock check
+    }
+    try {
+      const probe = rawSql.exec(`SELECT 1 AS ok`).toArray();
+      if (probe.length > 0) return false;
+    } catch {
+      return false;
+    }
+    try {
+      const rows = rawSql.exec(`SELECT key, value FROM meta`).toArray();
+      return rows.length > 0;
+    } catch {
+      return false;
+    }
+  }
 
   private migrate(): void {
     if (this.migrated) return;
@@ -112,6 +166,7 @@ export class VoteShard extends DurableObject<Env> {
   }
 
   private getMeta(key: string): string | null {
+    if (!this.isInitialized()) return null;
     const rows = this.sql().exec(`SELECT value FROM meta WHERE key = ?`, key).toArray();
     return rows.length > 0 ? (rows[0]!.value as string) : null;
   }
@@ -128,16 +183,62 @@ export class VoteShard extends DurableObject<Env> {
     if (this.getMeta(key) === null) this.setMeta(key, value);
   }
 
+  private setTouchCache(pid: string, now: number): void {
+    if (this.touchCache.has(pid)) {
+      this.touchCache.delete(pid);
+    } else if (this.touchCache.size >= TOUCH_CACHE_MAX_ENTRIES) {
+      const oldest = this.touchCache.keys().next().value;
+      if (oldest !== undefined) this.touchCache.delete(oldest);
+    }
+    this.touchCache.set(pid, now);
+  }
+
+  private checkAndRecordPidBurst(pid: string, now: number): boolean {
+    const existing = this.pidBurstCache.get(pid);
+    if (existing && now - existing.windowStart < SHARD_PID_BURST_WINDOW_MS) {
+      if (existing.count >= SHARD_PID_BURST_MAX) return false;
+      existing.count += 1;
+      // Refresh LRU position
+      this.pidBurstCache.delete(pid);
+      this.pidBurstCache.set(pid, existing);
+      return true;
+    }
+    if (this.pidBurstCache.has(pid)) {
+      this.pidBurstCache.delete(pid);
+    } else if (this.pidBurstCache.size >= PID_BURST_CACHE_MAX_ENTRIES) {
+      const oldest = this.pidBurstCache.keys().next().value;
+      if (oldest !== undefined) this.pidBurstCache.delete(oldest);
+    }
+    this.pidBurstCache.set(pid, { windowStart: now, count: 1 });
+    return true;
+  }
+
   private participantCount(): number {
     return Number(this.getMeta("participantCount") ?? "0");
   }
 
-  private touchParticipant(pid: string, now: number): void {
+  private storedVoteCount(): number {
+    const raw = this.getMeta("voteCount");
+    if (raw !== null) {
+      const n = Number(raw);
+      if (Number.isFinite(n) && n >= 0) return n;
+    }
+    if (!this.isInitialized()) return 0;
+    const count = Number(this.sql().exec(`SELECT COUNT(*) AS n FROM votes`).one().n);
+    this.setMeta("voteCount", String(count));
+    return count;
+  }
+
+  private touchParticipant(pid: string, now: number): { ok: true } | { ok: false; error: string } {
     const cached = this.touchCache.get(pid);
-    if (cached !== undefined && now - cached < PARTICIPANT_TOUCH_INTERVAL_MS) return;
+    if (cached !== undefined && now - cached < PARTICIPANT_TOUCH_INTERVAL_MS) return { ok: true };
     const rows = this.sql().exec(`SELECT last_seen FROM participants WHERE pid = ?`, pid).toArray();
     if (rows.length === 0) {
-      const seq = this.participantCount() + 1;
+      const currentCount = this.participantCount();
+      if (currentCount >= SHARD_MAX_PARTICIPANTS) {
+        return { ok: false, error: "participant limit reached" };
+      }
+      const seq = currentCount + 1;
       this.sql().exec(
         `INSERT INTO participants (pid, seq, created_at, last_seen) VALUES (?, ?, ?, ?)`,
         pid,
@@ -149,29 +250,121 @@ export class VoteShard extends DurableObject<Env> {
     } else if (now - Number(rows[0]!.last_seen) > PARTICIPANT_TOUCH_INTERVAL_MS) {
       this.sql().exec(`UPDATE participants SET last_seen = ? WHERE pid = ?`, now, pid);
     }
-    this.touchCache.set(pid, now);
+    this.setTouchCache(pid, now);
+    return { ok: true };
   }
 
   private votedSids(pid: string): number[] {
+    if (!this.isInitialized()) return [];
     return this.sql()
       .exec(`SELECT sid FROM votes WHERE pid = ?`, pid)
       .toArray()
       .map((row) => Number(row.sid));
   }
 
+  async setCloseGeneration(gen: number, closed?: boolean): Promise<{ ok: true }> {
+    if (!Number.isInteger(gen) || gen < 0) return { ok: true };
+    const current = Number(this.getMeta("closeGeneration") ?? "0");
+    if (gen >= current) {
+      this.setMeta("closeGeneration", String(gen));
+      if (typeof closed === "boolean") {
+        this.setMeta("closed", closed ? "1" : "0");
+      }
+    }
+    return { ok: true };
+  }
+
+  async setExportPolicy(gen: number, openData: boolean): Promise<{ ok: true }> {
+    if (!Number.isInteger(gen) || gen < 0) return { ok: true };
+    const current = Number(this.getMeta("exportPolicyGen") ?? "0");
+    if (gen >= current) {
+      this.setMeta("exportPolicyGen", String(gen));
+      this.setMeta("openData", openData ? "1" : "0");
+    }
+    return { ok: true };
+  }
+
   async castVote(input: ShardCastVoteInput): Promise<ShardCastVoteResult> {
-    const { conversationId, shardId, pid, sid, value, now } = input;
+    const { conversationId, shardId, pid, sid, value, now, expectedCloseGeneration } = input;
+
+    // M-23: Reject late cross-isolate votes against closed or superseded closeGeneration.
+    if (this.isInitialized()) {
+      const shardCloseGen = Number(this.getMeta("closeGeneration") ?? "0");
+      const shardClosed = this.getMeta("closed") === "1";
+      if (typeof expectedCloseGeneration === "number" && Number.isInteger(expectedCloseGeneration)) {
+        if (expectedCloseGeneration < shardCloseGen) {
+          return shardClosed
+            ? { ok: false, error: "conversation closed", code: "conversation_closed", status: 400 }
+            : {
+                ok: false,
+                error: "conversation state changed, please refresh",
+                code: "stale_close_generation",
+                status: 409,
+              };
+        }
+        if (expectedCloseGeneration > shardCloseGen) {
+          // Newer generation from an open conversation (e.g. reopened poll): reconcile shard state.
+          this.setMeta("closeGeneration", String(expectedCloseGeneration));
+          this.setMeta("closed", "0");
+        } else if (shardClosed) {
+          return { ok: false, error: "conversation closed", code: "conversation_closed", status: 400 };
+        }
+      } else if (shardClosed) {
+        return { ok: false, error: "conversation closed", code: "conversation_closed", status: 400 };
+      }
+    }
+
+    // M-01: Per-PID vote burst cap (max 60 votes/min per PID).
+    if (!this.checkAndRecordPidBurst(pid, now)) {
+      return {
+        ok: false,
+        error: "too many votes, please slow down",
+        code: "vote_rate_limited",
+        status: 429,
+      };
+    }
 
     // No await from here to the end of the SQLite section: every write of one
     // vote lands in the same storage turn, so no interleaved read sees half of it.
     this.setMetaIfAbsent("conversationId", conversationId);
     this.setMetaIfAbsent("shardId", String(shardId));
-    this.touchParticipant(pid, now);
+    if (
+      typeof expectedCloseGeneration === "number" &&
+      Number.isInteger(expectedCloseGeneration) &&
+      expectedCloseGeneration >= 0
+    ) {
+      const currentGen = Number(this.getMeta("closeGeneration") ?? "0");
+      if (expectedCloseGeneration > currentGen) {
+        this.setMeta("closeGeneration", String(expectedCloseGeneration));
+        this.setMeta("closed", "0");
+      }
+    }
 
     const prevRows = this.sql()
       .exec(`SELECT value FROM votes WHERE pid = ? AND sid = ?`, pid, sid)
       .toArray();
     const prev = prevRows.length > 0 ? (Number(prevRows[0]!.value) as VoteValue) : null;
+
+    // M-08: Bound total stored votes per shard before admitting a new ballot.
+    if (prev === null && this.storedVoteCount() >= SHARD_MAX_VOTES) {
+      return {
+        ok: false,
+        error: "vote limit reached",
+        code: "vote_limit",
+        status: 400,
+      };
+    }
+
+    const touch = this.touchParticipant(pid, now);
+    if (!touch.ok) {
+      return {
+        ok: false,
+        error: touch.error,
+        code: "participant_limit",
+        status: 400,
+      };
+    }
+
     const changed = prev !== value;
     if (changed) {
       this.sql().exec(
@@ -183,6 +376,9 @@ export class VoteShard extends DurableObject<Env> {
         now,
         now,
       );
+      if (prev === null) {
+        this.setMeta("voteCount", String(this.storedVoteCount() + 1));
+      }
       this.writeSeq += 1;
       this.setMeta("dirty", "1");
     }
@@ -209,40 +405,84 @@ export class VoteShard extends DurableObject<Env> {
   }
 
   async getParticipantVotes(pid: string): Promise<Array<{ sid: number; value: VoteValue }>> {
+    if (!this.isInitialized()) return [];
     return this.sql()
       .exec(`SELECT sid, value FROM votes WHERE pid = ? ORDER BY sid`, pid)
       .toArray()
       .map((row) => ({ sid: Number(row.sid), value: Number(row.value) as VoteValue }));
   }
 
-  async dumpVotesBatch(lastRowId = 0, limit = 2000): Promise<ShardVoteBatch> {
+  async dumpVotesBatch(
+    lastRowId = 0,
+    limit = 2000,
+    options?: DumpVotesBatchOptions,
+  ): Promise<ShardVoteBatch> {
+    if (!this.isInitialized()) return { votes: [], nextCursor: null };
+
+    // C-F7 & M-59: Revoke in-flight public paginated exports if openData toggled off.
+    if (options && !options.isAdmin) {
+      const shardOpen = this.getMeta("openData");
+      if (shardOpen === "0") {
+        return { votes: [], nextCursor: null, revoked: true };
+      }
+      const shardGenRaw = this.getMeta("exportPolicyGen");
+      if (
+        typeof options.expectedExportPolicyGen === "number" &&
+        shardGenRaw !== null &&
+        Number(shardGenRaw) > options.expectedExportPolicyGen
+      ) {
+        return { votes: [], nextCursor: null, revoked: true };
+      }
+    }
+
     const clamped = Math.min(DUMP_LIMIT_MAX, Math.max(1, Math.floor(limit)));
-    const rows = this.sql()
-      .exec(
-        `SELECT v.rowid AS row_id, v.pid, COALESCE(p.seq, 0) AS participant_seq, v.sid, v.value, v.updated_at
-         FROM votes v
-         LEFT JOIN participants p ON p.pid = v.pid
-         WHERE v.rowid > ?
-         ORDER BY v.rowid ASC
-         LIMIT ?`,
-        lastRowId,
-        clamped,
-      )
-      .toArray();
+    const minUpdatedAt =
+      options && !options.isAdmin && typeof options.minUpdatedAt === "number" && options.minUpdatedAt > 0
+        ? options.minUpdatedAt
+        : null;
+    const rows =
+      minUpdatedAt !== null
+        ? this.sql()
+            .exec(
+              `SELECT v.rowid AS row_id, v.pid, COALESCE(p.seq, 0) AS participant_seq, v.sid, v.value, v.updated_at
+               FROM votes v
+               LEFT JOIN participants p ON p.pid = v.pid
+               WHERE v.rowid > ? AND v.updated_at >= ?
+               ORDER BY v.rowid ASC
+               LIMIT ?`,
+              lastRowId,
+              minUpdatedAt,
+              clamped,
+            )
+            .toArray()
+        : this.sql()
+            .exec(
+              `SELECT v.rowid AS row_id, v.pid, COALESCE(p.seq, 0) AS participant_seq, v.sid, v.value, v.updated_at
+               FROM votes v
+               LEFT JOIN participants p ON p.pid = v.pid
+               WHERE v.rowid > ?
+               ORDER BY v.rowid ASC
+               LIMIT ?`,
+              lastRowId,
+              clamped,
+            )
+            .toArray();
     if (rows.length === 0) return { votes: [], nextCursor: null };
+    const shouldCoarsen = Boolean(options?.coarsenTimestamps && !options?.isAdmin);
     const votes = rows.map((row) => ({
       rowId: Number(row.row_id),
       pid: String(row.pid),
       participantSeq: Number(row.participant_seq),
       sid: Number(row.sid),
       value: Number(row.value) as VoteValue,
-      updatedAt: Number(row.updated_at),
+      updatedAt: shouldCoarsen ? coarsenVoteTimestamp(Number(row.updated_at), "day") : Number(row.updated_at),
     }));
     const lastRowIdOut = votes[votes.length - 1]!.rowId;
     return { votes, nextCursor: rows.length < clamped ? null : lastRowIdOut };
   }
 
   collectSummary(): { totals: ShardStatementTotal[]; participantCount: number } {
+    if (!this.isInitialized()) return { totals: [], participantCount: 0 };
     const totals = this.sql()
       .exec(
         `SELECT sid,
@@ -269,6 +509,7 @@ export class VoteShard extends DurableObject<Env> {
    * is in flight keeps the shard dirty and gets its own alarm.
    */
   async flushToCoordinator(): Promise<boolean> {
+    if (!this.isInitialized()) return false;
     const conversationId = this.getMeta("conversationId");
     const shardIdRaw = this.getMeta("shardId");
     if (conversationId === null || shardIdRaw === null) return false;
@@ -298,7 +539,42 @@ export class VoteShard extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     this.alarmScheduled = false;
-    await this.flushToCoordinator();
+    if (!this.isInitialized()) return;
+    const now = Date.now();
+    const circuitUntil = Number(this.getMeta("alarmCircuitOpenUntil") ?? "0");
+    if (circuitUntil > now) {
+      if (typeof this.ctx.storage?.setAlarm === "function") {
+        this.alarmScheduled = true;
+        await this.ctx.storage.setAlarm(circuitUntil).catch(() => {
+          this.alarmScheduled = false;
+        });
+      }
+      return;
+    }
+    try {
+      await this.flushToCoordinator();
+      if (this.getMeta("alarmFailureCount") && this.getMeta("alarmFailureCount") !== "0") {
+        this.setMeta("alarmFailureCount", "0");
+        this.setMeta("alarmCircuitOpenUntil", "");
+      }
+    } catch (error) {
+      console.error("VoteShard flush alarm error:", error);
+      const failures = Number(this.getMeta("alarmFailureCount") ?? "0") + 1;
+      this.setMeta("alarmFailureCount", String(failures));
+      const delayMs =
+        failures >= SHARD_ALARM_MAX_FAILURES
+          ? SHARD_ALARM_CIRCUIT_OPEN_MS
+          : SHARD_ALARM_BACKOFF_BASE_MS * Math.pow(2, failures - 1);
+      if (failures >= SHARD_ALARM_MAX_FAILURES) {
+        this.setMeta("alarmCircuitOpenUntil", String(now + SHARD_ALARM_CIRCUIT_OPEN_MS));
+      }
+      if (typeof this.ctx.storage?.setAlarm === "function") {
+        this.alarmScheduled = true;
+        await this.ctx.storage.setAlarm(now + delayMs).catch(() => {
+          this.alarmScheduled = false;
+        });
+      }
+    }
   }
 
   async getShardStats(): Promise<{
@@ -308,6 +584,15 @@ export class VoteShard extends DurableObject<Env> {
     voteCount: number;
     dirty: boolean;
   }> {
+    if (!this.isInitialized()) {
+      return {
+        conversationId: null,
+        shardId: null,
+        participantCount: 0,
+        voteCount: 0,
+        dirty: false,
+      };
+    }
     const conversationId = this.getMeta("conversationId");
     const shardIdRaw = this.getMeta("shardId");
     const count = this.sql().exec(`SELECT COUNT(*) AS n FROM votes`).one();

@@ -69,11 +69,34 @@ export interface VoteExportRow {
   updatedAt: number;
 }
 
-export function formatVotesCsvRows(rows: VoteExportRow[]): string {
+export type VoteTimestampGranularity = "exact" | "hour" | "day";
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+
+/**
+ * Coarsen a millisecond epoch timestamp to UTC hour or UTC day so public open-data
+ * exports do not expose millisecond-level ballot arrival timing (M-15).
+ */
+export function coarsenVoteTimestamp(ms: number, granularity: VoteTimestampGranularity = "day"): number {
+  if (!Number.isFinite(ms)) return 0;
+  if (granularity === "exact") return ms;
+  const unit = granularity === "hour" ? HOUR_MS : DAY_MS;
+  return Math.floor(ms / unit) * unit;
+}
+
+export function formatVotesCsvRows(
+  rows: VoteExportRow[],
+  options?: { timestampGranularity?: VoteTimestampGranularity },
+): string {
   if (rows.length === 0) return "";
+  const granularity = options?.timestampGranularity ?? "exact";
   return (
     rows
-      .map((r) => `${r.participantLabel},${r.sid},${r.value},${new Date(r.updatedAt).toISOString()}`)
+      .map((r) => {
+        const ts = coarsenVoteTimestamp(r.updatedAt, granularity);
+        return `${r.participantLabel},${r.sid},${r.value},${new Date(ts).toISOString()}`;
+      })
       .join("\n") + "\n"
   );
 }
@@ -94,16 +117,23 @@ export function formatTttcCsv(rows: TttcRow[]): string {
   return [TTTC_HEADER, ...lines].join("\n") + "\n";
 }
 
-const FORMULA_TRIGGER_RE = /^(?:[=+\-@\t\r]|[\u0020\u00a0\s]+[=+\-@])/;
+const FORMULA_TRIGGER_RE =
+  /^(?:[=+\-@\t\r\uFF1D\uFF0B\uFF0D\uFF20\u2212\uFE62\uFE63\uFE66\uFE6B]|[\u0020\u00a0\u3000\s]+[=+\-@\uFF1D\uFF0B\uFF0D\uFF20\u2212\uFE62\uFE63\uFE66\uFE6B])/;
+const LEADING_INVISIBLE_RE = /^[\u200B-\u200F\u2060\uFEFF]+/;
 const CSV_STRIP_CONTROL_BIDI_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
 
 /**
- * Strip C0/C1/bidi controls and neutralize spreadsheet formula triggers (=, +, -, @, tab, CR)
+ * Strip C0/C1/bidi controls and neutralize spreadsheet formula triggers (=, +, -, @, tab, CR,
+ * plus full-width / NFKC-equivalent Unicode starters such as U+FF1D, U+FF0B, U+FF0D, U+FF20)
  * before CSV quoting/escaping so Excel/Google Sheets/Calc never evaluate user text as formulas.
  */
 export function csvNeutralizeText(text: string): string {
   const cleaned = text.replace(CSV_STRIP_CONTROL_BIDI_RE, "");
-  return FORMULA_TRIGGER_RE.test(cleaned) ? `'${cleaned}` : cleaned;
+  const probe = cleaned.replace(LEADING_INVISIBLE_RE, "");
+  const nfkcProbe = probe.normalize("NFKC");
+  return FORMULA_TRIGGER_RE.test(cleaned) || FORMULA_TRIGGER_RE.test(probe) || FORMULA_TRIGGER_RE.test(nfkcProbe)
+    ? `'${cleaned}`
+    : cleaned;
 }
 
 /** 一律加引號（pol.is comment-body 的寫法） */

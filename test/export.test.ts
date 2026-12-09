@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  coarsenVoteTimestamp,
   csvEscape,
+  csvNeutralizeText,
   csvQuote,
   formatCommentsCsv,
   formatVotesCsvRows,
@@ -124,5 +126,30 @@ describe("polis comments.csv", () => {
     expect(csvEscape("  =1+1")).toBe("'  =1+1");
     expect(csvEscape("\t=cmd")).toBe("'\t=cmd");
     expect(csvQuote("Safe\u0000\u0007 text \u202Eesrever")).toBe('"Safe text esrever"');
+  });
+
+  it("M-46: neutralizes full-width and NFKC-equivalent Unicode formula starters", () => {
+    expect(csvNeutralizeText("\uFF1D1+1")).toBe("'\uFF1D1+1");
+    expect(csvNeutralizeText("\uFF0B1+1")).toBe("'\uFF0B1+1");
+    expect(csvNeutralizeText("\uFF0D2+3")).toBe("'\uFF0D2+3");
+    expect(csvNeutralizeText("\uFF20SUM(A1:A5)")).toBe("'\uFF20SUM(A1:A5)");
+    expect(csvNeutralizeText("\u3000\uFF1DHYPERLINK()")).toBe("'\u3000\uFF1DHYPERLINK()");
+    expect(csvNeutralizeText("\u200B=1+1")).toBe("'\u200B=1+1");
+    expect(csvNeutralizeText("\u22121+1")).toBe("'\u22121+1");
+    expect(csvNeutralizeText("\uFE661+1")).toBe("'\uFE661+1");
+    expect(csvNeutralizeText("正常中文意見＝沒有在開頭")).toBe("正常中文意見＝沒有在開頭");
+  });
+
+  it("M-15: coarsens vote timestamps to UTC day or hour when requested", () => {
+    const ms = Date.UTC(2026, 11, 10, 15, 42, 19, 876);
+    expect(coarsenVoteTimestamp(ms, "exact")).toBe(ms);
+    expect(new Date(coarsenVoteTimestamp(ms, "hour")).toISOString()).toBe("2026-12-10T15:00:00.000Z");
+    expect(new Date(coarsenVoteTimestamp(ms, "day")).toISOString()).toBe("2026-12-10T00:00:00.000Z");
+
+    const dayRows = formatVotesCsvRows(
+      [{ participantLabel: "p1", sid: 2, value: 1, updatedAt: ms }],
+      { timestampGranularity: "day" },
+    );
+    expect(dayRows).toBe("p1,2,1,2026-12-10T00:00:00.000Z\n");
   });
 });

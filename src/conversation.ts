@@ -1,14 +1,23 @@
 import { DurableObject } from "cloudflare:workers";
 import { computeMath, privacySafeMathResult } from "./math/pipeline";
 import { projectSingleParticipant } from "./math/pca";
-import { csvEscape, formatCommentsCsv, formatTttcCsv, formatVotesCsvRows, POLIS_VOTES_HEADER } from "./export";
+import {
+  coarsenVoteTimestamp,
+  csvEscape,
+  formatCommentsCsv,
+  formatTttcCsv,
+  formatVotesCsvRows,
+  POLIS_VOTES_HEADER,
+} from "./export";
 import type { MathResult, OpinionPoint, PcaModel, VoteRow, VoteValue } from "./math/types";
 import {
   AI_ATTEMPT_WINDOW_MS,
+  fnv1a,
   resolveDailyNeuronCeiling,
   resolveSynthesisCooldownMs,
   resolveVoteShardCount,
   SYNTHESIS_AI_CLAIM_KEY,
+  utf8ByteLength,
 } from "./ai-budget";
 import {
   CANONICAL_LOCALES,
@@ -34,7 +43,12 @@ import {
   type SensemakingResponse,
   type SensemakingSynthesis,
 } from "./sensemaking";
-import { shardIndexForPid, voteShardName, type ShardStatementTotal } from "./vote-shard";
+import {
+  shardIndexForPid,
+  voteShardName,
+  type DumpVotesBatchOptions,
+  type ShardStatementTotal,
+} from "./vote-shard";
 
 export type PcaModelShape = PcaModel;
 
@@ -57,6 +71,48 @@ export interface HotConversationMeta {
   shardCount: number;
   dailySalt: string;
   originalLang: string;
+  /** Server-internal HMAC secret for H1 admission token verification; NEVER expose in publicInfo(). */
+  admissionSecret?: string;
+  /** Monotonic generation incremented on poll close or statement rejection (M-23). */
+  closeGeneration?: number;
+}
+
+export interface RejectedPagination {
+  limit: number;
+  hasMore: boolean;
+  nextBeforeSid: number | null;
+  retainedCap: number;
+}
+
+export interface AdminOverviewOptions {
+  rejectedLimit?: number;
+  rejectedBeforeSid?: number;
+}
+
+export interface SubmitStatementOptions {
+  slotClaimed?: boolean;
+  expectedSettingsRev?: number;
+}
+
+export interface IssueAdmissionTokenOptions {
+  turnstileVerified?: boolean;
+  maxNewPidsPerIpWindow?: number;
+}
+
+export interface ReserveCreationOptions {
+  ipHash?: string | null;
+  trusted?: boolean;
+}
+
+export interface PrepareVotesExportResult {
+  ok: true;
+  shardCount: number;
+  activeShardIds: number[];
+  hasLocalVotes: boolean;
+  isAdmin: boolean;
+  exportPolicyGen: number;
+  openDataEnabledAt: number | null;
+  coarsenTimestamps: boolean;
 }
 
 export interface PublicStatementItem {
@@ -162,13 +218,43 @@ export interface NextStatement {
 
 const MAX_APPROVED_STATEMENTS = 500;
 const MAX_PENDING_STATEMENTS = 500;
+const MAX_REJECTED_STATEMENTS = 200;
 const MAX_STATEMENT_LENGTH = 280;
 const RATE_WINDOW_MS = 5 * 60 * 1000;
 const PID_MAX_PER_WINDOW = 3;
 const PID_MAX_TOTAL = 10;
 const IP_MAX_PER_WINDOW = 5;
+const PID_RATE_LIMIT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_PID_RATE_LIMIT_ROWS = 10_000;
 const SHARD_DUMP_BATCH_SIZE = 5000;
 const SHARD_COLLECT_CONCURRENCY = 4;
+
+// H1 / M-01 admission control constants
+const ADMISSION_TOKEN_VERSION = "v1";
+export const ADMISSION_TOKEN_TTL_SEC = 24 * 60 * 60;
+const ADMISSION_IP_WINDOW_MS = 10 * 60 * 1000;
+const ADMISSION_MAX_NEW_PIDS_NO_TURNSTILE = 12;
+const ADMISSION_MAX_NEW_PIDS_WITH_TURNSTILE = 120;
+const ADMIT_PID_RETENTION_MS = 48 * 60 * 60 * 1000;
+const PID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+// M-08 memory / volume caps & alarm circuit breaker
+export const MAX_CONVERSATION_VOTES = 500_000;
+export const MAX_CONVERSATION_PARTICIPANTS = 50_000;
+export const RECOMPUTE_MAX_VOTES = 250_000;
+const ALARM_MAX_CONSECUTIVE_FAILURES = 5;
+const ALARM_BACKOFF_BASE_MS = 5_000;
+const ALARM_CIRCUIT_OPEN_MS = 10 * 60 * 1000;
+
+// M-10 / M-12 / M-16 / M-27 / M-56 hardening constants
+const MAX_UPSERT_TRANSLATION_ITEMS = 2_000;
+export const TRANSLATION_REFRESH_COOLDOWN_MS = 60_000;
+export const SYNTHESIS_FORCE_REFRESH_COOLDOWN_MS = 5 * 60 * 1000;
+const PUBLIC_REFRESH_MIN_VOTE_DELTA = 3;
+const PUBLIC_REFRESH_MIN_PARTICIPANT_DELTA = 3;
+const PUBLIC_REFRESH_MAX_DEFER_MS = 60_000;
+const TOUCH_CACHE_MAX_ENTRIES = 10_000;
+const REGISTRY_LIKE_MAX_UTF8_BYTES = 44;
 
 // ---- 免費額度友善的節流參數 ----
 // （Cloudflare 免費方案：每天 10 萬請求、SQLite 讀 500 萬列／寫 10 萬列。
@@ -187,6 +273,8 @@ const PARTICIPANT_TOUCH_INTERVAL_MS = 5 * 60 * 1000;
 
 const CREATE_PER_HOUR = 10;
 const CREATE_PER_DAY = 50;
+const CREATE_IP_PER_HOUR = 3;
+const CREATE_IP_PER_DAY = 8;
 const REGISTRY_OBJECT_NAME = "conversation-registry";
 const REGISTRY_VERSION = "1";
 // registry 快照的重新整理間隔：公開列表要顯示參與人數與票數，登錄一次就凍結會失真。
@@ -257,6 +345,36 @@ export class Conversation extends DurableObject<Env> {
   private lastIpLimitPruneDay = "";
   /** pid → 上次 touch 時間（省去重複的 participants 讀寫） */
   private touchCache = new Map<string, number>();
+
+  /**
+   * Non-mutating check for whether this Durable Object has an initialized SQLite schema (M-07 / C-F3).
+   * Always checks `sqlite_master` on raw storage BEFORE `migrate()` so unknown IDs never create tables.
+   */
+  private isInitialized(): boolean {
+    if (this.migrated) return true;
+    const rawSql = this.ctx.storage.sql;
+    try {
+      const rows = rawSql
+        .exec(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'`)
+        .toArray();
+      if (rows.length > 0) return true;
+    } catch {
+      // Fall through to mock check
+    }
+    try {
+      const probe = rawSql.exec(`SELECT 1 AS ok`).toArray();
+      if (probe.length > 0) return false;
+    } catch {
+      return false;
+    }
+    try {
+      // In-memory test mocks that don't emulate sqlite_master expose seeded rows via SELECT key, value FROM meta.
+      const rows = rawSql.exec(`SELECT key, value FROM meta`).toArray();
+      return rows.length > 0;
+    } catch {
+      return false;
+    }
+  }
 
   private sql() {
     this.migrate();
@@ -406,6 +524,7 @@ export class Conversation extends DurableObject<Env> {
   // ---- meta helpers ----
 
   private getMeta(key: string): string | null {
+    if (!this.isInitialized()) return null;
     const rows = this.sql().exec(`SELECT value FROM meta WHERE key = ?`, key).toArray();
     return rows.length > 0 ? (rows[0]!.value as string) : null;
   }
@@ -430,6 +549,51 @@ export class Conversation extends DurableObject<Env> {
     return Number(this.getMeta("revision") ?? "0");
   }
 
+  private settingsRevision(): number {
+    return Number(this.getMeta("settingsRevision") ?? "0");
+  }
+
+  private bumpSettingsRevision(): number {
+    const next = this.settingsRevision() + 1;
+    this.setMeta("settingsRevision", String(next));
+    return next;
+  }
+
+  private closeGeneration(): number {
+    return Number(this.getMeta("closeGeneration") ?? "0");
+  }
+
+  private bumpCloseGeneration(): number {
+    const next = this.closeGeneration() + 1;
+    this.setMeta("closeGeneration", String(next));
+    return next;
+  }
+
+  private exportPolicyGen(): number {
+    return Number(this.getMeta("exportPolicyGen") ?? "0");
+  }
+
+  private bumpExportPolicyGen(): number {
+    const next = this.exportPolicyGen() + 1;
+    this.setMeta("exportPolicyGen", String(next));
+    return next;
+  }
+
+  private getOrCreateAdmissionSecret(): string {
+    const existing = this.getMeta("admissionSecret");
+    if (existing && existing.length >= 32) return existing;
+    const secret = generateRandomHex(32);
+    this.setMeta("admissionSecret", secret);
+    return secret;
+  }
+
+  private resolveGlobalAdmissionSecret(): string | undefined {
+    const envWithSecret = this.env as Env & { ADMISSION_SECRET?: string };
+    return typeof envWithSecret?.ADMISSION_SECRET === "string"
+      ? envWithSecret.ADMISSION_SECRET
+      : undefined;
+  }
+
   /** 記憶體 dirty 旗標 + 節流的 revision 落盤（DO 重啟後靠它補救） */
   private markDirty(now: number, persistRevision = false): void {
     this.dirty = true;
@@ -441,6 +605,13 @@ export class Conversation extends DurableObject<Env> {
   }
 
   private shardCount(): number {
+    const stored = this.getMeta("shardCount");
+    if (stored !== null) {
+      const parsed = Number(stored);
+      if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 64) {
+        return parsed;
+      }
+    }
     return resolveVoteShardCount(this.env?.VOTE_SHARD_COUNT);
   }
 
@@ -503,6 +674,58 @@ export class Conversation extends DurableObject<Env> {
     return [...langs].sort();
   }
 
+  private pruneExpiredRateLimits(now: number, utcDay: string): void {
+    const sql = this.sql();
+    // M-60: Immediately drop prior-day salted IP buckets on rollover (cryptographically unmatchable once salt rotates).
+    sql.exec(
+      `DELETE FROM rate_limits WHERE bucket_key LIKE 'ip:%' AND (window_start < ? OR bucket_key NOT LIKE ?)`,
+      now - 24 * 60 * 60 * 1000,
+      `ip:${utcDay}:%`,
+    );
+    sql.exec(
+      `DELETE FROM rate_limits WHERE bucket_key LIKE 'admit_ip:%' AND window_start < ?`,
+      now - 24 * 60 * 60 * 1000,
+    );
+    sql.exec(
+      `DELETE FROM rate_limits WHERE bucket_key LIKE 'admit_pid:%' AND window_start < ?`,
+      now - ADMIT_PID_RETENTION_MS,
+    );
+    const admitPidCount = Number(
+      sql.exec(`SELECT COUNT(*) AS n FROM rate_limits WHERE bucket_key LIKE 'admit_pid:%'`).one().n ?? 0,
+    );
+    if (admitPidCount > MAX_CONVERSATION_PARTICIPANTS) {
+      sql.exec(
+        `DELETE FROM rate_limits
+         WHERE bucket_key LIKE 'admit_pid:%'
+           AND bucket_key NOT IN (
+             SELECT bucket_key FROM rate_limits WHERE bucket_key LIKE 'admit_pid:%'
+             ORDER BY window_start DESC LIMIT ?
+           )`,
+        MAX_CONVERSATION_PARTICIPANTS,
+      );
+    }
+    // C-F1: Prune long-expired per-PID submission rate-limit rows and cap table size.
+    sql.exec(
+      `DELETE FROM rate_limits WHERE bucket_key LIKE 'pid:%' AND window_start < ?`,
+      now - PID_RATE_LIMIT_RETENTION_MS,
+    );
+    const pidCount = Number(
+      sql.exec(`SELECT COUNT(*) AS n FROM rate_limits WHERE bucket_key LIKE 'pid:%'`).one().n ?? 0,
+    );
+    if (pidCount > MAX_PID_RATE_LIMIT_ROWS) {
+      sql.exec(
+        `DELETE FROM rate_limits
+         WHERE bucket_key LIKE 'pid:%'
+           AND bucket_key NOT IN (
+             SELECT bucket_key FROM rate_limits WHERE bucket_key LIKE 'pid:%'
+             ORDER BY window_start DESC LIMIT ?
+           )`,
+        MAX_PID_RATE_LIMIT_ROWS,
+      );
+    }
+    this.lastIpLimitPruneDay = utcDay;
+  }
+
   private getOrRotateDailySalt(now: number): string {
     const day = new Date(now).toISOString().slice(0, 10);
     const raw = this.getMeta("dailySalt");
@@ -516,10 +739,10 @@ export class Conversation extends DurableObject<Env> {
         // Rotate below
       }
     }
-    const bytes = new Uint8Array(16);
-    crypto.getRandomValues(bytes);
-    const salt = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const salt = generateRandomHex(16);
     this.setMeta("dailySalt", JSON.stringify({ day, salt }));
+    // M-60: Prune expired IP/PID rate-limit rows on day rollover even for idle conversations.
+    this.pruneExpiredRateLimits(now, day);
     return salt;
   }
 
@@ -556,18 +779,53 @@ export class Conversation extends DurableObject<Env> {
     );
   }
 
+  private countApprovedStatements(): number {
+    const row = this.sql()
+      .exec(`SELECT COUNT(*) AS n FROM statements WHERE status = 'approved'`)
+      .toArray()[0] as { n?: unknown } | undefined;
+    return Number(row?.n ?? 0);
+  }
+
+  /**
+   * M-16 timing-differencing guard: once a public snapshot exists, require >= 3 new total votes,
+   * >= 3 new participants, >= 60s elapsed, moderation count change, or reaching the initial 3-voter
+   * threshold before publishing a refreshed public snapshot.
+   */
+  private canRefreshPublicMath(cache: MathCache | null, liveVotes: number, now: number): boolean {
+    if (!cache) return true;
+    const cachedVotes = cache.publicResult.nVotes;
+    const cachedParticipants = cache.publicResult.nParticipantsTotal;
+    const liveParticipants = this.totalParticipantCount();
+    const liveStatements = this.countApprovedStatements();
+    if (liveStatements !== cache.publicResult.nStatements) return true;
+    if (cachedParticipants < 3 && liveParticipants >= 3) return true;
+    if (Math.abs(liveVotes - cachedVotes) >= PUBLIC_REFRESH_MIN_VOTE_DELTA) return true;
+    if (Math.abs(liveParticipants - cachedParticipants) >= PUBLIC_REFRESH_MIN_PARTICIPANT_DELTA) return true;
+    if (now - cache.publicResult.computedAt >= PUBLIC_REFRESH_MAX_DEFER_MS) return true;
+    return false;
+  }
+
   private async scheduleMathAlarmIfNeeded(now: number, urgent = false): Promise<void> {
     if (typeof this.ctx.storage?.setAlarm !== "function") return;
-    if (!urgent && this.alarmScheduled) return;
     const nVotes = this.countApprovedVotes();
+    const cache = this.readMathCache();
+    const canRefreshNow = urgent || this.canRefreshPublicMath(cache, nVotes, now);
+    if (!urgent && !canRefreshNow && this.alarmScheduled) return;
+
     const lastAt = Number(this.getMeta("mathComputedAt") ?? "0");
     const minInterval = urgent ? 100 : adaptiveMathAlarmDelayMs(nVotes);
-    const targetAt = Math.max(now + 50, lastAt + minInterval);
+    const baseTargetAt = Math.max(now + 50, lastAt + minInterval);
+    const targetAt =
+      !canRefreshNow && cache
+        ? Math.max(baseTargetAt, cache.publicResult.computedAt + PUBLIC_REFRESH_MAX_DEFER_MS)
+        : baseTargetAt;
+
+    if (!urgent && this.alarmScheduled && !canRefreshNow) return;
     this.alarmScheduled = true;
     try {
       const existing =
         typeof this.ctx.storage.getAlarm === "function" ? await this.ctx.storage.getAlarm() : null;
-      if (existing === null || (urgent && existing > targetAt + 2000)) {
+      if (existing === null || (canRefreshNow && existing > targetAt + 2000)) {
         await this.ctx.storage.setAlarm(targetAt);
       }
     } catch (error) {
@@ -576,11 +834,54 @@ export class Conversation extends DurableObject<Env> {
     }
   }
 
+  private async scheduleRegistryRetryAlarm(now: number): Promise<void> {
+    if (typeof this.ctx.storage?.setAlarm !== "function") return;
+    const targetAt = now + ALARM_BACKOFF_BASE_MS;
+    try {
+      const existing =
+        typeof this.ctx.storage.getAlarm === "function" ? await this.ctx.storage.getAlarm() : null;
+      if (existing === null || existing > targetAt + 2000) {
+        this.alarmScheduled = true;
+        await this.ctx.storage.setAlarm(targetAt);
+      }
+    } catch {
+      this.alarmScheduled = false;
+    }
+  }
+
   async alarm(): Promise<void> {
     this.alarmScheduled = false;
+    if (!this.isInitialized()) return;
     const id = this.getMeta("id");
     if (!id) return;
     const now = Date.now();
+
+    // M-28: Retry any pending registry sync / takedown delisting.
+    if (this.getMeta("registry_sync_pending") === "1") {
+      await this.syncRegistry(true);
+    }
+    if (this.getMeta("delist_sync_pending") === "1" && this.env?.CONVERSATION) {
+      try {
+        const registry = this.env.CONVERSATION.getByName(REGISTRY_OBJECT_NAME);
+        await registry.setConversationListing(id, true, this.getMeta("takedownReason") || "takedown", now);
+        this.setMeta("delist_sync_pending", "");
+      } catch (err) {
+        console.warn("registry delist retry failed:", err);
+      }
+    }
+
+    // M-08: Exponential backoff & circuit breaker for repeated math alarm failures.
+    const circuitUntil = Number(this.getMeta("alarmCircuitOpenUntil") ?? "0");
+    if (circuitUntil > now) {
+      if (typeof this.ctx.storage?.setAlarm === "function") {
+        this.alarmScheduled = true;
+        await this.ctx.storage.setAlarm(circuitUntil).catch(() => {
+          this.alarmScheduled = false;
+        });
+      }
+      return;
+    }
+
     const cache = this.readMathCache();
     const liveVotes = this.countApprovedVotes();
     const needsRecompute =
@@ -589,9 +890,45 @@ export class Conversation extends DurableObject<Env> {
       cache.revision !== this.revision() ||
       cache.publicResult.nVotes !== liveVotes;
     if (!needsRecompute) return;
-    await this.recomputeOnce(id, now);
-    if (this.dirty) {
-      await this.scheduleMathAlarmIfNeeded(Date.now());
+
+    // M-16: Defer public snapshot refresh when only 1-2 votes arrived inside 60s.
+    if (!this.canRefreshPublicMath(cache, liveVotes, now)) {
+      if (cache && typeof this.ctx.storage?.setAlarm === "function") {
+        const deferUntil = Math.max(now + 1000, cache.publicResult.computedAt + PUBLIC_REFRESH_MAX_DEFER_MS);
+        this.alarmScheduled = true;
+        await this.ctx.storage.setAlarm(deferUntil).catch(() => {
+          this.alarmScheduled = false;
+        });
+      }
+      return;
+    }
+
+    try {
+      await this.recomputeOnce(id, now);
+      if (this.getMeta("alarmFailureCount") && this.getMeta("alarmFailureCount") !== "0") {
+        this.setMeta("alarmFailureCount", "0");
+        this.setMeta("alarmCircuitOpenUntil", "");
+      }
+      if (this.dirty) {
+        await this.scheduleMathAlarmIfNeeded(Date.now());
+      }
+    } catch (error) {
+      console.error("Conversation math alarm error:", error);
+      const failures = Number(this.getMeta("alarmFailureCount") ?? "0") + 1;
+      this.setMeta("alarmFailureCount", String(failures));
+      const delayMs =
+        failures >= ALARM_MAX_CONSECUTIVE_FAILURES
+          ? ALARM_CIRCUIT_OPEN_MS
+          : ALARM_BACKOFF_BASE_MS * Math.pow(2, failures - 1);
+      if (failures >= ALARM_MAX_CONSECUTIVE_FAILURES) {
+        this.setMeta("alarmCircuitOpenUntil", String(now + ALARM_CIRCUIT_OPEN_MS));
+      }
+      if (typeof this.ctx.storage?.setAlarm === "function") {
+        this.alarmScheduled = true;
+        await this.ctx.storage.setAlarm(now + delayMs).catch(() => {
+          this.alarmScheduled = false;
+        });
+      }
     }
   }
 
@@ -606,6 +943,8 @@ export class Conversation extends DurableObject<Env> {
     translations?: InitTranslationsInput,
   ): Promise<{ ok: true } | { ok: false; error: string }> {
     if (this.getMeta("id") !== null) return { ok: false, error: "already initialized" };
+    // Migrate BEFORE entering transactionSync so we never nest transactionSync calls.
+    this.migrate();
     const inferredLang: CanonicalLocale =
       canonicalizeLocale(translations?.originalLang) ??
       (inferSourceLanguage(
@@ -615,15 +954,33 @@ export class Conversation extends DurableObject<Env> {
       ) === "zh"
         ? "zh-TW"
         : "en");
+    const pinnedShardCount = resolveVoteShardCount(this.env?.VOTE_SHARD_COUNT);
+    const sanitizedSettings: ConversationSettings = {
+      ...settings,
+      ...(typeof settings.altUrl === "string" ? { altUrl: sanitizeAltUrl(settings.altUrl) } : {}),
+    };
+    const admissionSecret = generateRandomHex(32);
 
     this.ctx.storage.transactionSync(() => {
       this.setMeta("id", id);
-      this.setMeta("settings", JSON.stringify(settings));
+      this.setMeta("settings", JSON.stringify(sanitizedSettings));
       this.setMeta("adminTokenHash", adminTokenHash);
       this.setMeta("createdAt", String(now));
       this.setMeta("revision", "0");
+      this.setMeta("settingsRevision", "0");
+      this.setMeta("closeGeneration", "0");
       this.setMeta("participantCount", "0");
       this.setMeta("originalLang", inferredLang);
+      // M-30: Pin shardCount per conversation at creation time.
+      this.setMeta("shardCount", String(pinnedShardCount));
+      // M-01 / H1: Per-conversation 256-bit HMAC admission secret.
+      this.setMeta("admissionSecret", admissionSecret);
+      // M-15 & C-F7: Track initial openData state and export policy generation.
+      this.setMeta("openDataInitiallyEnabled", sanitizedSettings.openData ? "1" : "0");
+      this.setMeta("exportPolicyGen", sanitizedSettings.openData ? "1" : "0");
+      if (sanitizedSettings.openData) {
+        this.setMeta("openDataEnabledAt", String(now));
+      }
 
       if (translations?.titleTranslations && Object.keys(translations.titleTranslations).length > 0) {
         this.setMeta("titleTranslations", JSON.stringify(translations.titleTranslations));
@@ -666,17 +1023,20 @@ export class Conversation extends DurableObject<Env> {
       }
       this.markDirty(now, true);
     });
+    // M-28: syncRegistry catches transient faults and schedules an alarm retry instead of throwing 500 post-commit.
     await this.syncRegistry(true);
     return { ok: true };
   }
 
   async isConversation(): Promise<boolean> {
+    if (!this.isInitialized()) return false;
     const exists = this.getMeta("id") !== null;
     if (exists) await this.syncRegistry(false);
     return exists;
   }
 
   async getHotMetadata(now = Date.now()): Promise<HotConversationMeta | null> {
+    if (!this.isInitialized()) return null;
     const id = this.getMeta("id");
     const settings = this.settings();
     if (!id || !settings) return null;
@@ -694,12 +1054,165 @@ export class Conversation extends DurableObject<Env> {
       shardCount: this.shardCount(),
       dailySalt: this.getOrRotateDailySalt(now),
       originalLang: this.getOriginalLang(settings),
+      admissionSecret: this.getOrCreateAdmissionSecret(),
+      closeGeneration: this.closeGeneration(),
     };
+  }
+
+  /**
+   * H1 / M-01: Issue a per-conversation HMAC-SHA256 admission token bound to (convId, pid, expSec).
+   * Enforces per-IP new-PID admission throttling in `rate_limits` (`admit_ip:<ipHash>`).
+   * Re-admitting an already-admitted PID for the same conversation does not consume a new-PID slot.
+   */
+  async issueAdmissionToken(
+    pid: string,
+    ipHash: string | null,
+    now: number,
+    options?: IssueAdmissionTokenOptions,
+  ): Promise<
+    | { ok: true; pid: string; admissionToken: string; expiresAt: number }
+    | { ok: false; error: string; code?: string; status: number }
+  > {
+    if (!this.isInitialized()) {
+      return { ok: false, error: "conversation not found", code: "not_found", status: 404 };
+    }
+    const id = this.getMeta("id");
+    const settings = this.settings();
+    if (!id || !settings) {
+      return { ok: false, error: "conversation not found", code: "not_found", status: 404 };
+    }
+    if (settings.status !== "open") {
+      return { ok: false, error: "conversation closed", code: "conversation_closed", status: 400 };
+    }
+    if (typeof pid !== "string" || !PID_PATTERN.test(pid)) {
+      return { ok: false, error: "valid pid required", code: "invalid_pid", status: 400 };
+    }
+
+    this.migrate();
+
+    const maxNewRaw =
+      typeof options?.maxNewPidsPerIpWindow === "number" &&
+      Number.isFinite(options.maxNewPidsPerIpWindow) &&
+      options.maxNewPidsPerIpWindow >= 1
+        ? Math.floor(options.maxNewPidsPerIpWindow)
+        : options?.turnstileVerified
+          ? ADMISSION_MAX_NEW_PIDS_WITH_TURNSTILE
+          : ADMISSION_MAX_NEW_PIDS_NO_TURNSTILE;
+
+    let admissionSecret = "";
+    const txResult = this.ctx.storage.transactionSync(
+      (): { ok: true } | { ok: false; error: string; code: string; status: number } => {
+        const admitPidKey = `admit_pid:${pid}`;
+        const existingAdmit = this.sql()
+          .exec(`SELECT total FROM rate_limits WHERE bucket_key = ?`, admitPidKey)
+          .toArray();
+        const existingParticipant =
+          existingAdmit.length > 0
+            ? existingAdmit
+            : this.sql().exec(`SELECT 1 FROM participants WHERE pid = ?`, pid).toArray();
+        const alreadyAdmitted = existingParticipant.length > 0;
+
+        if (!alreadyAdmitted) {
+          if (this.totalParticipantCount() >= MAX_CONVERSATION_PARTICIPANTS) {
+            return {
+              ok: false,
+              error: "participant limit reached",
+              code: "participant_limit",
+              status: 400,
+            };
+          }
+          if (ipHash) {
+            const ipKey = `admit_ip:${ipHash}`;
+            const row = this.sql()
+              .exec(`SELECT count, window_start, total FROM rate_limits WHERE bucket_key = ?`, ipKey)
+              .toArray()[0] as { count?: number; window_start?: number; total?: number } | undefined;
+            const ws = Number(row?.window_start ?? now);
+            const inWindow = row !== undefined && now - ws < ADMISSION_IP_WINDOW_MS;
+            const windowCount = inWindow ? Number(row?.count ?? 0) : 0;
+            if (windowCount >= maxNewRaw) {
+              return {
+                ok: false,
+                error: "too many new participants from this network, please wait",
+                code: "admission_rate_limited",
+                status: 429,
+              };
+            }
+            this.sql().exec(
+              `INSERT INTO rate_limits (bucket_key, count, window_start, total) VALUES (?, ?, ?, ?)
+               ON CONFLICT(bucket_key) DO UPDATE SET
+                 count = excluded.count,
+                 window_start = excluded.window_start,
+                 total = excluded.total`,
+              ipKey,
+              windowCount + 1,
+              inWindow ? ws : now,
+              Number(row?.total ?? 0) + 1,
+            );
+          }
+          this.sql().exec(
+            `INSERT INTO rate_limits (bucket_key, count, window_start, total) VALUES (?, 1, ?, 1)
+             ON CONFLICT(bucket_key) DO UPDATE SET
+               count = rate_limits.count + 1,
+               window_start = excluded.window_start,
+               total = rate_limits.total + 1`,
+            admitPidKey,
+            now,
+          );
+        } else {
+          this.sql().exec(
+            `INSERT INTO rate_limits (bucket_key, count, window_start, total) VALUES (?, 1, ?, 1)
+             ON CONFLICT(bucket_key) DO UPDATE SET window_start = excluded.window_start`,
+            admitPidKey,
+            now,
+          );
+        }
+
+        admissionSecret = this.getOrCreateAdmissionSecret();
+        return { ok: true };
+      },
+    );
+
+    if (!txResult.ok) return txResult;
+
+    const expSec = Math.floor(now / 1000) + ADMISSION_TOKEN_TTL_SEC;
+    const admissionToken = await signAdmissionToken(
+      id,
+      pid,
+      expSec,
+      admissionSecret,
+      this.resolveGlobalAdmissionSecret(),
+    );
+    return { ok: true, pid, admissionToken, expiresAt: expSec * 1000 };
+  }
+
+  /**
+   * H1 / M-01: Verify an admission token against this conversation's stored `admissionSecret`.
+   */
+  async verifyAdmissionToken(
+    token: string,
+    expectedConvId: string,
+    expectedPid: string,
+    now = Date.now(),
+  ): Promise<boolean> {
+    if (!this.isInitialized()) return false;
+    const id = this.getMeta("id");
+    if (!id || id !== expectedConvId) return false;
+    const secret = this.getMeta("admissionSecret");
+    if (!secret) return false;
+    return verifyAdmissionTokenWithSecret(
+      token,
+      expectedConvId,
+      expectedPid,
+      secret,
+      now,
+      this.resolveGlobalAdmissionSecret(),
+    );
   }
 
   /**
    * 新討論建立時立即登錄；舊討論第一次被存取時補登。registry marker 留在各場
    * DO，避免每一票都再打一次 registry RPC。
+   * M-28: 失敗時標記 `registry_sync_pending` 並排程 alarm 重試，絕不在本地交易提交後拋 500。
    */
   private async syncRegistry(force: boolean): Promise<void> {
     const now = Date.now();
@@ -710,16 +1223,72 @@ export class Conversation extends DurableObject<Env> {
         return;
       }
     }
-    // 先寫時間戳再送 RPC：登錄失敗時也不會讓每個請求都重試一次跨 DO 呼叫
-    this.setMeta("registrySyncedAt", String(now));
     const info = await this.publicInfo();
     if (!info) return;
-    const registry = this.env.CONVERSATION.getByName(REGISTRY_OBJECT_NAME);
-    await registry.registerConversation(info, now);
-    this.setMeta("registryVersion", REGISTRY_VERSION);
+    if (!this.env?.CONVERSATION) return;
+    // 先寫時間戳再送 RPC：登錄失敗時也不會讓每個請求都重試一次跨 DO 呼叫
+    this.setMeta("registrySyncedAt", String(now));
+    try {
+      const registry = this.env.CONVERSATION.getByName(REGISTRY_OBJECT_NAME);
+      await registry.registerConversation(info, now);
+      this.setMeta("registryVersion", REGISTRY_VERSION);
+      this.setMeta("registry_sync_pending", "");
+    } catch (err) {
+      console.warn("registry sync failed, will retry via alarm:", err);
+      this.setMeta("registry_sync_pending", "1");
+      await this.scheduleRegistryRetryAlarm(now);
+    }
+  }
+
+  private async pushCloseGenerationToShards(gen: number, closed?: boolean): Promise<void> {
+    const shardNs = this.env?.VOTE_SHARD;
+    const id = this.getMeta("id");
+    if (!shardNs || !id) return;
+    const shardIds: number[] = [];
+    if (closed === true || closed === false) {
+      // On poll close/reopen, notify all shards for this conversation so even untouched shards reject late votes.
+      const count = this.shardCount();
+      for (let i = 0; i < count; i++) shardIds.push(i);
+    } else {
+      const rows = this.sql().exec(`SELECT DISTINCT shard_id FROM shard_totals ORDER BY shard_id`).toArray();
+      for (const r of rows) shardIds.push(Number(r.shard_id));
+    }
+    if (shardIds.length === 0) return;
+    await Promise.allSettled(
+      shardIds.map((shardId) => {
+        const stub = shardNs.getByName(voteShardName(id, shardId)) as unknown as {
+          setCloseGeneration?: (g: number, c?: boolean) => Promise<unknown>;
+        };
+        return typeof stub.setCloseGeneration === "function"
+          ? stub.setCloseGeneration(gen, closed)
+          : Promise.resolve();
+      }),
+    );
+  }
+
+  private async pushExportPolicyToShards(gen: number, openData: boolean): Promise<void> {
+    const shardNs = this.env?.VOTE_SHARD;
+    const id = this.getMeta("id");
+    if (!shardNs || !id) return;
+    const shardIds = this.sql()
+      .exec(`SELECT DISTINCT shard_id FROM shard_totals ORDER BY shard_id`)
+      .toArray()
+      .map((r) => Number(r.shard_id));
+    if (shardIds.length === 0) return;
+    await Promise.allSettled(
+      shardIds.map((shardId) => {
+        const stub = shardNs.getByName(voteShardName(id, shardId)) as unknown as {
+          setExportPolicy?: (g: number, o: boolean) => Promise<unknown>;
+        };
+        return typeof stub.setExportPolicy === "function"
+          ? stub.setExportPolicy(gen, openData)
+          : Promise.resolve();
+      }),
+    );
   }
 
   async publicInfo(requestedLang?: string | null): Promise<PublicInfo | null> {
+    if (!this.isInitialized()) return null;
     const id = this.getMeta("id");
     const settings = this.settings();
     if (!id || !settings) return null;
@@ -759,6 +1328,16 @@ export class Conversation extends DurableObject<Env> {
     };
   }
 
+  private setTouchCache(pid: string, now: number): void {
+    if (this.touchCache.has(pid)) {
+      this.touchCache.delete(pid);
+    } else if (this.touchCache.size >= TOUCH_CACHE_MAX_ENTRIES) {
+      const oldestKey = this.touchCache.keys().next().value;
+      if (oldestKey !== undefined) this.touchCache.delete(oldestKey);
+    }
+    this.touchCache.set(pid, now);
+  }
+
   private touchParticipant(pid: string, now: number): void {
     const cached = this.touchCache.get(pid);
     if (cached !== undefined && now - cached < PARTICIPANT_TOUCH_INTERVAL_MS) return;
@@ -776,7 +1355,7 @@ export class Conversation extends DurableObject<Env> {
     } else if (now - Number(rows[0]!.last_seen) > PARTICIPANT_TOUCH_INTERVAL_MS) {
       this.sql().exec(`UPDATE participants SET last_seen = ? WHERE pid = ?`, now, pid);
     }
-    this.touchCache.set(pid, now);
+    this.setTouchCache(pid, now);
   }
 
   /**
@@ -789,6 +1368,8 @@ export class Conversation extends DurableObject<Env> {
     participantCount: number,
     now: number,
   ): Promise<{ ok: true }> {
+    if (!this.isInitialized()) return { ok: true };
+    this.migrate();
     let changed = false;
     this.ctx.storage.transactionSync(() => {
       const prevRows = this.sql()
@@ -930,6 +1511,7 @@ export class Conversation extends DurableObject<Env> {
     | { ok: true; progress: { voted: number; total: number }; next: NextStatement["statement"] }
     | { ok: false; error: string }
   > {
+    if (!this.isInitialized()) return { ok: false, error: "not found" };
     const settings = this.settings();
     if (!settings) return { ok: false, error: "not found" };
     if (settings.status !== "open") return { ok: false, error: "conversation closed" };
@@ -937,12 +1519,25 @@ export class Conversation extends DurableObject<Env> {
     if (stmt.length === 0 || stmt[0]!.status !== "approved") {
       return { ok: false, error: "statement not available" };
     }
+    this.migrate();
     let changed = false;
+    let limitError: string | null = null;
     this.ctx.storage.transactionSync(() => {
-      this.touchParticipant(pid, now);
-
       const prevRows = this.sql().exec(`SELECT value FROM votes WHERE pid = ? AND sid = ?`, pid, sid).toArray();
       const prev = prevRows.length > 0 ? (Number(prevRows[0]!.value) as VoteValue) : null;
+
+      // M-08: Bound total ballots & participants per conversation.
+      if (prev === null && this.countApprovedVotes() >= MAX_CONVERSATION_VOTES) {
+        limitError = "vote limit reached";
+        return;
+      }
+      const existingPart = this.sql().exec(`SELECT 1 FROM participants WHERE pid = ?`, pid).toArray();
+      if (existingPart.length === 0 && this.totalParticipantCount() >= MAX_CONVERSATION_PARTICIPANTS) {
+        limitError = "participant limit reached";
+        return;
+      }
+
+      this.touchParticipant(pid, now);
 
       if (prev !== value) {
         this.sql().exec(
@@ -970,6 +1565,9 @@ export class Conversation extends DurableObject<Env> {
         changed = true;
       }
     });
+    if (limitError) {
+      return { ok: false, error: limitError };
+    }
     if (changed) {
       await this.scheduleMathAlarmIfNeeded(now);
     }
@@ -985,12 +1583,32 @@ export class Conversation extends DurableObject<Env> {
     return { ok: true, progress: next.progress, next: next.statement };
   }
 
+  private pruneRejectedStatements(): void {
+    const count = Number(
+      this.sql().exec(`SELECT COUNT(*) AS n FROM statements WHERE status = 'rejected'`).one().n ?? 0,
+    );
+    if (count <= MAX_REJECTED_STATEMENTS) return;
+    this.sql().exec(
+      `DELETE FROM statements
+       WHERE status = 'rejected'
+         AND sid NOT IN (
+           SELECT sid FROM statements WHERE status = 'rejected'
+           ORDER BY sid DESC LIMIT ?
+         )`,
+      MAX_REJECTED_STATEMENTS,
+    );
+    this.sql().exec(
+      `DELETE FROM statement_translations WHERE sid NOT IN (SELECT sid FROM statements)`,
+    );
+  }
+
   private checkSubmissionEligibility(
     pid: string,
     text: string,
     now: number,
     ipHash?: string | null,
     targetStatusOverride?: "approved" | "pending" | "rejected",
+    options?: { skipRateLimitCheck?: boolean },
   ):
     | {
         ok: true;
@@ -1007,6 +1625,7 @@ export class Conversation extends DurableObject<Env> {
         ipWindowStart: number;
       }
     | { ok: false; error: string; code?: string; status?: number } {
+    if (!this.isInitialized()) return { ok: false, error: "not found", code: "not_found", status: 404 };
     const settings = this.settings();
     if (!settings) return { ok: false, error: "not found", code: "not_found", status: 404 };
     if (settings.status !== "open") {
@@ -1023,65 +1642,71 @@ export class Conversation extends DurableObject<Env> {
 
     const utcDay = new Date(now).toISOString().slice(0, 10);
     if (this.lastIpLimitPruneDay !== utcDay) {
-      this.sql().exec(`DELETE FROM rate_limits WHERE bucket_key LIKE 'ip:%' AND window_start < ?`, now - 24 * 60 * 60 * 1000);
-      this.lastIpLimitPruneDay = utcDay;
+      this.pruneExpiredRateLimits(now, utcDay);
     }
 
-    // 1. Per-pid rate limit: max 3 / 5min & max 10 total
     const pidKey = `pid:${pid}`;
-    const pidRow = this.sql()
-      .exec(`SELECT count, window_start, total FROM rate_limits WHERE bucket_key = ?`, pidKey)
-      .toArray()[0] as { count?: number; window_start?: number; total?: number } | undefined;
-    const pidTotal = Number(pidRow?.total ?? 0);
-    if (pidTotal >= PID_MAX_TOTAL) {
-      return {
-        ok: false,
-        error: "submission limit reached for this participant",
-        code: "rate_limited",
-        status: 429,
-      };
-    }
-    const pidWindowStart = Number(pidRow?.window_start ?? now);
-    const pidInWindow = now - pidWindowStart < RATE_WINDOW_MS;
-    const pidWindowCount = pidInWindow ? Number(pidRow?.count ?? 0) : 0;
-    if (pidWindowCount >= PID_MAX_PER_WINDOW) {
-      return {
-        ok: false,
-        error: "too many submissions, please wait a few minutes",
-        code: "rate_limited",
-        status: 429,
-      };
-    }
-
-    // 2. Salted daily-ephemeral hashed-IP rate limit: max 5 / 5min
+    let pidTotal = 0;
+    let pidWindowCount = 0;
+    let pidInWindow = false;
+    let pidWindowStart = now;
     const ipKey = ipHash ? `ip:${utcDay}:${ipHash}` : null;
     let ipWindowCount = 0;
     let ipWindowStart = now;
-    if (ipKey) {
-      const ipRow = this.sql()
-        .exec(`SELECT count, window_start FROM rate_limits WHERE bucket_key = ?`, ipKey)
-        .toArray()[0] as { count?: number; window_start?: number } | undefined;
-      if (ipRow) {
-        const ws = Number(ipRow.window_start ?? now);
-        if (now - ws < RATE_WINDOW_MS) {
-          ipWindowCount = Number(ipRow.count ?? 0);
-          ipWindowStart = ws;
-        }
-      }
-      if (ipWindowCount >= IP_MAX_PER_WINDOW) {
+
+    if (!options?.skipRateLimitCheck) {
+      // 1. Per-pid rate limit: max 3 / 5min & max 10 total
+      const pidRow = this.sql()
+        .exec(`SELECT count, window_start, total FROM rate_limits WHERE bucket_key = ?`, pidKey)
+        .toArray()[0] as { count?: number; window_start?: number; total?: number } | undefined;
+      pidTotal = Number(pidRow?.total ?? 0);
+      if (pidTotal >= PID_MAX_TOTAL) {
         return {
           ok: false,
-          error: "too many submissions from this network, please wait",
+          error: "submission limit reached for this participant",
           code: "rate_limited",
           status: 429,
         };
+      }
+      pidWindowStart = Number(pidRow?.window_start ?? now);
+      pidInWindow = now - pidWindowStart < RATE_WINDOW_MS;
+      pidWindowCount = pidInWindow ? Number(pidRow?.count ?? 0) : 0;
+      if (pidWindowCount >= PID_MAX_PER_WINDOW) {
+        return {
+          ok: false,
+          error: "too many submissions, please wait a few minutes",
+          code: "rate_limited",
+          status: 429,
+        };
+      }
+
+      // 2. Salted daily-ephemeral hashed-IP rate limit: max 5 / 5min
+      if (ipKey) {
+        const ipRow = this.sql()
+          .exec(`SELECT count, window_start FROM rate_limits WHERE bucket_key = ?`, ipKey)
+          .toArray()[0] as { count?: number; window_start?: number } | undefined;
+        if (ipRow) {
+          const ws = Number(ipRow.window_start ?? now);
+          if (now - ws < RATE_WINDOW_MS) {
+            ipWindowCount = Number(ipRow.count ?? 0);
+            ipWindowStart = ws;
+          }
+        }
+        if (ipWindowCount >= IP_MAX_PER_WINDOW) {
+          return {
+            ok: false,
+            error: "too many submissions from this network, please wait",
+            code: "rate_limited",
+            status: 429,
+          };
+        }
       }
     }
 
     // 3. Separate caps for approved (500) and pending (500), never counting rejected
     const aiMod = normalizeAiModerationMode(settings.aiModeration) ?? "off";
     const expectedStatus =
-      targetStatusOverride ?? (settings.autoApprove || aiMod === "auto" ? "approved" : "pending");
+      targetStatusOverride ?? (aiMod === "auto" ? "approved" : aiMod === "assist" ? "pending" : settings.autoApprove ? "approved" : "pending");
     if (expectedStatus !== "rejected") {
       const statusCap = expectedStatus === "approved" ? MAX_APPROVED_STATEMENTS : MAX_PENDING_STATEMENTS;
       const statusCount = Number(
@@ -1129,7 +1754,47 @@ export class Conversation extends DurableObject<Env> {
     };
   }
 
-  /** 提交前由無狀態 Worker 呼叫：先做確定性限流／重覆檢查並取回核准上下文，避免在 DO 內等待 AI RPC。 */
+  private recordSubmissionRateLimit(
+    pidKey: string,
+    pidTotal: number,
+    pidWindowCount: number,
+    pidInWindow: boolean,
+    pidWindowStart: number,
+    ipKey: string | null,
+    ipWindowCount: number,
+    ipWindowStart: number,
+    now: number,
+  ): void {
+    this.sql().exec(
+      `INSERT INTO rate_limits (bucket_key, count, window_start, total) VALUES (?, ?, ?, ?)
+       ON CONFLICT(bucket_key) DO UPDATE SET
+         count = excluded.count,
+         window_start = excluded.window_start,
+         total = excluded.total`,
+      pidKey,
+      pidWindowCount + 1,
+      pidInWindow ? pidWindowStart : now,
+      pidTotal + 1,
+    );
+    if (ipKey) {
+      this.sql().exec(
+        `INSERT INTO rate_limits (bucket_key, count, window_start, total) VALUES (?, ?, ?, ?)
+         ON CONFLICT(bucket_key) DO UPDATE SET
+           count = excluded.count,
+           window_start = excluded.window_start,
+           total = excluded.total`,
+        ipKey,
+        ipWindowCount + 1,
+        ipWindowStart,
+        ipWindowCount + 1,
+      );
+    }
+  }
+
+  /**
+   * 提交前由無狀態 Worker 呼叫：在單一 SQLite 交易內原子檢查並預扣限流額度（M-02 / H2），
+   * 並回傳 `settingsRevision`（M-58）與核准上下文，避免在 DO 內等待 AI RPC 或遭並發繞過。
+   */
   async precheckStatementSubmission(
     pid: string,
     text: string,
@@ -1143,27 +1808,56 @@ export class Conversation extends DurableObject<Env> {
         description: string;
         originalLang: CanonicalLocale;
         approvedTexts: string[];
+        settingsRevision: number;
+        slotClaimed: true;
       }
     | { ok: false; error: string; code?: string; status?: number }
   > {
-    const check = this.checkSubmissionEligibility(pid, text, now, ipHash);
-    if (!check.ok) return check;
-    const aiModeration = normalizeAiModerationMode(check.settings.aiModeration) ?? "off";
-    const approvedTexts =
-      aiModeration === "off"
-        ? []
-        : this.sql()
-            .exec(`SELECT text FROM statements WHERE status = 'approved' ORDER BY sid DESC LIMIT 60`)
-            .toArray()
-            .map((r) => String(r.text));
-    return {
-      ok: true,
-      aiModeration,
-      topic: check.settings.title,
-      description: check.settings.description,
-      originalLang: this.getOriginalLang(check.settings),
-      approvedTexts,
-    };
+    if (!this.isInitialized()) return { ok: false, error: "not found", code: "not_found", status: 404 };
+    this.migrate();
+    return this.ctx.storage.transactionSync(() => {
+      const check = this.checkSubmissionEligibility(pid, text, now, ipHash);
+      if (!check.ok) return check;
+      // M-02 / H2: Atomically claim the submission rate-limit slot BEFORE external AI moderation runs.
+      this.recordSubmissionRateLimit(
+        check.pidKey,
+        check.pidTotal,
+        check.pidWindowCount,
+        check.pidInWindow,
+        check.pidWindowStart,
+        check.ipKey,
+        check.ipWindowCount,
+        check.ipWindowStart,
+        now,
+      );
+      const aiModeration = normalizeAiModerationMode(check.settings.aiModeration) ?? "off";
+      const approvedTexts =
+        aiModeration === "off"
+          ? []
+          : this.sql()
+              .exec(`SELECT text FROM statements WHERE status = 'approved' ORDER BY sid DESC LIMIT 60`)
+              .toArray()
+              .map((r) => String(r.text));
+      return {
+        ok: true as const,
+        aiModeration,
+        topic: check.settings.title,
+        description: check.settings.description,
+        originalLang: this.getOriginalLang(check.settings),
+        approvedTexts,
+        settingsRevision: this.settingsRevision(),
+        slotClaimed: true as const,
+      };
+    });
+  }
+
+  async claimSubmissionSlot(
+    pid: string,
+    text: string,
+    now: number,
+    ipHash?: string | null,
+  ): ReturnType<Conversation["precheckStatementSubmission"]> {
+    return this.precheckStatementSubmission(pid, text, now, ipHash);
   }
 
   async submitStatement(
@@ -1173,80 +1867,117 @@ export class Conversation extends DurableObject<Env> {
     ipHash?: string | null,
     langHint?: string | null,
     aiDecision?: ModerationDecisionResult,
+    options?: SubmitStatementOptions,
   ): Promise<
     | { ok: true; status: "approved" | "pending"; sid: number; originalLang?: CanonicalLocale }
     | { ok: false; error: string; code?: string; status?: number }
   > {
-    const settingsPreview = this.settings();
-    const aiMod = normalizeAiModerationMode(settingsPreview?.aiModeration) ?? "off";
-    const targetStatus: "approved" | "pending" | "rejected" = aiDecision
-      ? aiDecision.decision === "approve"
-        ? "approved"
-        : aiDecision.decision === "reject"
-          ? "rejected"
-          : "pending"
-      : settingsPreview?.autoApprove
-        ? "approved"
-        : "pending";
+    if (!this.isInitialized()) return { ok: false, error: "not found", code: "not_found", status: 404 };
+    this.migrate();
 
-    const check = this.checkSubmissionEligibility(pid, text, now, ipHash, targetStatus);
-    if (!check.ok) return check;
+    const slotClaimed = options?.slotClaimed === true;
 
-    const { settings, trimmed, pidKey, pidTotal, pidWindowCount, pidInWindow, pidWindowStart, ipKey, ipWindowCount, ipWindowStart } = check;
-    const inferredLang =
-      canonicalizeLocale(langHint) ??
-      (inferSourceLanguage(trimmed, "", [{ text: trimmed }]) === "zh" ? "zh-TW" : this.getOriginalLang(settings));
-    const stmtLang: CanonicalLocale =
-      aiDecision?.detectedLang ??
-      (aiMod !== "off" && !aiDecision ? inferredLang : inferredLang);
-    const moderationNote = aiDecision?.moderationNote ? aiDecision.moderationNote : null;
+    const txResult = this.ctx.storage.transactionSync(
+      ():
+        | { ok: true; status: "approved" | "pending" | "rejected"; sid: number; originalLang: CanonicalLocale }
+        | { ok: false; error: string; code?: string; status?: number } => {
+        const settingsPreview = this.settings();
+        if (!settingsPreview) return { ok: false, error: "not found", code: "not_found", status: 404 };
+        const aiMod = normalizeAiModerationMode(settingsPreview.aiModeration) ?? "off";
+        const settingsRevMismatch =
+          typeof options?.expectedSettingsRev === "number" &&
+          options.expectedSettingsRev !== this.settingsRevision();
 
-    let insertedSid = 0;
-    this.ctx.storage.transactionSync(() => {
-      this.sql().exec(
-        `INSERT INTO rate_limits (bucket_key, count, window_start, total) VALUES (?, ?, ?, ?)
-         ON CONFLICT(bucket_key) DO UPDATE SET
-           count = excluded.count,
-           window_start = excluded.window_start,
-           total = excluded.total`,
-        pidKey,
-        pidWindowCount + 1,
-        pidInWindow ? pidWindowStart : now,
-        pidTotal + 1,
-      );
-      if (ipKey) {
-        this.sql().exec(
-          `INSERT INTO rate_limits (bucket_key, count, window_start, total) VALUES (?, ?, ?, ?)
-           ON CONFLICT(bucket_key) DO UPDATE SET
-             count = excluded.count,
-             window_start = excluded.window_start,
-             total = excluded.total`,
-          ipKey,
-          ipWindowCount + 1,
-          ipWindowStart,
-          ipWindowCount + 1,
-        );
-      }
-      this.touchParticipant(pid, now);
-      const inserted = this.sql()
-        .exec(
-          `INSERT INTO statements (text, submitter_pid, status, is_seed, created_at, original_lang, moderation_note)
-           VALUES (?, ?, ?, 0, ?, ?, ?) RETURNING sid`,
+        let targetStatus: "approved" | "pending" | "rejected";
+        if (settingsRevMismatch) {
+          // M-58: Moderation settings changed mid-flight; hold for human review.
+          targetStatus = "pending";
+        } else if (aiDecision) {
+          if (aiDecision.decision === "reject") {
+            targetStatus = "rejected";
+          } else if (aiDecision.decision === "approve" && aiMod !== "assist") {
+            targetStatus = "approved";
+          } else {
+            targetStatus = "pending";
+          }
+        } else if (aiMod !== "off") {
+          // M-34: Never fall back to autoApprove when AI moderation is enabled and aiDecision is absent.
+          targetStatus = "pending";
+        } else {
+          targetStatus = settingsPreview.autoApprove ? "approved" : "pending";
+        }
+
+        const check = this.checkSubmissionEligibility(pid, text, now, ipHash, targetStatus, {
+          skipRateLimitCheck: slotClaimed,
+        });
+        if (!check.ok) return check;
+
+        const {
+          settings,
           trimmed,
-          pid,
-          targetStatus,
-          now,
-          stmtLang,
-          moderationNote,
-        )
-        .one();
-      insertedSid = Number(inserted.sid);
-      if (targetStatus === "approved") {
-        this.markDirty(now, true);
-        this.clearSynthesisForModeration();
-      }
-    });
-    if (targetStatus === "rejected") {
+          pidKey,
+          pidTotal,
+          pidWindowCount,
+          pidInWindow,
+          pidWindowStart,
+          ipKey,
+          ipWindowCount,
+          ipWindowStart,
+        } = check;
+
+        const inferredLang =
+          canonicalizeLocale(langHint) ??
+          (inferSourceLanguage(trimmed, "", [{ text: trimmed }]) === "zh"
+            ? "zh-TW"
+            : this.getOriginalLang(settings));
+        const stmtLang: CanonicalLocale = aiDecision?.detectedLang ?? inferredLang;
+        const moderationNote = aiDecision?.moderationNote ? aiDecision.moderationNote : null;
+
+        if (!slotClaimed) {
+          this.recordSubmissionRateLimit(
+            pidKey,
+            pidTotal,
+            pidWindowCount,
+            pidInWindow,
+            pidWindowStart,
+            ipKey,
+            ipWindowCount,
+            ipWindowStart,
+            now,
+          );
+        }
+        // C-F1: Do not create participant rows for rejected submissions.
+        if (targetStatus !== "rejected") {
+          this.touchParticipant(pid, now);
+        }
+        const inserted = this.sql()
+          .exec(
+            `INSERT INTO statements (text, submitter_pid, status, is_seed, created_at, original_lang, moderation_note)
+             VALUES (?, ?, ?, 0, ?, ?, ?) RETURNING sid`,
+            trimmed,
+            pid,
+            targetStatus,
+            now,
+            stmtLang,
+            moderationNote,
+          )
+          .one();
+        const insertedSid = Number(inserted.sid);
+        if (targetStatus === "rejected") {
+          // C-F1: Cap stored rejected statement rows while keeping rate-limit counters intact.
+          this.pruneRejectedStatements();
+        }
+        if (targetStatus === "approved") {
+          this.markDirty(now, true);
+          this.clearSynthesisForModeration();
+        }
+        return { ok: true, status: targetStatus, sid: insertedSid, originalLang: stmtLang };
+      },
+    );
+
+    if (!txResult.ok) return txResult;
+
+    if (txResult.status === "rejected") {
       return {
         ok: false,
         error: aiDecision?.error || "statement rejected by moderation",
@@ -1254,10 +1985,10 @@ export class Conversation extends DurableObject<Env> {
         status: aiDecision?.httpStatus || 422,
       };
     }
-    if (targetStatus === "approved") {
+    if (txResult.status === "approved") {
       await this.scheduleMathAlarmIfNeeded(now);
     }
-    return { ok: true, status: targetStatus, sid: insertedSid, originalLang: stmtLang };
+    return { ok: true, status: txResult.status, sid: txResult.sid, originalLang: txResult.originalLang };
   }
 
   // ---- results ----
@@ -1296,10 +2027,12 @@ export class Conversation extends DurableObject<Env> {
       // 冷啟動尚無任何快取快照時才同步重算一次
       fresh = await this.recomputeOnce(id, now);
     } else if (stale) {
+      const liveVotes = this.countApprovedVotes();
+      const allowRefresh = this.canRefreshPublicMath(fresh, liveVotes, now);
       if (typeof this.ctx.storage?.setAlarm === "function") {
         // Stale-while-revalidate：立刻回傳現有快照，重算交給背景 alarm()，絕不阻塞投票與讀取
         await this.scheduleMathAlarmIfNeeded(now);
-      } else {
+      } else if (allowRefresh) {
         const lastAt = Number(this.getMeta("mathComputedAt") ?? "0");
         const minInterval = mathMinIntervalMs(cache?.publicResult.nVotes ?? 0);
         if (now - lastAt >= minInterval) {
@@ -1385,14 +2118,32 @@ export class Conversation extends DurableObject<Env> {
     return this.recomputingPromise;
   }
 
-  private async collectAllApprovedVotes(id: string, approvedSet: Set<number>): Promise<VoteRow[]> {
-    const localVotes: VoteRow[] = this.sql()
+  private async collectAllApprovedVotes(
+    id: string,
+    approvedSet: Set<number>,
+    maxVotes = RECOMPUTE_MAX_VOTES,
+  ): Promise<VoteRow[]> {
+    const estimatedTotalVotes = this.countApprovedVotes();
+    const sampleBuckets =
+      estimatedTotalVotes > maxVotes
+        ? Math.max(1, Math.min(999, Math.floor((maxVotes / estimatedTotalVotes) * 1000)))
+        : 1000;
+    const includeParticipant = (pidKey: string): boolean =>
+      sampleBuckets >= 1000 || fnv1a(pidKey) % 1000 < sampleBuckets;
+
+    const rawLocalRows = this.sql()
       .exec(
         `SELECT v.pid, v.sid, v.value FROM votes v JOIN statements s ON s.sid = v.sid
          WHERE s.status = 'approved'`,
       )
-      .toArray()
-      .map((r) => ({ pid: String(r.pid), sid: Number(r.sid), value: Number(r.value) as VoteValue }));
+      .toArray();
+    const localVotes: VoteRow[] = [];
+    for (const r of rawLocalRows) {
+      if (localVotes.length >= maxVotes) break;
+      const pid = String(r.pid);
+      if (!includeParticipant(pid)) continue;
+      localVotes.push({ pid, sid: Number(r.sid), value: Number(r.value) as VoteValue });
+    }
 
     const shardNs = this.env?.VOTE_SHARD;
     if (!shardNs) return localVotes;
@@ -1403,7 +2154,7 @@ export class Conversation extends DurableObject<Env> {
       .map((r) => Number(r.shard_id));
     if (shardIds.length === 0) return localVotes;
 
-    const hasLocalVotes = localVotes.length > 0;
+    const hasLocalVotes = rawLocalRows.length > 0;
     const out: VoteRow[] = [];
     const merged = hasLocalVotes ? new Map<string, VoteRow>() : null;
     if (merged) {
@@ -1413,10 +2164,12 @@ export class Conversation extends DurableObject<Env> {
     // 限制併發數為 4 並直接串流進單一陣列／Map，避免同時展開 16 份分片與 .flat() 造成 2 倍記憶體峰值。
     // 當純走分片（hasLocalVotes=false）且 includePidPoints=false 時，以 `s${shardId}:${participantSeq}`
     // 駐留短字串，避免 36-byte UUID 在每位參與者 30 票中重複佔用堆疊。
+    // M-08: 超過 maxVotes 時按參與者確定性抽樣並施加硬上限，避免 128 MB isolate OOM。
     let nextIdx = 0;
     const workerCount = Math.min(SHARD_COLLECT_CONCURRENCY, shardIds.length);
     const workers = Array.from({ length: workerCount }, async () => {
       for (;;) {
+        if ((merged ? merged.size : out.length) >= maxVotes) return;
         const idx = nextIdx++;
         if (idx >= shardIds.length) return;
         const shardId = shardIds[idx]!;
@@ -1424,10 +2177,13 @@ export class Conversation extends DurableObject<Env> {
         const pidCache = hasLocalVotes ? null : new Map<number, string>();
         let cursor = 0;
         for (;;) {
+          if ((merged ? merged.size : out.length) >= maxVotes) break;
           const batch = await stub.dumpVotesBatch(cursor, SHARD_DUMP_BATCH_SIZE);
           for (const item of batch.votes) {
+            if ((merged ? merged.size : out.length) >= maxVotes) break;
             if (!approvedSet.has(item.sid)) continue;
             if (merged) {
+              if (!includeParticipant(item.pid)) continue;
               merged.set(`${item.pid}\0${item.sid}`, {
                 pid: item.pid,
                 sid: item.sid,
@@ -1445,6 +2201,7 @@ export class Conversation extends DurableObject<Env> {
               } else {
                 pidKey = item.pid;
               }
+              if (!includeParticipant(pidKey)) continue;
               out.push({ pid: pidKey, sid: item.sid, value: item.value });
             }
           }
@@ -1868,9 +2625,16 @@ export class Conversation extends DurableObject<Env> {
       return { ok: true };
     };
 
+    // C-F6: Revalidate immediately after awaited getResults/publicStatements and BEFORE
+    // writing SYNTHESIS_AI_CLAIM_KEY or calling non-refundable NeuronCoordinator.reserve().
+    if (!stillCurrentJob()) {
+      return { ok: true };
+    }
+
     const claimRaw = this.getMeta(SYNTHESIS_AI_CLAIM_KEY);
     const claim = parseAiClaim(claimRaw);
     if (claim === "malformed") {
+      if (!stillCurrentJob()) return { ok: true };
       this.setMeta(SYNTHESIS_AI_CLAIM_KEY, JSON.stringify({ claimedAt: now, jobId }));
       return finishDeterministic();
     }
@@ -1889,8 +2653,13 @@ export class Conversation extends DurableObject<Env> {
       return finishDeterministic();
     }
 
+    // C-F6: Tie claim ownership strictly to the live jobId right before claiming.
+    if (!stillCurrentJob()) {
+      return { ok: true };
+    }
     this.setMeta(SYNTHESIS_AI_CLAIM_KEY, JSON.stringify({ claimedAt: now, jobId }));
 
+    const convId = this.getMeta("id");
     try {
       const response = await generateSensemaking({
         ai: this.env.AI,
@@ -1899,8 +2668,17 @@ export class Conversation extends DurableObject<Env> {
         backupModel: this.env.SENSEMAKING_FALLBACK_MODEL || this.env.TRANSLATION_FALLBACK_MODEL,
         reasoningEffort: this.env.SENSEMAKING_REASONING_EFFORT,
         reserveGlobal: async (neurons: number) => {
+          // C-F6: Revalidate live jobId & claim ownership BEFORE every non-refundable reserve().
+          if (!stillCurrentJob()) return false;
+          const liveClaim = parseAiClaim(this.getMeta(SYNTHESIS_AI_CLAIM_KEY));
+          if (liveClaim !== "absent" && liveClaim !== "malformed" && liveClaim.jobId && liveClaim.jobId !== jobId) {
+            return false;
+          }
           try {
-            return await coordinatorNs.getByName(NEURON_COORDINATOR_INSTANCE).reserve(neurons);
+            const coord = coordinatorNs.getByName(NEURON_COORDINATOR_INSTANCE) as unknown as {
+              reserve: (n: number, scopeKey?: string) => Promise<boolean>;
+            };
+            return await coord.reserve(neurons, convId ? `conv:${convId}` : undefined);
           } catch {
             return false;
           }
@@ -1943,18 +2721,18 @@ export class Conversation extends DurableObject<Env> {
   // ---- admin ----
 
   private async verifyAdmin(token: string): Promise<boolean> {
+    if (!this.isInitialized()) return false;
     const expected = this.getMeta("adminTokenHash");
     if (!expected || !token) return false;
+    const expectedBytes = hexToBytes(expected);
+    if (!expectedBytes || expectedBytes.byteLength !== 32) return false;
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
-    const actual = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-    if (actual.length !== expected.length) return false;
-    let diff = 0;
-    for (let i = 0; i < actual.length; i++) diff |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
-    return diff === 0;
+    return timingSafeBytesEqual(new Uint8Array(digest), expectedBytes);
   }
 
   /** 只讀 statements（計數欄反正規化，不掃 votes） */
   private listStatements(includeAll: boolean): StatementView[] {
+    if (!this.isInitialized()) return [];
     const where = includeAll ? "" : `WHERE status = 'approved'`;
     return this.sql()
       .exec(
@@ -2101,17 +2879,25 @@ export class Conversation extends DurableObject<Env> {
     const inflightKey = `${sid}:${lang}`;
     let pending = this.inflightTranslations.get(inflightKey);
     if (!pending) {
-      pending = this.runAiStatementTranslation(sid, originalText, originalLang, lang, now).finally(() => {
+      pending = this.runAiStatementTranslation(id, sid, originalText, originalLang, lang, now).finally(() => {
         this.inflightTranslations.delete(inflightKey);
       });
       this.inflightTranslations.set(inflightKey, pending);
     }
     const resolved = await pending;
+    // C-F5: Revalidate statement approval AFTER await (covering both AI and fallback paths) before returning.
+    const latest = this.sql()
+      .exec(`SELECT status, text FROM statements WHERE sid = ?`, sid)
+      .toArray()[0] as { status?: unknown; text?: unknown } | undefined;
+    if (!latest || String(latest.status) !== "approved") {
+      return { ok: false, error: "statement not found", status: 404 };
+    }
     const { fallback, ...result } = resolved;
     return { ok: true, result, ...(fallback ? { fallback: true } : {}) };
   }
 
   private async runAiStatementTranslation(
+    conversationId: string,
     sid: number,
     originalText: string,
     originalLang: CanonicalLocale,
@@ -2132,12 +2918,22 @@ export class Conversation extends DurableObject<Env> {
     const settings = this.settings();
     if (!this.env?.AI) return fallbackResult;
 
-    const translated = await translateSingleLocale(this.env, {
+    const translateInput = {
       text: originalText,
       originalLang,
       targetLang,
       topic: settings?.title,
-    });
+      conversationId,
+    };
+    const translated = await translateSingleLocale(this.env, translateInput);
+
+    // C-F5: Revalidate statement is still approved AFTER await before persisting to SQLite.
+    const latest = this.sql()
+      .exec(`SELECT status, text FROM statements WHERE sid = ?`, sid)
+      .toArray()[0] as { status?: unknown; text?: unknown } | undefined;
+    if (!latest || String(latest.status) !== "approved") {
+      return fallbackResult;
+    }
     if (!translated) return fallbackResult;
 
     this.sql().exec(
@@ -2184,7 +2980,12 @@ export class Conversation extends DurableObject<Env> {
     }
 
     const math = await this.getResults(null, now);
-    const synthesis = math ? dropUnreportableGroups(ready, math.result) : ready;
+    // C-F5: Revalidate synthesis generatedAt after awaiting getResults().
+    const afterMathReady = this.readReadySynthesis();
+    if (!afterMathReady || !isSynthesisPrivacyCurrent(afterMathReady) || afterMathReady.generatedAt !== ready.generatedAt) {
+      return { ok: false, error: "synthesis not ready", status: 404 };
+    }
+    const synthesis = math ? dropUnreportableGroups(afterMathReady, math.result) : afterMathReady;
 
     if ((synthesis.lang === "en" && lang === "en") || (synthesis.lang === "zh" && lang === "zh-TW")) {
       return {
@@ -2222,17 +3023,23 @@ export class Conversation extends DurableObject<Env> {
     const inflightKey = `${synthesis.generatedAt}:${lang}`;
     let pending = this.inflightSynthesisTranslations.get(inflightKey);
     if (!pending) {
-      pending = this.runAiSynthesisTranslation(synthesis, lang, settings.title, now).finally(() => {
+      pending = this.runAiSynthesisTranslation(id, synthesis, lang, settings.title, now).finally(() => {
         this.inflightSynthesisTranslations.delete(inflightKey);
       });
       this.inflightSynthesisTranslations.set(inflightKey, pending);
     }
     const resolved = await pending;
+    // C-F5: Revalidate synthesis generatedAt AFTER await (including fallback) before returning.
+    const latestReady = this.readReadySynthesis();
+    if (!latestReady || !isSynthesisPrivacyCurrent(latestReady) || latestReady.generatedAt !== synthesis.generatedAt) {
+      return { ok: false, error: "synthesis not ready", status: 404 };
+    }
     const { fallback, ...result } = resolved;
     return { ok: true, result, ...(fallback ? { fallback: true } : {}) };
   }
 
   private async runAiSynthesisTranslation(
+    conversationId: string,
     synthesis: SensemakingSynthesis,
     targetLang: CanonicalLocale,
     topic: string,
@@ -2247,11 +3054,19 @@ export class Conversation extends DurableObject<Env> {
 
     if (!this.env?.AI) return fallbackResult;
 
-    const translated = await translateSynthesisPayload(this.env, {
+    const synthTranslateInput = {
       synthesis,
       targetLang,
       topic,
-    });
+      conversationId,
+    };
+    const translated = await translateSynthesisPayload(this.env, synthTranslateInput);
+
+    // C-F5: Revalidate live synthesis generatedAt AFTER await before writing to SQLite.
+    const latestReady = this.readReadySynthesis();
+    if (!latestReady || !isSynthesisPrivacyCurrent(latestReady) || latestReady.generatedAt !== synthesis.generatedAt) {
+      return fallbackResult;
+    }
     if (!translated) return fallbackResult;
 
     this.sql().exec(
@@ -2316,48 +3131,92 @@ export class Conversation extends DurableObject<Env> {
   async listSidsForTranslationRefresh(
     token: string,
     requestedSids?: number[],
-    force = true,
+    force = false,
     trusted = false,
-  ): Promise<{ ok: true; sids: number[] } | { ok: false; error: string }> {
-    if (!trusted && !(await this.verifyAdmin(token))) return { ok: false, error: "unauthorized" };
+    now = Date.now(),
+  ): Promise<
+    | { ok: true; sids: number[] }
+    | { ok: false; error: string; code?: string; status?: number; retryAfter?: number }
+  > {
+    if (!this.isInitialized()) return { ok: false, error: "not found", status: 404 };
+    if (!trusted && !(await this.verifyAdmin(token))) return { ok: false, error: "unauthorized", status: 401 };
     const settings = this.settings();
-    if (!settings) return { ok: false, error: "not found" };
+    if (!settings) return { ok: false, error: "not found", status: 404 };
+
+    // C-F4: Reject invalid or empty `sids` filter arrays instead of falling back to a full refresh.
+    if (requestedSids !== undefined) {
+      if (
+        !Array.isArray(requestedSids) ||
+        requestedSids.length === 0 ||
+        requestedSids.length > MAX_APPROVED_STATEMENTS ||
+        !requestedSids.every((s) => typeof s === "number" && Number.isInteger(s) && s > 0)
+      ) {
+        return {
+          ok: false,
+          error: "sids must be a non-empty array of positive integers",
+          code: "invalid_sids",
+          status: 400,
+        };
+      }
+    }
+
+    // M-12: Per-poll cooldown (60s) on admin translation refresh.
+    const lastRefreshAt = Number(this.getMeta("lastTranslationRefreshAt") ?? "0");
+    if (lastRefreshAt > 0 && now - lastRefreshAt < TRANSLATION_REFRESH_COOLDOWN_MS) {
+      return {
+        ok: false,
+        error: "translation refresh cooldown active, please wait",
+        code: "rate_limited",
+        status: 429,
+        retryAfter: lastRefreshAt + TRANSLATION_REFRESH_COOLDOWN_MS,
+      };
+    }
 
     const approvedRows = this.sql()
       .exec(`SELECT sid, text, original_lang FROM statements WHERE status = 'approved' ORDER BY sid`)
       .toArray();
 
-    if (Array.isArray(requestedSids) && requestedSids.length > 0) {
-      const requestedSet = new Set(
-        requestedSids.filter((s) => typeof s === "number" && Number.isInteger(s) && s > 0),
-      );
-      const sids = approvedRows.map((r) => Number(r.sid)).filter((sid) => requestedSet.has(sid));
-      return { ok: true, sids };
-    }
-
-    const fallbackLang = this.getOriginalLang(settings);
-    const sids: number[] = [];
-    for (const row of approvedRows) {
-      const sid = Number(row.sid);
-      const text = sanitizeStatementInput(String(row.text));
-      const stmtOriginalLang =
-        canonicalizeLocale(typeof row.original_lang === "string" ? row.original_lang : null) ??
-        (inferSourceLanguage(text, "", [{ text }]) === "zh" ? "zh-TW" : fallbackLang);
-      const transRows = force
-        ? this.sql().exec(`SELECT lang FROM statement_translations WHERE sid = ? AND source = 'manual'`, sid).toArray()
-        : this.sql().exec(`SELECT lang FROM statement_translations WHERE sid = ?`, sid).toArray();
-      const existingSet = new Set<CanonicalLocale>();
-      for (const tr of transRows) {
-        const loc = canonicalizeLocale(String(tr.lang));
-        if (loc && loc !== stmtOriginalLang) {
-          existingSet.add(loc);
+    let sids: number[];
+    if (requestedSids !== undefined) {
+      const requestedSet = new Set(requestedSids);
+      sids = approvedRows.map((r) => Number(r.sid)).filter((sid) => requestedSet.has(sid));
+    } else {
+      const fallbackLang = this.getOriginalLang(settings);
+      sids = [];
+      for (const row of approvedRows) {
+        const sid = Number(row.sid);
+        const text = sanitizeStatementInput(String(row.text));
+        const stmtOriginalLang =
+          canonicalizeLocale(typeof row.original_lang === "string" ? row.original_lang : null) ??
+          (inferSourceLanguage(text, "", [{ text }]) === "zh" ? "zh-TW" : fallbackLang);
+        const transRows = force
+          ? this.sql().exec(`SELECT lang FROM statement_translations WHERE sid = ? AND source = 'manual'`, sid).toArray()
+          : this.sql().exec(`SELECT lang FROM statement_translations WHERE sid = ?`, sid).toArray();
+        const existingSet = new Set<CanonicalLocale>();
+        for (const tr of transRows) {
+          const loc = canonicalizeLocale(String(tr.lang));
+          if (loc && loc !== stmtOriginalLang) {
+            existingSet.add(loc);
+          }
+        }
+        if (existingSet.size < CANONICAL_LOCALES.length - 1) {
+          sids.push(sid);
         }
       }
-      if (existingSet.size < CANONICAL_LOCALES.length - 1) {
-        sids.push(sid);
-      }
     }
+
+    this.setMeta("lastTranslationRefreshAt", String(now));
     return { ok: true, sids };
+  }
+
+  async prepareTranslationRefresh(
+    token: string,
+    requestedSids?: number[],
+    force = false,
+    trusted = false,
+    now = Date.now(),
+  ): ReturnType<Conversation["listSidsForTranslationRefresh"]> {
+    return this.listSidsForTranslationRefresh(token, requestedSids, force, trusted, now);
   }
 
   /** Queue 消費者用：批次寫入 29 語系 AI 翻譯，保留既有人工作業翻譯不被覆蓋 */
@@ -2367,6 +3226,8 @@ export class Conversation extends DurableObject<Env> {
     source: string,
     now: number,
   ): Promise<{ ok: true; savedCount: number; langs: string[] }> {
+    if (!this.isInitialized()) return { ok: true, savedCount: 0, langs: [] };
+    this.migrate();
     const row = this.sql().exec(`SELECT status FROM statements WHERE sid = ?`, sid).toArray()[0] as
       | { status?: unknown }
       | undefined;
@@ -2415,96 +3276,167 @@ export class Conversation extends DurableObject<Env> {
     trusted = false,
   ): Promise<
     | { ok: true; availableLanguages: string[]; updatedStatements: number; langs: string[] }
-    | { ok: false; error: string }
+    | { ok: false; error: string; status?: number }
   > {
-    if (!trusted && !(await this.verifyAdmin(token))) return { ok: false, error: "unauthorized" };
+    if (!this.isInitialized()) return { ok: false, error: "not found", status: 404 };
+    if (!trusted && !(await this.verifyAdmin(token))) return { ok: false, error: "unauthorized", status: 401 };
     const settings = this.settings();
-    if (!settings) return { ok: false, error: "not found" };
+    if (!settings) return { ok: false, error: "not found", status: 404 };
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      return { ok: false, error: "invalid translations payload", status: 400 };
+    }
 
-    let updatedStatements = 0;
-    const touchedLangs = new Set<string>();
-    this.ctx.storage.transactionSync(() => {
-      if (input.titleTranslations && typeof input.titleTranslations === "object") {
-        const cur = this.parseTranslationRecord("titleTranslations");
-        for (const [k, v] of Object.entries(input.titleTranslations)) {
-          const loc = canonicalizeLocale(k);
-          const trimmed = typeof v === "string" ? v.trim().slice(0, 120) : "";
-          if (loc && trimmed) {
-            cur[loc] = trimmed;
-            touchedLangs.add(loc);
-          }
-        }
-        this.setMeta("titleTranslations", JSON.stringify(cur));
+    // M-10: Validate shapes, count items, and deduplicate canonical (sid, locale) pairs BEFORE transactionSync.
+    let rawItemCount = 0;
+    const titleUpdates = new Map<CanonicalLocale, string>();
+    if (input.titleTranslations !== undefined) {
+      if (!input.titleTranslations || typeof input.titleTranslations !== "object" || Array.isArray(input.titleTranslations)) {
+        return { ok: false, error: "invalid titleTranslations", status: 400 };
       }
-
-      if (input.descriptionTranslations && typeof input.descriptionTranslations === "object") {
-        const cur = this.parseTranslationRecord("descriptionTranslations");
-        for (const [k, v] of Object.entries(input.descriptionTranslations)) {
-          const loc = canonicalizeLocale(k);
-          const trimmed = typeof v === "string" ? v.trim().slice(0, 2000) : "";
-          if (loc && trimmed) {
-            cur[loc] = trimmed;
-            touchedLangs.add(loc);
-          }
-        }
-        this.setMeta("descriptionTranslations", JSON.stringify(cur));
+      const entries = Object.entries(input.titleTranslations);
+      rawItemCount += entries.length;
+      if (rawItemCount > MAX_UPSERT_TRANSLATION_ITEMS) {
+        return { ok: false, error: `too many translation items (max ${MAX_UPSERT_TRANSLATION_ITEMS})`, status: 400 };
       }
+      for (const [k, v] of entries) {
+        const loc = canonicalizeLocale(k);
+        const trimmed = typeof v === "string" ? clampUtf16Clean(v, 120) : "";
+        if (loc && trimmed) titleUpdates.set(loc, trimmed);
+      }
+    }
 
-      const validSids = new Set(
-        this.sql()
-          .exec(`SELECT sid FROM statements`)
-          .toArray()
-          .map((r) => Number(r.sid)),
-      );
+    const descriptionUpdates = new Map<CanonicalLocale, string>();
+    if (input.descriptionTranslations !== undefined) {
+      if (
+        !input.descriptionTranslations ||
+        typeof input.descriptionTranslations !== "object" ||
+        Array.isArray(input.descriptionTranslations)
+      ) {
+        return { ok: false, error: "invalid descriptionTranslations", status: 400 };
+      }
+      const entries = Object.entries(input.descriptionTranslations);
+      rawItemCount += entries.length;
+      if (rawItemCount > MAX_UPSERT_TRANSLATION_ITEMS) {
+        return { ok: false, error: `too many translation items (max ${MAX_UPSERT_TRANSLATION_ITEMS})`, status: 400 };
+      }
+      for (const [k, v] of entries) {
+        const loc = canonicalizeLocale(k);
+        const trimmed = typeof v === "string" ? clampUtf16Clean(v, 2000) : "";
+        if (loc && trimmed) descriptionUpdates.set(loc, trimmed);
+      }
+    }
 
-      const upsertStmt = (sid: number, rawLang: string, rawText: string) => {
-        if (!validSids.has(sid)) return;
-        const loc = canonicalizeLocale(rawLang);
-        const trimmed = clampUtf16Clean(sanitizeStatementInput(rawText), MAX_STATEMENT_LENGTH);
-        if (!loc || !trimmed) return;
-        this.sql().exec(
-          `INSERT INTO statement_translations (sid, lang, text, source, updated_at)
-           VALUES (?, ?, ?, 'manual', ?)
-           ON CONFLICT(sid, lang) DO UPDATE SET text = excluded.text, source = 'manual', updated_at = excluded.updated_at`,
-          sid,
-          loc,
-          trimmed,
-          now,
-        );
-        touchedLangs.add(loc);
-        updatedStatements++;
-      };
+    const validSids = new Set(
+      this.sql()
+        .exec(`SELECT sid FROM statements`)
+        .toArray()
+        .map((r) => Number(r.sid)),
+    );
+    const dedupedStmts = new Map<string, { sid: number; lang: CanonicalLocale; text: string }>();
 
+    const queueStmt = (sid: number, rawLang: string, rawText: string) => {
+      if (!validSids.has(sid)) return;
+      const loc = canonicalizeLocale(rawLang);
+      const trimmed = clampUtf16Clean(sanitizeStatementInput(rawText), MAX_STATEMENT_LENGTH);
+      if (!loc || !trimmed) return;
+      dedupedStmts.set(`${sid}:${loc}`, { sid, lang: loc, text: trimmed });
+    };
+
+    if (input.statementTranslations !== undefined) {
       if (Array.isArray(input.statementTranslations)) {
+        rawItemCount += input.statementTranslations.length;
+        if (rawItemCount > MAX_UPSERT_TRANSLATION_ITEMS) {
+          return { ok: false, error: `too many translation items (max ${MAX_UPSERT_TRANSLATION_ITEMS})`, status: 400 };
+        }
         for (const item of input.statementTranslations) {
-          if (item && typeof item.sid === "number" && typeof item.lang === "string" && typeof item.text === "string") {
-            upsertStmt(item.sid, item.lang, item.text);
+          if (
+            item &&
+            typeof item === "object" &&
+            !Array.isArray(item) &&
+            typeof item.sid === "number" &&
+            Number.isInteger(item.sid) &&
+            item.sid > 0 &&
+            typeof item.lang === "string" &&
+            typeof item.text === "string"
+          ) {
+            queueStmt(item.sid, item.lang, item.text);
           }
         }
       } else if (input.statementTranslations && typeof input.statementTranslations === "object") {
         for (const [langKey, sidMap] of Object.entries(input.statementTranslations)) {
-          if (!sidMap || typeof sidMap !== "object") continue;
-          for (const [sidKey, txt] of Object.entries(sidMap)) {
+          if (!sidMap || typeof sidMap !== "object" || Array.isArray(sidMap)) continue;
+          const sidEntries = Object.entries(sidMap);
+          rawItemCount += sidEntries.length;
+          if (rawItemCount > MAX_UPSERT_TRANSLATION_ITEMS) {
+            return { ok: false, error: `too many translation items (max ${MAX_UPSERT_TRANSLATION_ITEMS})`, status: 400 };
+          }
+          for (const [sidKey, txt] of sidEntries) {
             const sid = Number(sidKey);
             if (Number.isInteger(sid) && sid > 0 && typeof txt === "string") {
-              upsertStmt(sid, langKey, txt);
+              queueStmt(sid, langKey, txt);
             }
           }
         }
+      } else {
+        return { ok: false, error: "invalid statementTranslations", status: 400 };
+      }
+    }
+
+    if (input.seedTranslations !== undefined) {
+      if (!input.seedTranslations || typeof input.seedTranslations !== "object" || Array.isArray(input.seedTranslations)) {
+        return { ok: false, error: "invalid seedTranslations", status: 400 };
+      }
+      const seedSids = this.sql()
+        .exec(`SELECT sid FROM statements WHERE is_seed = 1 ORDER BY sid`)
+        .toArray()
+        .map((r) => Number(r.sid));
+      for (const [langKey, arr] of Object.entries(input.seedTranslations)) {
+        if (!Array.isArray(arr)) continue;
+        rawItemCount += arr.length;
+        if (rawItemCount > MAX_UPSERT_TRANSLATION_ITEMS) {
+          return { ok: false, error: `too many translation items (max ${MAX_UPSERT_TRANSLATION_ITEMS})`, status: 400 };
+        }
+        for (let i = 0; i < Math.min(seedSids.length, arr.length); i++) {
+          const txt = arr[i];
+          if (typeof txt === "string") queueStmt(seedSids[i]!, langKey, txt);
+        }
+      }
+    }
+
+    this.migrate();
+    let updatedStatements = 0;
+    const touchedLangs = new Set<string>();
+    this.ctx.storage.transactionSync(() => {
+      if (input.titleTranslations !== undefined && titleUpdates.size > 0) {
+        const cur = this.parseTranslationRecord("titleTranslations");
+        for (const [loc, val] of titleUpdates) {
+          cur[loc] = val;
+          touchedLangs.add(loc);
+        }
+        this.setMeta("titleTranslations", JSON.stringify(cur));
       }
 
-      if (input.seedTranslations && typeof input.seedTranslations === "object") {
-        const seedSids = this.sql()
-          .exec(`SELECT sid FROM statements WHERE is_seed = 1 ORDER BY sid`)
-          .toArray()
-          .map((r) => Number(r.sid));
-        for (const [langKey, arr] of Object.entries(input.seedTranslations)) {
-          if (!Array.isArray(arr)) continue;
-          for (let i = 0; i < Math.min(seedSids.length, arr.length); i++) {
-            const txt = arr[i];
-            if (typeof txt === "string") upsertStmt(seedSids[i]!, langKey, txt);
-          }
+      if (input.descriptionTranslations !== undefined && descriptionUpdates.size > 0) {
+        const cur = this.parseTranslationRecord("descriptionTranslations");
+        for (const [loc, val] of descriptionUpdates) {
+          cur[loc] = val;
+          touchedLangs.add(loc);
         }
+        this.setMeta("descriptionTranslations", JSON.stringify(cur));
+      }
+
+      for (const entry of dedupedStmts.values()) {
+        this.sql().exec(
+          `INSERT INTO statement_translations (sid, lang, text, source, updated_at)
+           VALUES (?, ?, ?, 'manual', ?)
+           ON CONFLICT(sid, lang) DO UPDATE SET text = excluded.text, source = 'manual', updated_at = excluded.updated_at`,
+          entry.sid,
+          entry.lang,
+          entry.text,
+          now,
+        );
+        touchedLangs.add(entry.lang);
+        updatedStatements++;
       }
     });
 
@@ -2554,20 +3486,103 @@ export class Conversation extends DurableObject<Env> {
     };
   }
 
+  private mapStatementRow(r: Record<string, SqlStorageValue>): StatementView {
+    return {
+      sid: Number(r.sid),
+      text: sanitizeStatementInput(String(r.text)),
+      status: String(r.status),
+      isSeed: Number(r.is_seed) === 1,
+      agrees: Number(r.agrees),
+      disagrees: Number(r.disagrees),
+      passes: Number(r.passes),
+      createdAt: Number(r.created_at),
+      ...(typeof r.moderation_note === "string" && r.moderation_note
+        ? { moderationNote: r.moderation_note }
+        : {}),
+    };
+  }
+
   async adminOverview(
     token: string,
     trusted = false,
-  ): Promise<{ settings: ConversationSettings; statements: StatementView[]; stats: AdminStats } | { error: string }> {
+    options?: AdminOverviewOptions,
+  ): Promise<
+    | {
+        settings: ConversationSettings;
+        statements: StatementView[];
+        stats: AdminStats;
+        rejectedPagination: RejectedPagination;
+      }
+    | { error: string }
+  > {
+    if (!this.isInitialized()) return { error: "not found" };
     if (!trusted && !(await this.verifyAdmin(token))) return { error: "unauthorized" };
     const settings = this.settings();
     if (!settings) return { error: "not found" };
+
+    // C-F1: Bound and paginate rejected statements so admin overview stays O(1)-bounded.
+    const rejectedLimit =
+      typeof options?.rejectedLimit === "number" && Number.isFinite(options.rejectedLimit)
+        ? Math.max(1, Math.min(MAX_REJECTED_STATEMENTS, Math.floor(options.rejectedLimit)))
+        : MAX_REJECTED_STATEMENTS;
+    const beforeSid =
+      typeof options?.rejectedBeforeSid === "number" &&
+      Number.isInteger(options.rejectedBeforeSid) &&
+      options.rejectedBeforeSid > 0
+        ? options.rejectedBeforeSid
+        : null;
+
+    const activeRows = this.sql()
+      .exec(
+        `SELECT sid, text, status, is_seed, created_at, agrees, disagrees, passes, moderation_note
+         FROM statements
+         WHERE status IN ('approved', 'pending')
+         ORDER BY sid`,
+      )
+      .toArray()
+      .map((r) => this.mapStatementRow(r));
+
+    const rejectedQueryRows = (
+      beforeSid !== null
+        ? this.sql().exec(
+            `SELECT sid, text, status, is_seed, created_at, agrees, disagrees, passes, moderation_note
+             FROM statements
+             WHERE status = 'rejected' AND sid < ?
+             ORDER BY sid DESC
+             LIMIT ?`,
+            beforeSid,
+            rejectedLimit + 1,
+          )
+        : this.sql().exec(
+            `SELECT sid, text, status, is_seed, created_at, agrees, disagrees, passes, moderation_note
+             FROM statements
+             WHERE status = 'rejected'
+             ORDER BY sid DESC
+             LIMIT ?`,
+            rejectedLimit + 1,
+          )
+    ).toArray();
+
+    const hasMore = rejectedQueryRows.length > rejectedLimit;
+    const pageRejected = rejectedQueryRows.slice(0, rejectedLimit).map((r) => this.mapStatementRow(r));
+    const nextBeforeSid =
+      hasMore && pageRejected.length > 0 ? pageRejected[pageRejected.length - 1]!.sid : null;
+
+    const combined = [...activeRows, ...pageRejected].sort((a, b) => a.sid - b.sid);
+
     return {
       settings: {
         ...settings,
         aiModeration: normalizeAiModerationMode(settings.aiModeration) ?? "off",
       },
-      statements: this.listStatements(true),
+      statements: combined,
       stats: this.computeAdminStats(),
+      rejectedPagination: {
+        limit: rejectedLimit,
+        hasMore,
+        nextBeforeSid,
+        retainedCap: MAX_REJECTED_STATEMENTS,
+      },
     };
   }
 
@@ -2584,13 +3599,26 @@ export class Conversation extends DurableObject<Env> {
     sid: number,
     action: "approve" | "reject",
     trusted = false,
-  ): Promise<{ ok: true; langs?: string[]; translatedLangs?: string[] } | { ok: false; error: string }> {
+  ): Promise<
+    | {
+        ok: true;
+        langs?: string[];
+        translatedLangs?: string[];
+        translatedPairs?: Array<{ sid: number; lang: string }>;
+        synthesisRev?: number | null;
+      }
+    | { ok: false; error: string }
+  > {
+    if (!this.isInitialized()) return { ok: false, error: "not found" };
     if (!trusted && !(await this.verifyAdmin(token))) return { ok: false, error: "unauthorized" };
     const settings = this.settings();
     if (!settings) return { ok: false, error: "not found" };
-    const rows = this.sql().exec(`SELECT status FROM statements WHERE sid = ?`, sid).toArray();
+    const rows = this.sql().exec(`SELECT status, original_lang FROM statements WHERE sid = ?`, sid).toArray();
     if (rows.length === 0) return { ok: false, error: "not found" };
-    const prevStatus = (rows[0] as { status: string }).status;
+    const prevStatus = String(rows[0]!.status);
+    const stmtOrigLang =
+      canonicalizeLocale(typeof rows[0]!.original_lang === "string" ? rows[0]!.original_lang : null) ??
+      this.getOriginalLang(settings);
     const status = action === "approve" ? "approved" : "rejected";
     if (prevStatus === status) return { ok: true };
     if (status === "approved") {
@@ -2601,21 +3629,41 @@ export class Conversation extends DurableObject<Env> {
         return { ok: false, error: "approved statement limit reached" };
       }
     }
+    this.migrate();
     const now = Date.now();
+    const prevSynthesisRev = this.readReadySynthesis()?.generatedAt ?? null;
+    const translatedLangsBefore = this.sql()
+      .exec(`SELECT lang FROM statement_translations WHERE sid = ?`, sid)
+      .toArray()
+      .map((r) => String(r.lang));
+    const pairLangs = [...new Set<string>([stmtOrigLang, ...translatedLangsBefore])];
+
+    let bumpedCloseGen: number | null = null;
     this.ctx.storage.transactionSync(() => {
       this.sql().exec(`UPDATE statements SET status = ? WHERE sid = ?`, status, sid);
+      if (status === "rejected") {
+        // C-F1: Bound rejected retention.
+        this.pruneRejectedStatements();
+        // M-23: Invalidate cross-isolate hot metadata snapshots on rejection.
+        bumpedCloseGen = this.bumpCloseGeneration();
+      }
       this.markDirty(now, true);
       // 審核狀態變更會立即影響 publicStatements()，但舊綜整的 prose / citations 仍可能引用已撤銷內容：
       // 不應走 24 小時 stale 快取，直接失效並讓下次 GET 依當前公開結果重建（確定性或重送）。
       this.clearSynthesisForModeration();
     });
+    if (bumpedCloseGen !== null) {
+      await this.pushCloseGenerationToShards(bumpedCloseGen);
+    }
     await this.scheduleMathAlarmIfNeeded(now);
     const langs = this.getAvailableLanguages(this.getOriginalLang(settings));
-    const translatedLangs = this.sql()
-      .exec(`SELECT lang FROM statement_translations WHERE sid = ?`, sid)
-      .toArray()
-      .map((r) => String(r.lang));
-    return { ok: true, langs, translatedLangs };
+    return {
+      ok: true,
+      langs,
+      translatedLangs: pairLangs,
+      translatedPairs: pairLangs.map((lang) => ({ sid, lang })),
+      synthesisRev: prevSynthesisRev,
+    };
   }
 
   async bulkModerateStatements(
@@ -2623,19 +3671,42 @@ export class Conversation extends DurableObject<Env> {
     actions: Array<{ sid: number; action: "approve" | "reject" }>,
     trusted = false,
   ): Promise<
-    | { ok: true; updated: number; skipped: number; langs: string[]; approvedSids: number[] }
+    | {
+        ok: true;
+        updated: number;
+        skipped: number;
+        langs: string[];
+        approvedSids: number[];
+        translatedPairs?: Array<{ sid: number; lang: string }>;
+        synthesisRev?: number | null;
+      }
     | { ok: false; error: string }
   > {
+    if (!this.isInitialized()) return { ok: false, error: "not found" };
     if (!trusted && !(await this.verifyAdmin(token))) return { ok: false, error: "unauthorized" };
     const settings = this.settings();
     if (!settings) return { ok: false, error: "not found" };
     if (!Array.isArray(actions)) return { ok: false, error: "actions array required" };
 
+    this.migrate();
     const now = Date.now();
+    const prevSynthesisRev = this.readReadySynthesis()?.generatedAt ?? null;
+    const defaultOrigLang = this.getOriginalLang(settings);
     let updated = 0;
     let skipped = 0;
+    let rejectedAny = false;
     const approvedSids: number[] = [];
+    const translatedPairs: Array<{ sid: number; lang: string }> = [];
+    const seenPairs = new Set<string>();
+    const addPair = (sid: number, lang: string) => {
+      const key = `${sid}:${lang}`;
+      if (!seenPairs.has(key)) {
+        seenPairs.add(key);
+        translatedPairs.push({ sid, lang });
+      }
+    };
 
+    let bumpedCloseGen: number | null = null;
     this.ctx.storage.transactionSync(() => {
       let approvedCount = Number(
         this.sql().exec(`SELECT COUNT(*) AS n FROM statements WHERE status = 'approved'`).one().n,
@@ -2649,12 +3720,17 @@ export class Conversation extends DurableObject<Env> {
           skipped++;
           continue;
         }
-        const rows = this.sql().exec(`SELECT status FROM statements WHERE sid = ?`, item.sid).toArray();
+        const rows = this.sql()
+          .exec(`SELECT status, original_lang FROM statements WHERE sid = ?`, item.sid)
+          .toArray();
         if (rows.length === 0) {
           skipped++;
           continue;
         }
         const prevStatus = String(rows[0]!.status);
+        const stmtOrigLang =
+          canonicalizeLocale(typeof rows[0]!.original_lang === "string" ? rows[0]!.original_lang : null) ??
+          defaultOrigLang;
         const nextStatus = item.action === "approve" ? "approved" : "rejected";
         if (prevStatus === nextStatus) continue;
         if (nextStatus === "approved") {
@@ -2664,11 +3740,23 @@ export class Conversation extends DurableObject<Env> {
           }
           approvedCount++;
           approvedSids.push(item.sid);
-        } else if (prevStatus === "approved") {
-          approvedCount = Math.max(0, approvedCount - 1);
+        } else {
+          rejectedAny = true;
+          if (prevStatus === "approved") {
+            approvedCount = Math.max(0, approvedCount - 1);
+          }
         }
+        addPair(item.sid, stmtOrigLang);
+        const trLangs = this.sql()
+          .exec(`SELECT lang FROM statement_translations WHERE sid = ?`, item.sid)
+          .toArray();
+        for (const tr of trLangs) addPair(item.sid, String(tr.lang));
         this.sql().exec(`UPDATE statements SET status = ? WHERE sid = ?`, nextStatus, item.sid);
         updated++;
+      }
+      if (rejectedAny) {
+        this.pruneRejectedStatements();
+        bumpedCloseGen = this.bumpCloseGeneration();
       }
       if (updated > 0) {
         this.markDirty(now, true);
@@ -2676,11 +3764,22 @@ export class Conversation extends DurableObject<Env> {
       }
     });
 
+    if (bumpedCloseGen !== null) {
+      await this.pushCloseGenerationToShards(bumpedCloseGen);
+    }
     if (updated > 0) {
       await this.scheduleMathAlarmIfNeeded(now);
     }
-    const langs = this.getAvailableLanguages(this.getOriginalLang(settings));
-    return { ok: true, updated, skipped, langs, approvedSids };
+    const langs = this.getAvailableLanguages(defaultOrigLang);
+    return {
+      ok: true,
+      updated,
+      skipped,
+      langs,
+      approvedSids,
+      translatedPairs,
+      synthesisRev: prevSynthesisRev,
+    };
   }
 
   async addSeedStatement(
@@ -2688,7 +3787,8 @@ export class Conversation extends DurableObject<Env> {
     text: string,
     now: number,
     trusted = false,
-  ): Promise<{ ok: true; sid?: number; langs?: string[] } | { ok: false; error: string }> {
+  ): Promise<{ ok: true; sid?: number; langs?: string[]; synthesisRev?: number | null } | { ok: false; error: string }> {
+    if (!this.isInitialized()) return { ok: false, error: "not found" };
     if (!trusted && !(await this.verifyAdmin(token))) return { ok: false, error: "unauthorized" };
     const settings = this.settings();
     if (!settings) return { ok: false, error: "not found" };
@@ -2702,6 +3802,8 @@ export class Conversation extends DurableObject<Env> {
     if (approvedCount >= MAX_APPROVED_STATEMENTS) {
       return { ok: false, error: "approved statement limit reached" };
     }
+    this.migrate();
+    const prevSynthesisRev = this.readReadySynthesis()?.generatedAt ?? null;
     const stmtLang =
       inferSourceLanguage(trimmed, "", [{ text: trimmed }]) === "zh"
         ? "zh-TW"
@@ -2724,7 +3826,7 @@ export class Conversation extends DurableObject<Env> {
     });
     await this.scheduleMathAlarmIfNeeded(now);
     const langs = this.getAvailableLanguages(this.getOriginalLang(settings));
-    return { ok: true, sid: insertedSid, langs };
+    return { ok: true, sid: insertedSid, langs, synthesisRev: prevSynthesisRev };
   }
 
   async forceSynthesisRefresh(
@@ -2732,20 +3834,44 @@ export class Conversation extends DurableObject<Env> {
     conversationId: string,
     now: number,
     trusted = false,
-  ): Promise<(CheckSynthesisResult & { ok: true }) | { ok: false; error: string }> {
-    if (!trusted && !(await this.verifyAdmin(token))) return { ok: false, error: "unauthorized" };
-    if (!this.settings()) return { ok: false, error: "not found" };
+  ): Promise<
+    | (CheckSynthesisResult & { ok: true; synthesisRev?: number | null })
+    | { ok: false; error: string; code?: string; status?: number; retryAfter?: number }
+  > {
+    if (!this.isInitialized()) return { ok: false, error: "not found", status: 404 };
+    if (!trusted && !(await this.verifyAdmin(token))) return { ok: false, error: "unauthorized", status: 401 };
+    if (!this.settings()) return { ok: false, error: "not found", status: 404 };
+
+    // M-12: Enforce per-poll 5-minute cooldown on forced synthesis refresh.
+    const lastRefreshAt = Number(this.getMeta("lastSynthesisForceRefreshAt") ?? "0");
+    if (lastRefreshAt > 0 && now - lastRefreshAt < SYNTHESIS_FORCE_REFRESH_COOLDOWN_MS) {
+      return {
+        ok: false,
+        error: "synthesis refresh cooldown active, please wait",
+        code: "rate_limited",
+        status: 429,
+        retryAfter: lastRefreshAt + SYNTHESIS_FORCE_REFRESH_COOLDOWN_MS,
+      };
+    }
+
+    const prevSynthesisRev = this.readReadySynthesis()?.generatedAt ?? null;
+    this.setMeta("lastSynthesisForceRefreshAt", String(now));
     this.setMeta(SYNTHESIS_AI_CLAIM_KEY, "");
     this.clearSynthesisForModeration();
     const res = await this.checkOrStartSynthesis(conversationId, now);
-    return { ok: true, ...res };
+    return { ok: true, ...res, synthesisRev: prevSynthesisRev };
   }
 
   async updateSettings(
     token: string,
     patch: Partial<ConversationSettings>,
     trusted = false,
-  ): Promise<{ ok: true; settings: ConversationSettings } | { ok: false; error: string }> {
+    now = Date.now(),
+  ): Promise<
+    | { ok: true; settings: ConversationSettings; synthesisRev?: number | null }
+    | { ok: false; error: string }
+  > {
+    if (!this.isInitialized()) return { ok: false, error: "not found" };
     if (!trusted && !(await this.verifyAdmin(token))) return { ok: false, error: "unauthorized" };
     const current = this.settings();
     if (!current) return { ok: false, error: "not found" };
@@ -2764,7 +3890,34 @@ export class Conversation extends DurableObject<Env> {
         "off",
       altUrl: typeof patch.altUrl === "string" ? sanitizeAltUrl(patch.altUrl) : current.altUrl,
     };
+
+    const prevSynthesisRev =
+      next.title !== current.title || next.description !== current.description
+        ? (this.readReadySynthesis()?.generatedAt ?? null)
+        : null;
+
+    let closeGenToPush: { gen: number; closed: boolean } | null = null;
+    let exportGenToPush: { gen: number; openData: boolean } | null = null;
+
     this.setMeta("settings", JSON.stringify(next));
+    // M-58: Increment settingsRevision on every settings update so mid-flight submissions detect policy drift.
+    this.bumpSettingsRevision();
+
+    // M-23: Increment monotonic closeGeneration whenever status changes (open <-> closed).
+    if (next.status !== current.status) {
+      const gen = this.bumpCloseGeneration();
+      closeGenToPush = { gen, closed: next.status === "closed" };
+    }
+
+    // M-15 & C-F7: Track openDataEnabledAt and increment exportPolicyGen whenever openData toggles.
+    if (next.openData !== current.openData) {
+      const gen = this.bumpExportPolicyGen();
+      if (next.openData) {
+        this.setMeta("openDataEnabledAt", String(now));
+      }
+      exportGenToPush = { gen, openData: next.openData };
+    }
+
     // 只有影響綜整內容的欄位（標題、說明）實際變更才失效綜整；
     // openData / status / allowSubmissions 等營運開關不得清掉有效報告（24h claim 仍在，清掉只會換成統計摘要）
     if (next.title !== current.title || next.description !== current.description) {
@@ -2775,22 +3928,114 @@ export class Conversation extends DurableObject<Env> {
       this.setMeta(SYNTHESIS_ENQUEUED_REVISION_KEY, "");
       this.sql().exec(`DELETE FROM synthesis_translations`);
     }
+
+    if (closeGenToPush) {
+      await this.pushCloseGenerationToShards(closeGenToPush.gen, closeGenToPush.closed);
+    }
+    if (exportGenToPush) {
+      await this.pushExportPolicyToShards(exportGenToPush.gen, exportGenToPush.openData);
+    }
     await this.syncRegistry(true);
-    return { ok: true, settings: next };
+    return { ok: true, settings: next, ...(prevSynthesisRev !== null ? { synthesisRev: prevSynthesisRev } : {}) };
   }
+
+  /**
+   * M-35: Global-admin takedown RPC — closes the poll, disables openData & submissions,
+   * invalidates shards & synthesis, syncs registry, and delists it from the directory.
+   */
+  async takedownConversation(
+    reason: string,
+    now: number,
+  ): Promise<{ ok: true; delisted: boolean; synthesisRev?: number | null } | { ok: false; error: string }> {
+    if (!this.isInitialized()) return { ok: false, error: "not found" };
+    const id = this.getMeta("id");
+    const current = this.settings();
+    if (!id || !current) return { ok: false, error: "not found" };
+
+    this.migrate();
+    const cleanReason = String(reason ?? "").trim().slice(0, 300);
+    const prevSynthesisRev = this.readReadySynthesis()?.generatedAt ?? null;
+    let newCloseGen = 0;
+    let newExportGen = 0;
+
+    this.ctx.storage.transactionSync(() => {
+      const next: ConversationSettings = {
+        ...current,
+        status: "closed",
+        openData: false,
+        allowSubmissions: false,
+      };
+      this.setMeta("settings", JSON.stringify(next));
+      this.bumpSettingsRevision();
+      newCloseGen = this.bumpCloseGeneration();
+      newExportGen = this.bumpExportPolicyGen();
+      this.setMeta("takedownReason", cleanReason);
+      this.setMeta("takenDownAt", String(now));
+      this.clearSynthesisForModeration();
+    });
+
+    await this.pushCloseGenerationToShards(newCloseGen, true);
+    await this.pushExportPolicyToShards(newExportGen, false);
+    await this.syncRegistry(true);
+
+    let delisted = false;
+    if (this.env?.CONVERSATION) {
+      try {
+        const registry = this.env.CONVERSATION.getByName(REGISTRY_OBJECT_NAME);
+        const listed = await registry.setConversationListing(id, true, cleanReason || "takedown", now);
+        delisted = listed.ok && listed.delisted;
+        this.setMeta("delist_sync_pending", "");
+      } catch (err) {
+        console.warn("takedown registry delist failed, scheduling alarm retry:", err);
+        this.setMeta("delist_sync_pending", "1");
+        await this.scheduleRegistryRetryAlarm(now);
+      }
+    }
+    return { ok: true, delisted, synthesisRev: prevSynthesisRev };
+  }
+
+  /**
+   * M-38: Rotate a conversation's admin token hash (requires valid current token or trusted global admin).
+   */
+  async rotateAdminToken(
+    currentToken: string,
+    newTokenHash: string,
+    now: number,
+    trusted = false,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (!this.isInitialized()) return { ok: false, error: "not found" };
+    if (!trusted && !(await this.verifyAdmin(currentToken))) return { ok: false, error: "unauthorized" };
+    if (!this.settings()) return { ok: false, error: "not found" };
+    if (typeof newTokenHash !== "string" || !/^[0-9a-f]{64}$/.test(newTokenHash)) {
+      return { ok: false, error: "invalid new token hash" };
+    }
+    this.setMeta("adminTokenHash", newTokenHash);
+    this.setMeta("adminTokenRotatedAt", String(now));
+    return { ok: true };
+  }
+
   // ---- data export ----
 
-  private async canExport(token: string | null, trusted = false): Promise<boolean> {
-    if (trusted) return true;
+  private async resolveExportAuth(
+    token: string | null,
+    trusted = false,
+  ): Promise<{ allowed: true; isAdmin: boolean } | { allowed: false }> {
+    if (!this.isInitialized()) return { allowed: false };
     const settings = this.settings();
-    if (!settings) return false;
-    if (settings.openData) return true;
-    return token !== null && (await this.verifyAdmin(token));
+    if (!settings) return { allowed: false };
+    if (trusted) return { allowed: true, isAdmin: true };
+    if (token !== null && (await this.verifyAdmin(token))) {
+      return { allowed: true, isAdmin: true };
+    }
+    if (settings.openData) return { allowed: true, isAdmin: false };
+    return { allowed: false };
   }
 
   async exportStatementsCsv(token: string | null, trusted = false): Promise<string | null> {
-    if (!(await this.canExport(token, trusted))) return null;
-    const rows = this.listStatements(true);
+    const auth = await this.resolveExportAuth(token, trusted);
+    if (!auth.allowed) return null;
+    // M-14: Public openData CSVs only export approved statements; authenticated admins still see all statuses.
+    const rows = this.listStatements(auth.isAdmin);
     const header = "statement_id,text,status,is_seed,agrees,disagrees,passes,created_at";
     const lines = rows.map((r) =>
       [r.sid, csvEscape(r.text), r.status, r.isSeed ? 1 : 0, r.agrees, r.disagrees, r.passes, new Date(r.createdAt).toISOString()].join(","),
@@ -2801,14 +4046,17 @@ export class Conversation extends DurableObject<Env> {
   /**
    * pol.is 相容的 comments.csv（issue #1，供 Sensemaker 等工具直接讀取）。
    * author-id 用參與者加入順序流水號（同 votes.csv 的 p1、p2⋯ 去掉前綴），種子意見（主持人建立）為 0；
-   * 含全部審核狀態，以 moderated 欄區分（1 / 0 / -1），與 statements.csv 一致。
+   * M-14: 公開 openData 匯出僅含已核准意見（moderated = 1）；持有效管理金鑰者仍可取得全部審核狀態。
    */
   async exportCommentsCsv(token: string | null, trusted = false): Promise<string | null> {
-    if (!(await this.canExport(token, trusted))) return null;
+    const auth = await this.resolveExportAuth(token, trusted);
+    if (!auth.allowed) return null;
+    const where = auth.isAdmin ? "" : `WHERE s.status = 'approved'`;
     const rows = this.sql()
       .exec(
         `SELECT s.sid, s.text, s.status, s.created_at, s.agrees, s.disagrees, COALESCE(p.seq, 0) AS author
          FROM statements s LEFT JOIN participants p ON p.pid = s.submitter_pid
+         ${where}
          ORDER BY s.sid`,
       )
       .toArray()
@@ -2826,7 +4074,8 @@ export class Conversation extends DurableObject<Env> {
 
   /** Talk to the City 匯入格式（id,interview,comment）。只含已核准意見；interview 與 votes.csv 同一套 pN 匿名代號，種子為 host。 */
   async exportTttcCsv(token: string | null, trusted = false): Promise<string | null> {
-    if (!(await this.canExport(token, trusted))) return null;
+    const auth = await this.resolveExportAuth(token, trusted);
+    if (!auth.allowed) return null;
     const rows = this.sql()
       .exec(
         `SELECT s.sid, s.text, s.is_seed, COALESCE(p.seq, 0) AS author
@@ -2841,49 +4090,108 @@ export class Conversation extends DurableObject<Env> {
   async prepareVotesExport(
     token: string | null,
     trusted = false,
-  ): Promise<{ ok: true; shardCount: number; activeShardIds: number[]; hasLocalVotes: boolean } | null> {
-    if (!(await this.canExport(token, trusted))) return null;
+  ): Promise<PrepareVotesExportResult | null> {
+    const auth = await this.resolveExportAuth(token, trusted);
+    if (!auth.allowed) return null;
     const activeShardIds = this.sql()
       .exec(`SELECT DISTINCT shard_id FROM shard_totals ORDER BY shard_id`)
       .toArray()
       .map((r) => Number(r.shard_id));
     const hasLocalVotes = Number(this.sql().exec(`SELECT COUNT(*) AS n FROM votes LIMIT 1`).one().n) > 0;
+
+    // M-15: If poll started private and later enabled openData, public exports only include votes updated at/after openDataEnabledAt.
+    let openDataEnabledAt: number | null = null;
+    if (!auth.isAdmin && this.getMeta("openDataInitiallyEnabled") !== "1") {
+      const rawEnabledAt = this.getMeta("openDataEnabledAt");
+      if (rawEnabledAt) {
+        const parsed = Number(rawEnabledAt);
+        if (Number.isFinite(parsed) && parsed > 0) openDataEnabledAt = parsed;
+      }
+    }
+
     return {
       ok: true,
       shardCount: this.shardCount(),
       activeShardIds,
       hasLocalVotes,
+      isAdmin: auth.isAdmin,
+      exportPolicyGen: this.exportPolicyGen(),
+      openDataEnabledAt,
+      coarsenTimestamps: !auth.isAdmin,
     };
+  }
+
+  /** C-F7: Verify an in-flight public paginated vote export's policy generation is still active. */
+  async checkExportPolicyGen(expectedGen: number): Promise<boolean> {
+    if (!this.isInitialized()) return false;
+    const settings = this.settings();
+    if (!settings || !settings.openData) return false;
+    return this.exportPolicyGen() === expectedGen;
   }
 
   async dumpLocalVotesBatch(
     lastRowId = 0,
     limit = 2000,
+    options?: DumpVotesBatchOptions,
   ): Promise<{
     votes: Array<{ rowId: number; pid: string; participantSeq: number; sid: number; value: VoteValue; updatedAt: number }>;
     nextCursor: number | null;
+    revoked?: boolean;
   }> {
+    if (!this.isInitialized()) return { votes: [], nextCursor: null };
+
+    // C-F7 & M-59: Defense-in-depth revocation & policy check when export policy options are supplied.
+    if (options && !options.isAdmin) {
+      const settings = this.settings();
+      if (!settings?.openData) {
+        return { votes: [], nextCursor: null, revoked: true };
+      }
+      if (
+        typeof options.expectedExportPolicyGen === "number" &&
+        this.exportPolicyGen() !== options.expectedExportPolicyGen
+      ) {
+        return { votes: [], nextCursor: null, revoked: true };
+      }
+    }
+
     const clamped = Math.min(10_000, Math.max(1, Math.floor(limit)));
-    const rows = this.sql()
-      .exec(
-        `SELECT v.rowid AS row_id, v.pid, p.seq AS participant_seq, v.sid, v.value, v.updated_at
-         FROM votes v
-         JOIN participants p ON p.pid = v.pid
-         WHERE v.rowid > ?
-         ORDER BY v.rowid ASC
-         LIMIT ?`,
-        lastRowId,
-        clamped,
-      )
-      .toArray();
+    const minUpdatedAt =
+      options && !options.isAdmin && typeof options.minUpdatedAt === "number" && options.minUpdatedAt > 0
+        ? options.minUpdatedAt
+        : null;
+    const rows = (
+      minUpdatedAt !== null
+        ? this.sql().exec(
+            `SELECT v.rowid AS row_id, v.pid, p.seq AS participant_seq, v.sid, v.value, v.updated_at
+             FROM votes v
+             JOIN participants p ON p.pid = v.pid
+             WHERE v.rowid > ? AND v.updated_at >= ?
+             ORDER BY v.rowid ASC
+             LIMIT ?`,
+            lastRowId,
+            minUpdatedAt,
+            clamped,
+          )
+        : this.sql().exec(
+            `SELECT v.rowid AS row_id, v.pid, p.seq AS participant_seq, v.sid, v.value, v.updated_at
+             FROM votes v
+             JOIN participants p ON p.pid = v.pid
+             WHERE v.rowid > ?
+             ORDER BY v.rowid ASC
+             LIMIT ?`,
+            lastRowId,
+            clamped,
+          )
+    ).toArray();
     if (rows.length === 0) return { votes: [], nextCursor: null };
+    const shouldCoarsen = Boolean(options?.coarsenTimestamps && !options?.isAdmin);
     const votes = rows.map((r) => ({
       rowId: Number(r.row_id),
       pid: String(r.pid),
       participantSeq: Number(r.participant_seq),
       sid: Number(r.sid),
       value: Number(r.value) as VoteValue,
-      updatedAt: Number(r.updated_at),
+      updatedAt: shouldCoarsen ? coarsenVoteTimestamp(Number(r.updated_at), "day") : Number(r.updated_at),
     }));
     return {
       votes,
@@ -2908,10 +4216,18 @@ export class Conversation extends DurableObject<Env> {
       return `p${s}`;
     };
 
+    const batchOptions: DumpVotesBatchOptions = {
+      expectedExportPolicyGen: prep.exportPolicyGen,
+      isAdmin: prep.isAdmin,
+      minUpdatedAt: prep.openDataEnabledAt,
+      coarsenTimestamps: prep.coarsenTimestamps,
+    };
+
     if (prep.hasLocalVotes) {
       let cursor = 0;
       for (;;) {
-        const batch = await this.dumpLocalVotesBatch(cursor, 2000);
+        const batch = await this.dumpLocalVotesBatch(cursor, 2000, batchOptions);
+        if (batch.revoked) return null;
         if (batch.votes.length === 0) break;
         chunks.push(
           formatVotesCsvRows(
@@ -2936,7 +4252,12 @@ export class Conversation extends DurableObject<Env> {
         const shardBase = nextSeq - 1;
         let maxShardSeq = 0;
         for (;;) {
-          const batch = await stub.dumpVotesBatch(cursor, 2000);
+          // C-F7: Re-verify public export policy before every shard page.
+          if (!prep.isAdmin && !(await this.checkExportPolicyGen(prep.exportPolicyGen))) {
+            return null;
+          }
+          const batch = await stub.dumpVotesBatch(cursor, 2000, batchOptions);
+          if (batch.revoked) return null;
           if (batch.votes.length === 0) break;
           chunks.push(
             formatVotesCsvRows(
@@ -2972,19 +4293,96 @@ export class Conversation extends DurableObject<Env> {
 
   // ---- 全站建立頻率限制（singleton DO，getByName("creation-limiter")） ----
 
-  async reserveCreation(now: number): Promise<{ ok: boolean; error?: string }> {
-    const hourAgo = now - 60 * 60 * 1000;
-    const dayAgo = now - 24 * 60 * 60 * 1000;
-    this.sql().exec(`DELETE FROM creation_log WHERE ts < ?`, dayAgo);
-    const lastHour = Number(
-      this.sql().exec(`SELECT COUNT(*) AS n FROM creation_log WHERE ts >= ?`, hourAgo).one().n,
-    );
-    const lastDay = Number(this.sql().exec(`SELECT COUNT(*) AS n FROM creation_log`).one().n);
-    if (lastHour >= CREATE_PER_HOUR || lastDay >= CREATE_PER_DAY) {
-      return { ok: false, error: "creation rate limit reached, try again later" };
+  async reserveCreation(
+    now: number,
+    options?: ReserveCreationOptions,
+  ): Promise<{ ok: boolean; error?: string }> {
+    // M-05: Trusted operators (e.g. MCP_ADMIN_TOKEN) bypass anonymous global/per-IP caps.
+    if (options?.trusted === true) {
+      return { ok: true };
     }
-    this.sql().exec(`INSERT INTO creation_log (ts) VALUES (?)`, now);
-    return { ok: true };
+    this.migrate();
+    const hourMs = 60 * 60 * 1000;
+    const dayMs = 24 * hourMs;
+    const hourAgo = now - hourMs;
+    const dayAgo = now - dayMs;
+    const ipHash = typeof options?.ipHash === "string" && options.ipHash.trim() ? options.ipHash.trim() : null;
+
+    return this.ctx.storage.transactionSync(() => {
+      const sql = this.sql();
+      sql.exec(`DELETE FROM creation_log WHERE ts < ?`, dayAgo);
+      sql.exec(`DELETE FROM rate_limits WHERE bucket_key LIKE 'create_ip_h:%' AND window_start < ?`, hourAgo);
+      sql.exec(`DELETE FROM rate_limits WHERE bucket_key LIKE 'create_ip_d:%' AND window_start < ?`, dayAgo);
+
+      // M-05: Enforce per-IP caps (3/hour, 8/day) BEFORE checking/consuming the global cap (10/hour, 50/day).
+      let ipHourKey: string | null = null;
+      let ipHourCount = 0;
+      let ipHourStart = now;
+      let ipDayKey: string | null = null;
+      let ipDayCount = 0;
+      let ipDayStart = now;
+
+      if (ipHash) {
+        ipHourKey = `create_ip_h:${ipHash}`;
+        const hRow = sql
+          .exec(`SELECT count, window_start FROM rate_limits WHERE bucket_key = ?`, ipHourKey)
+          .toArray()[0] as { count?: number; window_start?: number } | undefined;
+        if (hRow && now - Number(hRow.window_start ?? 0) < hourMs) {
+          ipHourCount = Number(hRow.count ?? 0);
+          ipHourStart = Number(hRow.window_start ?? now);
+        }
+        if (ipHourCount >= CREATE_IP_PER_HOUR) {
+          return { ok: false, error: "creation rate limit reached for this network, try again later" };
+        }
+
+        ipDayKey = `create_ip_d:${ipHash}`;
+        const dRow = sql
+          .exec(`SELECT count, window_start FROM rate_limits WHERE bucket_key = ?`, ipDayKey)
+          .toArray()[0] as { count?: number; window_start?: number } | undefined;
+        if (dRow && now - Number(dRow.window_start ?? 0) < dayMs) {
+          ipDayCount = Number(dRow.count ?? 0);
+          ipDayStart = Number(dRow.window_start ?? now);
+        }
+        if (ipDayCount >= CREATE_IP_PER_DAY) {
+          return { ok: false, error: "daily creation rate limit reached for this network, try again later" };
+        }
+      }
+
+      const lastHour = Number(
+        sql.exec(`SELECT COUNT(*) AS n FROM creation_log WHERE ts >= ?`, hourAgo).one().n,
+      );
+      const lastDay = Number(sql.exec(`SELECT COUNT(*) AS n FROM creation_log`).one().n);
+      if (lastHour >= CREATE_PER_HOUR || lastDay >= CREATE_PER_DAY) {
+        return { ok: false, error: "creation rate limit reached, try again later" };
+      }
+
+      sql.exec(`INSERT INTO creation_log (ts) VALUES (?)`, now);
+      if (ipHourKey && ipDayKey) {
+        sql.exec(
+          `INSERT INTO rate_limits (bucket_key, count, window_start, total) VALUES (?, ?, ?, ?)
+           ON CONFLICT(bucket_key) DO UPDATE SET
+             count = excluded.count,
+             window_start = excluded.window_start,
+             total = excluded.total`,
+          ipHourKey,
+          ipHourCount + 1,
+          ipHourStart,
+          ipHourCount + 1,
+        );
+        sql.exec(
+          `INSERT INTO rate_limits (bucket_key, count, window_start, total) VALUES (?, ?, ?, ?)
+           ON CONFLICT(bucket_key) DO UPDATE SET
+             count = excluded.count,
+             window_start = excluded.window_start,
+             total = excluded.total`,
+          ipDayKey,
+          ipDayCount + 1,
+          ipDayStart,
+          ipDayCount + 1,
+        );
+      }
+      return { ok: true };
+    });
   }
 
   // ---- 全站討論 registry（只在 getByName("conversation-registry") 上使用） ----
@@ -3033,6 +4431,9 @@ export class Conversation extends DurableObject<Env> {
     limit: number;
     cursor?: string;
   }): Promise<ConversationRegistryPage> {
+    if (!this.isInitialized()) {
+      return { conversations: [], total: 0, nextCursor: null };
+    }
     const limit = Math.max(1, Math.min(100, Math.floor(options.limit)));
     const offset = parseRegistryCursor(options.cursor);
     const conditions: string[] = [];
@@ -3044,12 +4445,42 @@ export class Conversation extends DurableObject<Env> {
     if (!options.includePrivate) conditions.push("open_data = 1");
     if (!options.includeDelisted) conditions.push("delisted = 0");
     const query = options.query?.trim().slice(0, 120);
-    if (query) {
+    const escapedQuery = query ? escapeLike(query) : "";
+    // M-56: Cloudflare SQLite LIKE has a 50-byte pattern limit. Fall back to JS substring filtering when > 44 UTF-8 bytes.
+    const useJsQueryFilter = Boolean(query && utf8ByteLength(escapedQuery) > REGISTRY_LIKE_MAX_UTF8_BYTES);
+
+    if (query && !useJsQueryFilter) {
       conditions.push("(title LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\')");
-      const pattern = `%${escapeLike(query)}%`;
+      const pattern = `%${escapedQuery}%`;
       params.push(pattern, pattern);
     }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+    if (useJsQueryFilter && query) {
+      const needle = query.toLowerCase();
+      const allRows = this.sql()
+        .exec(
+          `SELECT * FROM conversation_registry ${where}
+           ORDER BY created_at DESC, id ASC`,
+          ...params,
+        )
+        .toArray()
+        .map(registryRowToEntry);
+      const matched = allRows.filter(
+        (entry) =>
+          entry.title.toLowerCase().includes(needle) ||
+          entry.description.toLowerCase().includes(needle),
+      );
+      const total = matched.length;
+      const conversations = matched.slice(offset, offset + limit);
+      const nextOffset = offset + conversations.length;
+      return {
+        conversations,
+        total,
+        nextCursor: nextOffset < total ? String(nextOffset) : null,
+      };
+    }
+
     const total = Number(
       this.sql()
         .exec(`SELECT COUNT(*) AS n FROM conversation_registry ${where}`, ...params)
@@ -3083,6 +4514,7 @@ export class Conversation extends DurableObject<Env> {
     reason: string,
     now: number,
   ): Promise<{ ok: true; delisted: boolean } | { ok: false; error: string }> {
+    if (!this.isInitialized()) return { ok: false, error: "conversation is not in the registry" };
     const rows = this.sql().exec(`SELECT id FROM conversation_registry WHERE id = ?`, id).toArray();
     if (rows.length === 0) return { ok: false, error: "conversation is not in the registry" };
     this.sql().exec(
@@ -3111,6 +4543,7 @@ export class Conversation extends DurableObject<Env> {
 
 function normalizeStatementText(text: string): string {
   return text
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, "")
     .normalize("NFKC")
     .toLowerCase()
     .replace(/[\s\u3000]+/g, " ")
@@ -3126,11 +4559,146 @@ export function projectParticipantPoint(
   return projectSingleParticipant(votes, model, inclusionThreshold);
 }
 
-/** 只接受 https:// 或站內相對路徑，其餘視為清空 */
-function sanitizeAltUrl(raw: string): string {
+/**
+ * M-24: Only accept safe site-relative paths (`/...`, rejecting `//host` and `/\host`)
+ * or trusted `https://polis.tw/...` / `https://*.polis.tw/...` URLs; otherwise clear.
+ */
+export function sanitizeAltUrl(raw: string): string {
   const trimmed = raw.trim().slice(0, 300);
-  if (/^https:\/\/\S+$/.test(trimmed) || /^\/\S*$/.test(trimmed)) return trimmed;
-  return "";
+  if (!trimmed || /[\u0000-\u001f\u007f\s]/.test(trimmed)) return "";
+  if (/^\/(?!\/|\\)\S*$/.test(trimmed)) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return "";
+    if (parsed.username || parsed.password) return "";
+    const host = parsed.hostname.toLowerCase();
+    if (host === "polis.tw" || host.endsWith(".polis.tw")) {
+      return parsed.toString();
+    }
+    return "";
+  } catch {
+    return "";
+  }
+}
+
+function generateRandomHex(numBytes: number): string {
+  const bytes = new Uint8Array(numBytes);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function hexToBytes(hex: string): Uint8Array | null {
+  if (typeof hex !== "string" || hex.length === 0 || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) {
+    return null;
+  }
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+/**
+ * M-52: Timing-safe comparison of equal-length byte buffers using Cloudflare Workers'
+ * `crypto.subtle.timingSafeEqual()` when available, with a constant-time byte-XOR fallback
+ * for Node unit-test runtimes that do not expose `SubtleCrypto.timingSafeEqual`.
+ */
+function timingSafeBytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  const subtle = crypto.subtle as SubtleCrypto & {
+    timingSafeEqual?: (left: ArrayBufferView | ArrayBuffer, right: ArrayBufferView | ArrayBuffer) => boolean;
+  };
+  if (typeof subtle.timingSafeEqual === "function") {
+    return subtle.timingSafeEqual(a, b);
+  }
+  let diff = 0;
+  for (let i = 0; i < a.byteLength; i++) {
+    diff |= a[i]! ^ b[i]!;
+  }
+  return diff === 0;
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromBase64Url(input: string): Uint8Array | null {
+  if (!input || !/^[A-Za-z0-9_-]+$/.test(input)) return null;
+  const padded = input.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((input.length + 3) % 4);
+  try {
+    const bin = atob(padded);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function resolveAdmissionKeyMaterial(admissionSecret: string, envSecret?: string | null): string {
+  const trimmedGlobal = typeof envSecret === "string" ? envSecret.trim() : "";
+  return trimmedGlobal ? `${admissionSecret}:${trimmedGlobal}` : admissionSecret;
+}
+
+async function hmacSha256(keyMaterial: string, message: string): Promise<Uint8Array> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(keyMaterial),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(message));
+  return new Uint8Array(sig);
+}
+
+/**
+ * H1 / M-01: Sign compact per-conversation admission token:
+ * `v1.<convId>.<pid>.<expSec>.<sigB64Url>` (HMAC-SHA256, unpadded base64url).
+ */
+export async function signAdmissionToken(
+  convId: string,
+  pid: string,
+  expSec: number,
+  admissionSecret: string,
+  envSecret?: string | null,
+): Promise<string> {
+  const payload = `${ADMISSION_TOKEN_VERSION}.${convId}.${pid}.${expSec}`;
+  const sig = await hmacSha256(resolveAdmissionKeyMaterial(admissionSecret, envSecret), payload);
+  return `${payload}.${toBase64Url(sig)}`;
+}
+
+/**
+ * H1 / M-01: Pure verification helper for edge workers & DOs using a known `admissionSecret`.
+ */
+export async function verifyAdmissionTokenWithSecret(
+  token: string,
+  expectedConvId: string,
+  expectedPid: string,
+  admissionSecret: string,
+  now = Date.now(),
+  envSecret?: string | null,
+): Promise<boolean> {
+  if (typeof token !== "string" || !token || !admissionSecret) return false;
+  const parts = token.split(".");
+  if (parts.length !== 5) return false;
+  const [ver, convId, pid, expStr, sigB64Url] = parts;
+  if (ver !== ADMISSION_TOKEN_VERSION) return false;
+  if (convId !== expectedConvId || pid !== expectedPid) return false;
+  if (!expStr || !/^\d{1,12}$/.test(expStr)) return false;
+  const expSec = Number(expStr);
+  if (!Number.isSafeInteger(expSec) || expSec * 1000 <= now) return false;
+  if (!sigB64Url) return false;
+  const providedSig = fromBase64Url(sigB64Url);
+  if (!providedSig || providedSig.byteLength !== 32) return false;
+  const expectedSig = await hmacSha256(
+    resolveAdmissionKeyMaterial(admissionSecret, envSecret),
+    `${ver}.${convId}.${pid}.${expStr}`,
+  );
+  return timingSafeBytesEqual(providedSig, expectedSig);
 }
 
 function parseRegistryCursor(cursor: string | undefined): number {

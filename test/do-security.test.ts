@@ -1,0 +1,1302 @@
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("cloudflare:workers", () => ({
+  DurableObject: class MockDurableObject {
+    ctx: any;
+    env: any;
+    constructor(ctx: any, env: any) {
+      this.ctx = ctx;
+      this.env = env;
+    }
+  },
+}));
+
+import {
+  Conversation,
+  sanitizeAltUrl,
+  signAdmissionToken,
+  SYNTHESIS_FORCE_REFRESH_COOLDOWN_MS,
+  TRANSLATION_REFRESH_COOLDOWN_MS,
+  verifyAdmissionTokenWithSecret,
+  type ConversationSettings,
+} from "../src/conversation";
+import {
+  SHARD_PID_BURST_MAX,
+  VoteShard,
+  shardIndexForPid,
+  voteShardName,
+} from "../src/vote-shard";
+import { SYNTHESIS_AI_CLAIM_KEY } from "../src/ai-budget";
+import { SYNTHESIS_PRIVACY_VERSION, type SensemakingSynthesis } from "../src/sensemaking";
+
+class NodeSqliteAdapter {
+  readonly db = new DatabaseSync(":memory:");
+
+  exec(query: string, ...params: unknown[]) {
+    const stmt = this.db.prepare(query);
+    const bindParams = params.map((p) => (p === undefined ? null : p));
+    const trimmed = query.trim().toUpperCase();
+    const returnsRows =
+      trimmed.startsWith("SELECT") ||
+      trimmed.startsWith("WITH") ||
+      /\bRETURNING\b/i.test(query);
+
+    if (!returnsRows) {
+      stmt.run(...(bindParams as any[]));
+      return { toArray: () => [], one: () => ({}) };
+    }
+
+    const rows = stmt.all(...(bindParams as any[])).map((r) => ({ ...r }));
+    return {
+      toArray: () => rows,
+      one: () => {
+        if (rows.length === 0) throw new Error(`Expected one row for query: ${query}`);
+        return rows[0]!;
+      },
+    };
+  }
+
+  tableNames(): string[] {
+    return this.exec(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`)
+      .toArray()
+      .map((r) => String(r.name));
+  }
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function createDoHarness(envOverrides: Record<string, unknown> = {}) {
+  const convSql = new Map<string, NodeSqliteAdapter>();
+  const convInstances = new Map<string, Conversation>();
+  const shardSql = new Map<string, NodeSqliteAdapter>();
+  const shardInstances = new Map<string, VoteShard>();
+  const convAlarms = new Map<string, number | null>();
+  const shardAlarms = new Map<string, number | null>();
+
+  const makeCtx = (
+    sqlMap: Map<string, NodeSqliteAdapter>,
+    alarmMap: Map<string, number | null>,
+    name: string,
+  ) => {
+    const adapter = new NodeSqliteAdapter();
+    sqlMap.set(name, adapter);
+    return {
+      storage: {
+        sql: adapter,
+        transactionSync: <T>(fn: () => T): T => fn(),
+        getAlarm: async () => alarmMap.get(name) ?? null,
+        setAlarm: async (ts: number) => {
+          alarmMap.set(name, ts);
+        },
+        deleteAlarm: async () => {
+          alarmMap.delete(name);
+        },
+      },
+    };
+  };
+
+  const env: any = {
+    CONVERSATION: {
+      getByName: (name: string) => {
+        let inst = convInstances.get(name);
+        if (!inst) {
+          inst = new Conversation(makeCtx(convSql, convAlarms, name) as any, env);
+          convInstances.set(name, inst);
+        }
+        return inst;
+      },
+    },
+    VOTE_SHARD: {
+      getByName: (name: string) => {
+        let inst = shardInstances.get(name);
+        if (!inst) {
+          inst = new VoteShard(makeCtx(shardSql, shardAlarms, name) as any, env);
+          shardInstances.set(name, inst);
+        }
+        return inst;
+      },
+    },
+    ...envOverrides,
+  };
+
+  async function initPoll(
+    id = "secpoll001",
+    settingsOverrides: Partial<ConversationSettings> = {},
+    seeds = ["Seed statement one", "Seed statement two", "Seed statement three"],
+    now = Date.UTC(2026, 11, 9, 10, 0, 0),
+  ) {
+    const token = "a".repeat(32);
+    const hash = await sha256Hex(token);
+    const conv = env.CONVERSATION.getByName(`conv:${id}`) as Conversation;
+    const settings: ConversationSettings = {
+      title: "Security Test Poll",
+      description: "Testing DO invariants",
+      autoApprove: true,
+      allowSubmissions: true,
+      openData: false,
+      status: "open",
+      aiModeration: "off",
+      ...settingsOverrides,
+    };
+    const res = await conv.initConversation(id, settings, seeds, hash, now);
+    expect(res.ok).toBe(true);
+    return { id, conv, token, hash, sql: convSql.get(`conv:${id}`)! };
+  }
+
+  return {
+    env,
+    convSql,
+    convInstances,
+    shardSql,
+    shardInstances,
+    convAlarms,
+    shardAlarms,
+    initPoll,
+  };
+}
+
+describe("M-07 & C-F3: Non-mutating reads on uninitialized Durable Objects", () => {
+  it("never runs migrate() or creates SQLite tables on read paths for unknown IDs", async () => {
+    const h = createDoHarness();
+    const conv = h.env.CONVERSATION.getByName("conv:unknown999") as Conversation;
+    const sql = h.convSql.get("conv:unknown999")!;
+    const pid = crypto.randomUUID();
+    const now = Date.UTC(2026, 11, 9, 12, 0, 0);
+
+    expect(await conv.isConversation()).toBe(false);
+    expect(await conv.publicInfo()).toBeNull();
+    expect(await conv.getHotMetadata(now)).toBeNull();
+    expect(await conv.getResults(null, now)).toBeNull();
+    expect(await conv.nextStatement(pid, now)).toBeNull();
+    expect(await conv.pickNextWithVotedSids(pid, [])).toBeNull();
+    expect(await conv.publicStatements()).toBeNull();
+    expect((await conv.checkOrStartSynthesis("unknown999", now)).response.status).toBe("unavailable");
+    expect((await conv.translateStatement(1, "ja", now)).ok).toBe(false);
+    expect((await conv.translateSynthesis("ja", now)).ok).toBe(false);
+    expect(await conv.getStatementForTranslation(1)).toBeNull();
+    expect(await conv.exportStatementsCsv(null)).toBeNull();
+    expect(await conv.exportStatementsCsv(null, true)).toBeNull();
+    expect(await conv.exportCommentsCsv(null)).toBeNull();
+    expect(await conv.exportTttcCsv(null)).toBeNull();
+    expect(await conv.exportVotesCsv(null)).toBeNull();
+    expect(await conv.prepareVotesExport(null)).toBeNull();
+    expect(await conv.dumpLocalVotesBatch()).toEqual({ votes: [], nextCursor: null });
+    expect("error" in (await conv.adminOverview("a".repeat(32)))).toBe(true);
+    expect((await conv.issueAdmissionToken(pid, "ip1", now)).ok).toBe(false);
+    expect(await conv.verifyAdmissionToken("v1.a.b.1.c", "unknown999", pid, now)).toBe(false);
+    expect((await conv.precheckStatementSubmission(pid, "Hello", now, "ip1")).ok).toBe(false);
+    expect((await conv.submitStatement(pid, "Hello", now, "ip1")).ok).toBe(false);
+    expect((await conv.castVote(pid, 1, 1, now)).ok).toBe(false);
+    expect(await conv.checkExportPolicyGen(1)).toBe(false);
+    expect(await conv.listRegisteredConversations({ includePrivate: false, limit: 10 })).toEqual({
+      conversations: [],
+      total: 0,
+      nextCursor: null,
+    });
+    expect((await conv.setConversationListing("unknown999", true, "spam", now)).ok).toBe(false);
+    await conv.alarm();
+
+    expect(sql.tableNames()).toEqual([]);
+
+    // Same for uninitialized VoteShard
+    const shard = h.env.VOTE_SHARD.getByName("shard:unknown999:0") as VoteShard;
+    const sSql = h.shardSql.get("shard:unknown999:0")!;
+    expect(await shard.getParticipantVotes(pid)).toEqual([]);
+    expect(await shard.dumpVotesBatch()).toEqual({ votes: [], nextCursor: null });
+    expect(shard.collectSummary()).toEqual({ totals: [], participantCount: 0 });
+    expect(await shard.flushToCoordinator()).toBe(false);
+    expect((await shard.getShardStats()).voteCount).toBe(0);
+    await shard.alarm();
+    expect(sSql.tableNames()).toEqual([]);
+  });
+});
+
+describe("M-01 / H1: Admission tokens, IP new-PID throttling, and VoteShard burst/volume caps", () => {
+  it("issues and verifies HMAC-SHA256 admission tokens with env.ADMISSION_SECRET mixing and never leaks secret in publicInfo", async () => {
+    const h = createDoHarness({ ADMISSION_SECRET: "global-pepper-xyz" });
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { id, conv } = await h.initPoll("admit00001", {}, ["S1", "S2"], now);
+
+    const pub = await conv.publicInfo();
+    expect(pub).not.toBeNull();
+    expect((pub as unknown as Record<string, unknown>).admissionSecret).toBeUndefined();
+
+    const hot = await conv.getHotMetadata(now);
+    expect(hot?.admissionSecret).toMatch(/^[0-9a-f]{64}$/);
+    expect(hot?.closeGeneration).toBe(0);
+
+    const pid = crypto.randomUUID();
+    const issued = await conv.issueAdmissionToken(pid, "iphash-1", now);
+    expect(issued.ok).toBe(true);
+    if (!issued.ok) return;
+
+    expect(issued.admissionToken.split(".")).toHaveLength(5);
+    expect(issued.admissionToken.startsWith(`v1.${id}.${pid}.`)).toBe(true);
+    expect(issued.expiresAt).toBe((Math.floor(now / 1000) + 86400) * 1000);
+
+    // Valid verification via DO RPC and pure helper
+    expect(await conv.verifyAdmissionToken(issued.admissionToken, id, pid, now + 1000)).toBe(true);
+    expect(
+      await verifyAdmissionTokenWithSecret(
+        issued.admissionToken,
+        id,
+        pid,
+        hot!.admissionSecret!,
+        now + 1000,
+        "global-pepper-xyz",
+      ),
+    ).toBe(true);
+
+    // Fails without global pepper, wrong pid, wrong convId, tampered sig, or after expiry
+    expect(
+      await verifyAdmissionTokenWithSecret(issued.admissionToken, id, pid, hot!.admissionSecret!, now + 1000),
+    ).toBe(false);
+    expect(await conv.verifyAdmissionToken(issued.admissionToken, id, crypto.randomUUID(), now + 1000)).toBe(false);
+    expect(await conv.verifyAdmissionToken(issued.admissionToken, "otherconv1", pid, now + 1000)).toBe(false);
+    expect(await conv.verifyAdmissionToken(`${issued.admissionToken}x`, id, pid, now + 1000)).toBe(false);
+    expect(await conv.verifyAdmissionToken(issued.admissionToken, id, pid, issued.expiresAt + 1000)).toBe(false);
+
+    // Pure sign/verify roundtrip
+    const manual = await signAdmissionToken(id, pid, Math.floor(now / 1000) + 300, hot!.admissionSecret!, "global-pepper-xyz");
+    expect(await conv.verifyAdmissionToken(manual, id, pid, now + 1000)).toBe(true);
+  });
+
+  it("enforces per-IP new-PID limits (12 without Turnstile, 120 with Turnstile) without charging re-admissions", async () => {
+    const h = createDoHarness();
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { conv } = await h.initPoll("admitlim01", {}, ["S1"], now);
+
+    const firstPid = crypto.randomUUID();
+    expect((await conv.issueAdmissionToken(firstPid, "ip-a", now)).ok).toBe(true);
+    for (let i = 0; i < 11; i++) {
+      expect((await conv.issueAdmissionToken(crypto.randomUUID(), "ip-a", now)).ok).toBe(true);
+    }
+
+    // 13th new PID from same IP without Turnstile -> 429
+    const blocked = await conv.issueAdmissionToken(crypto.randomUUID(), "ip-a", now + 1000);
+    expect(blocked).toMatchObject({ ok: false, status: 429 });
+
+    // Re-admitting firstPid does NOT consume a new-PID slot -> succeeds!
+    const readmit = await conv.issueAdmissionToken(firstPid, "ip-a", now + 1000);
+    expect(readmit.ok).toBe(true);
+
+    // With Turnstile verified, cap rises to 120 -> 13th new PID succeeds!
+    const withTurnstile = await conv.issueAdmissionToken(crypto.randomUUID(), "ip-a", now + 2000, {
+      turnstileVerified: true,
+    });
+    expect(withTurnstile.ok).toBe(true);
+
+    // After 10-minute window, limit resets
+    const afterWindow = await conv.issueAdmissionToken(crypto.randomUUID(), "ip-a", now + 10 * 60 * 1000 + 1);
+    expect(afterWindow.ok).toBe(true);
+  });
+
+  it("enforces per-PID 60 votes/min burst cap and shard vote cap in VoteShard.castVote", async () => {
+    const h = createDoHarness();
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const shard = h.env.VOTE_SHARD.getByName(voteShardName("burstpoll1", 0)) as VoteShard;
+    const pid = crypto.randomUUID();
+
+    for (let i = 1; i <= SHARD_PID_BURST_MAX; i++) {
+      const res = await shard.castVote({
+        conversationId: "burstpoll1",
+        shardId: 0,
+        pid,
+        sid: i,
+        value: 1,
+        now: now + i * 10,
+        skipNext: true,
+      });
+      expect(res.ok).toBe(true);
+    }
+
+    // 61st vote within 60s -> 429 vote_rate_limited
+    const burstBlocked = await shard.castVote({
+      conversationId: "burstpoll1",
+      shardId: 0,
+      pid,
+      sid: 61,
+      value: 1,
+      now: now + 30_000,
+      skipNext: true,
+    });
+    expect(burstBlocked).toMatchObject({ ok: false, status: 429, code: "vote_rate_limited" });
+
+    // After 60s window expires, voting resumes
+    const resumed = await shard.castVote({
+      conversationId: "burstpoll1",
+      shardId: 0,
+      pid,
+      sid: 61,
+      value: 1,
+      now: now + 61_000,
+      skipNext: true,
+    });
+    expect(resumed.ok).toBe(true);
+
+    // M-08: Shard vote cap rejects new ballots once stored voteCount reaches SHARD_MAX_VOTES
+    (shard as any).setMeta("voteCount", "50000");
+    const capBlocked = await shard.castVote({
+      conversationId: "burstpoll1",
+      shardId: 0,
+      pid: crypto.randomUUID(),
+      sid: 99,
+      value: 1,
+      now: now + 62_000,
+      skipNext: true,
+    });
+    expect(capBlocked).toMatchObject({ ok: false, status: 400, code: "vote_limit" });
+  });
+});
+
+describe("M-02 / H2, M-34, and M-58: Atomic precheck slot claim, fail-closed AI moderation, settings revision guard", () => {
+  it("atomically claims rate-limit slot in precheckStatementSubmission without double-charging on submitStatement", async () => {
+    const h = createDoHarness();
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { conv } = await h.initPoll("h2poll0001", { aiModeration: "auto", autoApprove: true }, ["Seed"], now);
+    const pid = crypto.randomUUID();
+
+    // 3 prechecks succeed and atomically claim all 3 slots for this PID; 4th is rejected BEFORE AI moderation runs!
+    const p1 = await conv.precheckStatementSubmission(pid, "Idea alpha", now, "ip-1");
+    const p2 = await conv.precheckStatementSubmission(pid, "Idea beta", now, "ip-1");
+    const p3 = await conv.precheckStatementSubmission(pid, "Idea gamma", now, "ip-1");
+    const p4 = await conv.precheckStatementSubmission(pid, "Idea delta", now, "ip-1");
+
+    expect(p1.ok).toBe(true);
+    expect(p2.ok).toBe(true);
+    expect(p3.ok).toBe(true);
+    expect(p4).toMatchObject({ ok: false, status: 429, code: "rate_limited" });
+    if (!p1.ok || !p2.ok || !p3.ok) return;
+    expect(p1.slotClaimed).toBe(true);
+    expect(p1.settingsRevision).toBe(0);
+
+    // Submitting all 3 with slotClaimed: true does NOT double-charge -> all 3 succeed!
+    const approveDecision = {
+      decision: "approve" as const,
+      code: "ok",
+      scores: {
+        safeCivil: 0.99,
+        noPiiOrPromo: 0.99,
+        onTopic: 0.95,
+        clearClaim: 0.95,
+        semanticDup: 0.05,
+        langConfidence: 0.95,
+      },
+      clairicFlagged: false,
+      detectedLang: "en" as const,
+      moderationNote: "{}",
+    };
+
+    const s1 = await conv.submitStatement(pid, "Idea alpha", now, "ip-1", null, approveDecision, {
+      slotClaimed: p1.slotClaimed,
+      expectedSettingsRev: p1.settingsRevision,
+    });
+    const s2 = await conv.submitStatement(pid, "Idea beta", now, "ip-1", null, approveDecision, {
+      slotClaimed: p2.slotClaimed,
+      expectedSettingsRev: p2.settingsRevision,
+    });
+    const s3 = await conv.submitStatement(pid, "Idea gamma", now, "ip-1", null, approveDecision, {
+      slotClaimed: p3.slotClaimed,
+      expectedSettingsRev: p3.settingsRevision,
+    });
+    expect(s1).toMatchObject({ ok: true, status: "approved" });
+    expect(s2).toMatchObject({ ok: true, status: "approved" });
+    expect(s3).toMatchObject({ ok: true, status: "approved" });
+  });
+
+  it("M-34 & M-58: holds pending when aiModeration !== off and aiDecision is absent, or when settingsRevision changed mid-flight", async () => {
+    const h = createDoHarness();
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { conv, token } = await h.initPoll("m34m58poll", { aiModeration: "auto", autoApprove: true }, ["Seed"], now);
+
+    // M-34: aiModeration is "auto" and autoApprove is true, but aiDecision is undefined -> MUST hold "pending"!
+    const noAiRes = await conv.submitStatement(crypto.randomUUID(), "Unmoderated fallback attempt", now, "ip-2", null, undefined);
+    expect(noAiRes).toMatchObject({ ok: true, status: "pending" });
+
+    // M-58: precheck sees settingsRevision=0, then admin changes settings before submitStatement -> MUST hold "pending"!
+    const pid = crypto.randomUUID();
+    const pre = await conv.precheckStatementSubmission(pid, "Mid-flight policy shift", now, "ip-3");
+    expect(pre.ok).toBe(true);
+    if (!pre.ok) return;
+
+    await conv.updateSettings(token, { autoApprove: false }, false, now + 100);
+
+    const submitted = await conv.submitStatement(
+      pid,
+      "Mid-flight policy shift",
+      now + 200,
+      "ip-3",
+      null,
+      {
+        decision: "approve",
+        code: "ok",
+        scores: {
+          safeCivil: 0.99,
+          noPiiOrPromo: 0.99,
+          onTopic: 0.99,
+          clearClaim: 0.99,
+          semanticDup: 0.01,
+          langConfidence: 0.99,
+        },
+        clairicFlagged: false,
+        detectedLang: "en",
+        moderationNote: "{}",
+      },
+      { slotClaimed: true, expectedSettingsRev: pre.settingsRevision },
+    );
+    expect(submitted).toMatchObject({ ok: true, status: "pending" });
+  });
+});
+
+describe("M-05: Per-IP creation limiter and trusted operator exemption", () => {
+  it("enforces per-IP 3/hour and 8/day BEFORE global cap and exempts trusted operators", async () => {
+    const h = createDoHarness();
+    const limiter = h.env.CONVERSATION.getByName("creation-limiter") as Conversation;
+    const t0 = Date.UTC(2026, 11, 9, 0, 0, 0);
+
+    // Trusted operator bypasses all caps and consumes 0 anonymous quota
+    for (let i = 0; i < 15; i++) {
+      expect((await limiter.reserveCreation(t0 + i * 1000, { trusted: true })).ok).toBe(true);
+    }
+
+    // Attacker IP-1 hits per-IP hourly limit after 3 creations (cannot starve global 10/h cap)
+    expect((await limiter.reserveCreation(t0 + 1000, { ipHash: "ip-attacker" })).ok).toBe(true);
+    expect((await limiter.reserveCreation(t0 + 2000, { ipHash: "ip-attacker" })).ok).toBe(true);
+    expect((await limiter.reserveCreation(t0 + 3000, { ipHash: "ip-attacker" })).ok).toBe(true);
+    expect((await limiter.reserveCreation(t0 + 4000, { ipHash: "ip-attacker" })).ok).toBe(false);
+
+    // Legitimate IPs still get the remaining 7 global hourly slots
+    for (let i = 0; i < 7; i++) {
+      expect((await limiter.reserveCreation(t0 + 5000 + i * 100, { ipHash: `ip-user-${i}` })).ok).toBe(true);
+    }
+    // 11th anonymous creation in same hour hits global 10/h cap
+    expect((await limiter.reserveCreation(t0 + 6000, { ipHash: "ip-user-extra" })).ok).toBe(false);
+
+    // Trusted operator STILL succeeds even while global anonymous cap is saturated!
+    expect((await limiter.reserveCreation(t0 + 6500, { trusted: true })).ok).toBe(true);
+
+    // Attacker IP-1 across later hours hits 8/day cap (3 + 3 + 2 = 8, 9th blocked)
+    const h1 = t0 + 2 * 60 * 60 * 1000;
+    expect((await limiter.reserveCreation(h1 + 1, { ipHash: "ip-attacker" })).ok).toBe(true);
+    expect((await limiter.reserveCreation(h1 + 2, { ipHash: "ip-attacker" })).ok).toBe(true);
+    expect((await limiter.reserveCreation(h1 + 3, { ipHash: "ip-attacker" })).ok).toBe(true);
+
+    const h2 = t0 + 4 * 60 * 60 * 1000;
+    expect((await limiter.reserveCreation(h2 + 1, { ipHash: "ip-attacker" })).ok).toBe(true);
+    expect((await limiter.reserveCreation(h2 + 2, { ipHash: "ip-attacker" })).ok).toBe(true);
+    expect((await limiter.reserveCreation(h2 + 3, { ipHash: "ip-attacker" })).ok).toBe(false);
+  });
+});
+
+describe("M-10, M-12, C-F4: Translation upsert deduplication/caps and admin refresh cooldowns/validation", () => {
+  it("M-10: deduplicates canonical (sid, locale) pairs pre-transaction and rejects > 2,000 items", async () => {
+    const h = createDoHarness();
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { conv, token } = await h.initPoll("m10poll001", {}, ["Seed A", "Seed B"], now);
+
+    // Aliases zh / zh-Hant-TW / zh-TW collapse to ONE canonical (sid=1, lang="zh-TW") write
+    const dedupRes = await conv.upsertTranslations(
+      token,
+      {
+        statementTranslations: [
+          { sid: 1, lang: "zh", text: "第一版" },
+          { sid: 1, lang: "zh-Hant-TW", text: "第二版" },
+          { sid: 1, lang: "zh-TW", text: "最終版" },
+        ],
+      },
+      now,
+    );
+    expect(dedupRes.ok).toBe(true);
+    if (dedupRes.ok) {
+      expect(dedupRes.updatedStatements).toBe(1);
+    }
+
+    // Over 2,000 items rejected before transaction
+    const huge = Array.from({ length: 2001 }, (_, i) => ({
+      sid: 1,
+      lang: "ja",
+      text: `Item ${i}`,
+    }));
+    const cappedRes = await conv.upsertTranslations(token, { statementTranslations: huge }, now);
+    expect(cappedRes.ok).toBe(false);
+    if (!cappedRes.ok) {
+      expect(cappedRes.status).toBe(400);
+    }
+  });
+
+  it("M-12 & C-F4: rejects invalid/empty sids filters and enforces 60s translation / 5m synthesis cooldowns", async () => {
+    const h = createDoHarness();
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { id, conv, token } = await h.initPoll("m12poll001", {}, ["Seed 1", "Seed 2"], now);
+
+    // C-F4: empty or invalid sids arrays rejected 400 (never fall back to full refresh)
+    expect(await conv.listSidsForTranslationRefresh(token, [], true, false, now)).toMatchObject({
+      ok: false,
+      status: 400,
+      code: "invalid_sids",
+    });
+    expect(await conv.listSidsForTranslationRefresh(token, [-1, 0], true, false, now)).toMatchObject({
+      ok: false,
+      status: 400,
+      code: "invalid_sids",
+    });
+
+    // Valid translation refresh succeeds, second within 60s returns 429, after 60s succeeds
+    const tr1 = await conv.prepareTranslationRefresh(token, [1], false, false, now);
+    expect(tr1).toEqual({ ok: true, sids: [1] });
+    const tr2 = await conv.prepareTranslationRefresh(token, [1], false, false, now + 5_000);
+    expect(tr2).toMatchObject({ ok: false, status: 429, code: "rate_limited" });
+    const tr3 = await conv.prepareTranslationRefresh(
+      token,
+      [1],
+      false,
+      false,
+      now + TRANSLATION_REFRESH_COOLDOWN_MS + 1,
+    );
+    expect(tr3).toEqual({ ok: true, sids: [1] });
+
+    // M-12: forceSynthesisRefresh enforces 5-minute cooldown
+    const sr1 = await conv.forceSynthesisRefresh(token, id, now);
+    expect(sr1.ok).toBe(true);
+    const sr2 = await conv.forceSynthesisRefresh(token, id, now + 60_000);
+    expect(sr2).toMatchObject({ ok: false, status: 429, code: "rate_limited" });
+    const sr3 = await conv.forceSynthesisRefresh(token, id, now + SYNTHESIS_FORCE_REFRESH_COOLDOWN_MS + 1);
+    expect(sr3.ok).toBe(true);
+  });
+});
+
+describe("M-14, M-15, C-F7, M-59: Public CSV filtering, timestamp coarsening, openData cutoff, and mid-stream revocation", () => {
+  it("M-14: filters public openData statements.csv and comments.csv to approved only while admins see all statuses", async () => {
+    const h = createDoHarness();
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { conv, token, sql } = await h.initPoll("m14poll001", { openData: true, autoApprove: false }, ["Approved seed"], now);
+
+    sql.exec(
+      `INSERT INTO statements (text, submitter_pid, status, is_seed, created_at) VALUES (?, ?, 'pending', 0, ?)`,
+      "Secret pending text",
+      crypto.randomUUID(),
+      now + 1000,
+    );
+    sql.exec(
+      `INSERT INTO statements (text, submitter_pid, status, is_seed, created_at) VALUES (?, ?, 'rejected', 0, ?)`,
+      "Secret rejected PII",
+      crypto.randomUUID(),
+      now + 2000,
+    );
+
+    const pubStmts = await conv.exportStatementsCsv(null);
+    expect(pubStmts).toContain("Approved seed");
+    expect(pubStmts).not.toContain("Secret pending text");
+    expect(pubStmts).not.toContain("Secret rejected PII");
+
+    const pubComments = await conv.exportCommentsCsv(null);
+    expect(pubComments).toContain("Approved seed");
+    expect(pubComments).not.toContain("Secret pending text");
+    expect(pubComments).not.toContain("Secret rejected PII");
+
+    // Admin with valid token STILL gets all statuses
+    const adminStmts = await conv.exportStatementsCsv(token);
+    expect(adminStmts).toContain("Approved seed");
+    expect(adminStmts).toContain("Secret pending text");
+    expect(adminStmts).toContain("Secret rejected PII");
+
+    const adminComments = await conv.exportCommentsCsv(token);
+    expect(adminComments).toContain("Secret pending text");
+    expect(adminComments).toContain("Secret rejected PII");
+  });
+
+  it("M-15 & C-F7 & M-59: excludes private-era votes, coarsens public vote timestamps, and revokes in-flight exports when openData turns off", async () => {
+    const h = createDoHarness();
+    const t0 = Date.UTC(2026, 11, 9, 10, 15, 22, 456);
+    const { id, conv, token } = await h.initPoll("m15poll001", { openData: false }, ["S1", "S2"], t0);
+
+    // Cast private-era vote on a shard AND locally before openData is enabled
+    const pidPrivate = crypto.randomUUID();
+    const shardIdPrivate = shardIndexForPid(pidPrivate, 16);
+    const shardPrivate = h.env.VOTE_SHARD.getByName(voteShardName(id, shardIdPrivate)) as VoteShard;
+    await shardPrivate.castVote({
+      conversationId: id,
+      shardId: shardIdPrivate,
+      pid: pidPrivate,
+      sid: 1,
+      value: 1,
+      now: t0 + 1000,
+      skipNext: true,
+    });
+    await shardPrivate.flushToCoordinator();
+
+    // Admin flips openData ON at tToggle
+    const tToggle = t0 + 60_000;
+    await conv.updateSettings(token, { openData: true }, false, tToggle);
+
+    // Cast public-era vote AFTER openData enabled
+    const pidPublic = crypto.randomUUID();
+    const shardIdPublic = shardIndexForPid(pidPublic, 16);
+    const shardPublic = h.env.VOTE_SHARD.getByName(voteShardName(id, shardIdPublic)) as VoteShard;
+    const tPublicVote = tToggle + 5_432;
+    await shardPublic.castVote({
+      conversationId: id,
+      shardId: shardIdPublic,
+      pid: pidPublic,
+      sid: 2,
+      value: -1,
+      now: tPublicVote,
+      skipNext: true,
+    });
+    await shardPublic.flushToCoordinator();
+
+    // Public export: ONLY post-toggle vote, coarsened to UTC day (no millisecond precision!)
+    const pubCsv = await conv.exportVotesCsv(null);
+    expect(pubCsv).not.toBeNull();
+    const pubLines = pubCsv!.trim().split("\n");
+    expect(pubLines).toHaveLength(2); // header + 1 post-toggle vote
+    expect(pubLines[1]).toContain(",2,-1,2026-12-09T00:00:00.000Z");
+    expect(pubCsv).not.toContain(".456Z");
+    expect(pubCsv).not.toContain("10:16:");
+
+    // Admin export: ALL votes (both private-era & public-era) with exact timestamps
+    const adminCsv = await conv.exportVotesCsv(token);
+    expect(adminCsv).not.toBeNull();
+    expect(adminCsv!.trim().split("\n")).toHaveLength(3);
+    expect(adminCsv).toContain(new Date(tPublicVote).toISOString());
+
+    // C-F7 & M-59: Start a public paginated export, then flip openData OFF mid-stream
+    const prep = await conv.prepareVotesExport(null);
+    expect(prep).not.toBeNull();
+    expect(prep!.isAdmin).toBe(false);
+    expect(await conv.checkExportPolicyGen(prep!.exportPolicyGen)).toBe(true);
+
+    await conv.updateSettings(token, { openData: false }, false, tToggle + 10_000);
+
+    // In-flight public export is IMMEDIATELY revoked on Conversation AND VoteShard!
+    expect(await conv.checkExportPolicyGen(prep!.exportPolicyGen)).toBe(false);
+    const revokedLocal = await conv.dumpLocalVotesBatch(0, 100, {
+      expectedExportPolicyGen: prep!.exportPolicyGen,
+      isAdmin: false,
+    });
+    expect(revokedLocal.revoked).toBe(true);
+    expect(revokedLocal.votes).toEqual([]);
+
+    const revokedShard = await shardPublic.dumpVotesBatch(0, 100, {
+      expectedExportPolicyGen: prep!.exportPolicyGen,
+      isAdmin: false,
+    });
+    expect(revokedShard.revoked).toBe(true);
+    expect(revokedShard.votes).toEqual([]);
+  });
+});
+
+describe("M-16: Public /results single-vote timing-differencing guard", () => {
+  it("defers public snapshot refresh until >= 3 new votes, >= 3 new voters, or >= 60s elapsed", async () => {
+    const h = createDoHarness();
+    const t0 = Date.UTC(2026, 11, 9, 10, 0, 0);
+    // Use Conversation without setAlarm so computeResults exercises synchronous refresh guard directly
+    const adapter = new NodeSqliteAdapter();
+    const ctx = {
+      storage: {
+        sql: adapter,
+        transactionSync: <T>(fn: () => T): T => fn(),
+      },
+    } as any;
+    const conv = new Conversation(ctx, {} as Env);
+    const hash = await sha256Hex("b".repeat(32));
+    await conv.initConversation(
+      "m16poll001",
+      {
+        title: "Timing Guard",
+        description: "",
+        autoApprove: true,
+        allowSubmissions: true,
+        openData: false,
+        status: "open",
+      },
+      ["S1", "S2", "S3", "S4"],
+      hash,
+      t0,
+    );
+
+    // Seed initial 4 voters (12 votes) and compute initial snapshot at t0
+    for (let i = 0; i < 4; i++) {
+      const pid = crypto.randomUUID();
+      await conv.castVote(pid, 1, i < 2 ? 1 : -1, t0);
+      await conv.castVote(pid, 2, i < 2 ? 1 : -1, t0);
+      await conv.castVote(pid, 3, i < 2 ? -1 : 1, t0);
+    }
+    const r0 = await conv.getResults(null, t0);
+    expect(r0?.result.nVotes).toBe(12);
+
+    // 1 new vote at t0 + 20s (< 60s, voteDelta = 1 < 3) -> MUST NOT reveal single-vote delta!
+    const singleVoter = crypto.randomUUID();
+    await conv.castVote(singleVoter, 1, 1, t0 + 20_000);
+    const r1 = await conv.getResults(null, t0 + 25_000);
+    expect(r1?.result.nVotes).toBe(12);
+
+    // 2nd new vote (voteDelta = 2 < 3) -> still deferred!
+    await conv.castVote(singleVoter, 2, 1, t0 + 26_000);
+    const r2 = await conv.getResults(null, t0 + 30_000);
+    expect(r2?.result.nVotes).toBe(12);
+
+    // 3rd new vote (voteDelta = 3 >= 3) -> refreshes snapshot!
+    await conv.castVote(singleVoter, 3, 1, t0 + 31_000);
+    const r3 = await conv.getResults(null, t0 + 35_000);
+    expect(r3?.result.nVotes).toBe(15);
+
+    // Another single vote, then >= 60s elapses -> refreshes after 60s defer window!
+    await conv.castVote(singleVoter, 4, 1, t0 + 36_000);
+    const r4Early = await conv.getResults(null, t0 + 55_000);
+    expect(r4Early?.result.nVotes).toBe(15);
+    const r4After60s = await conv.getResults(null, t0 + 35_000 + 60_000);
+    expect(r4After60s?.result.nVotes).toBe(16);
+  });
+});
+
+describe("M-23, M-24, M-27, M-28, M-30, M-35, M-38, M-52, M-60", () => {
+  it("M-23: tracks closeGeneration on close/reopen/rejection and rejects stale cross-isolate shard votes", async () => {
+    const h = createDoHarness();
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { id, conv, token } = await h.initPoll("m23poll001", {}, ["S1", "S2"], now);
+
+    const pid = crypto.randomUUID();
+    const shardId = shardIndexForPid(pid, 16);
+    const shard = h.env.VOTE_SHARD.getByName(voteShardName(id, shardId)) as VoteShard;
+
+    const meta0 = await conv.getHotMetadata(now);
+    expect(meta0?.closeGeneration).toBe(0);
+
+    expect(
+      (
+        await shard.castVote({
+          conversationId: id,
+          shardId,
+          pid,
+          sid: 1,
+          value: 1,
+          now,
+          skipNext: true,
+          expectedCloseGeneration: 0,
+        })
+      ).ok,
+    ).toBe(true);
+    await shard.flushToCoordinator();
+
+    // Admin rejects statement 2 -> closeGeneration increments to 1, pushed to shard
+    await conv.moderateStatement(token, 2, "reject");
+    const meta1 = await conv.getHotMetadata(now + 100);
+    expect(meta1?.closeGeneration).toBe(1);
+
+    // Stale isolate still sending expectedCloseGeneration=0 gets 409!
+    const staleReject = await shard.castVote({
+      conversationId: id,
+      shardId,
+      pid,
+      sid: 2,
+      value: 1,
+      now: now + 200,
+      skipNext: true,
+      expectedCloseGeneration: 0,
+    });
+    expect(staleReject).toMatchObject({ ok: false, status: 409, code: "stale_close_generation" });
+
+    // Admin closes poll -> closeGeneration increments to 2, closed=true pushed to ALL shards
+    await conv.updateSettings(token, { status: "closed" }, false, now + 300);
+    const closedVote = await shard.castVote({
+      conversationId: id,
+      shardId,
+      pid,
+      sid: 1,
+      value: -1,
+      now: now + 400,
+      skipNext: true,
+      expectedCloseGeneration: 1,
+    });
+    expect(closedVote).toMatchObject({ ok: false, status: 400, code: "conversation_closed" });
+
+    // Reopening increments closeGeneration to 3 -> fresh expectedCloseGeneration=3 succeeds!
+    await conv.updateSettings(token, { status: "open" }, false, now + 500);
+    const meta3 = await conv.getHotMetadata(now + 600);
+    expect(meta3?.closeGeneration).toBe(3);
+    const reopenedVote = await shard.castVote({
+      conversationId: id,
+      shardId,
+      pid,
+      sid: 1,
+      value: -1,
+      now: now + 700,
+      skipNext: true,
+      expectedCloseGeneration: 3,
+    });
+    expect(reopenedVote.ok).toBe(true);
+  });
+
+  it("M-24: sanitizeAltUrl rejects protocol-relative, backslash, and arbitrary external origins", () => {
+    expect(sanitizeAltUrl("/c/abc1234567")).toBe("/c/abc1234567");
+    expect(sanitizeAltUrl("/r/abc1234567?lang=en")).toBe("/r/abc1234567?lang=en");
+    expect(sanitizeAltUrl("https://polis.tw/c/abc1234567")).toBe("https://polis.tw/c/abc1234567");
+    expect(sanitizeAltUrl("https://en.polis.tw/c/abc1234567")).toBe("https://en.polis.tw/c/abc1234567");
+
+    expect(sanitizeAltUrl("//evil.example/phish")).toBe("");
+    expect(sanitizeAltUrl("/\\evil.example/phish")).toBe("");
+    expect(sanitizeAltUrl("https://evil.example/phish")).toBe("");
+    expect(sanitizeAltUrl("https://evilpolis.tw/phish")).toBe("");
+    expect(sanitizeAltUrl("http://polis.tw/c/abc1234567")).toBe("");
+    expect(sanitizeAltUrl("https://user:pass@polis.tw/c/abc1234567")).toBe("");
+    expect(sanitizeAltUrl("javascript:alert(1)")).toBe("");
+  });
+
+  it("M-27: caps touchCache at 10,000 entries in both Conversation and VoteShard", async () => {
+    const h = createDoHarness();
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { conv } = await h.initPoll("m27poll001", {}, ["S1"], now);
+    for (let i = 0; i < 10_200; i++) {
+      (conv as any).setTouchCache(`pid-${i}`, now + i);
+    }
+    expect(((conv as any).touchCache as Map<string, number>).size).toBe(10_000);
+    expect(((conv as any).touchCache as Map<string, number>).has("pid-0")).toBe(false);
+    expect(((conv as any).touchCache as Map<string, number>).has("pid-10199")).toBe(true);
+
+    const shard = h.env.VOTE_SHARD.getByName("shard:m27poll001:0") as VoteShard;
+    for (let i = 0; i < 10_200; i++) {
+      (shard as any).setTouchCache(`pid-${i}`, now + i);
+    }
+    expect(((shard as any).touchCache as Map<string, number>).size).toBe(10_000);
+  });
+
+  it("M-28: transient registry failure does not fail initConversation/updateSettings and retries via alarm()", async () => {
+    const h = createDoHarness();
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const registry = h.env.CONVERSATION.getByName("conversation-registry") as Conversation;
+    const regSpy = vi.spyOn(registry, "registerConversation").mockRejectedValueOnce(new Error("transient registry down"));
+
+    const { id, conv, token } = await h.initPoll("m28poll001", { openData: true }, ["S1"], now);
+    expect((conv as any).getMeta("registry_sync_pending")).toBe("1");
+    expect(h.convAlarms.get(`conv:${id}`)).not.toBeNull();
+
+    // Alarm retries and succeeds cleanly
+    await conv.alarm();
+    expect((conv as any).getMeta("registry_sync_pending")).toBe("");
+    expect(regSpy).toHaveBeenCalledTimes(2);
+
+    // Same resilience on updateSettings
+    regSpy.mockRejectedValueOnce(new Error("transient registry down again"));
+    const updated = await conv.updateSettings(token, { title: "Updated Title" }, false, now + 5000);
+    expect(updated.ok).toBe(true);
+    expect((conv as any).getMeta("registry_sync_pending")).toBe("1");
+    await conv.alarm();
+    expect((conv as any).getMeta("registry_sync_pending")).toBe("");
+  });
+
+  it("M-30: persists shardCount at initConversation even if env.VOTE_SHARD_COUNT changes later", async () => {
+    const h = createDoHarness({ VOTE_SHARD_COUNT: "12" });
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { conv } = await h.initPoll("m30poll001", {}, ["S1"], now);
+
+    expect((await conv.getHotMetadata(now))?.shardCount).toBe(12);
+    // Operator later changes env.VOTE_SHARD_COUNT to 4
+    h.env.VOTE_SHARD_COUNT = "4";
+    expect((await conv.getHotMetadata(now + 1000))?.shardCount).toBe(12);
+  });
+
+  it("M-35 & M-38: takedownConversation closes/delists poll and rotateAdminToken rotates credentials safely", async () => {
+    const h = createDoHarness();
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { id, conv, token } = await h.initPoll("m35poll001", { openData: true }, ["S1"], now);
+    const registry = h.env.CONVERSATION.getByName("conversation-registry") as Conversation;
+
+    // M-38: rotateAdminToken rejects wrong current token & invalid hash, then rotates cleanly
+    const newToken = "f".repeat(32);
+    const newHash = await sha256Hex(newToken);
+    expect((await conv.rotateAdminToken("wrong", newHash, now)).ok).toBe(false);
+    expect((await conv.rotateAdminToken(token, "not-a-sha256", now)).ok).toBe(false);
+    expect((await conv.rotateAdminToken(token, newHash, now)).ok).toBe(true);
+
+    // Old token rejected, new token accepted
+    expect("error" in (await conv.adminOverview(token))).toBe(true);
+    expect("error" in (await conv.adminOverview(newToken))).toBe(false);
+
+    // M-35: takedownConversation closes poll, disables openData, and delists from registry
+    const td = await conv.takedownConversation("Code of Conduct violation", now + 1000);
+    expect(td.ok).toBe(true);
+    const info = await conv.publicInfo();
+    expect(info?.status).toBe("closed");
+    expect(info?.openData).toBe(false);
+    expect(info?.allowSubmissions).toBe(false);
+
+    const pubList = await registry.listRegisteredConversations({ includePrivate: false, limit: 20 });
+    expect(pubList.conversations.some((c) => c.id === id)).toBe(false);
+    const adminList = await registry.listRegisteredConversations({
+      includePrivate: true,
+      includeDelisted: true,
+      limit: 20,
+    });
+    const entry = adminList.conversations.find((c) => c.id === id);
+    expect(entry?.delisted).toBe(true);
+    expect(entry?.delistedReason).toBe("Code of Conduct violation");
+  });
+
+  it("M-52: verifyAdmin uses crypto.subtle.timingSafeEqual when available", async () => {
+    const h = createDoHarness();
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { conv, token } = await h.initPoll("m52poll001", {}, ["S1"], now);
+
+    const mockTse = vi.fn((a: ArrayBufferView, b: ArrayBufferView) => {
+      const ua = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+      const ub = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+      if (ua.length !== ub.length) return false;
+      return ua.every((v, idx) => v === ub[idx]);
+    });
+    const subtle = crypto.subtle as SubtleCrypto & { timingSafeEqual?: typeof mockTse };
+    const prev = subtle.timingSafeEqual;
+    subtle.timingSafeEqual = mockTse;
+    try {
+      expect("error" in (await conv.adminOverview(token))).toBe(false);
+      expect("error" in (await conv.adminOverview("wrong-token"))).toBe(true);
+      expect(mockTse).toHaveBeenCalledTimes(2);
+    } finally {
+      if (prev === undefined) delete subtle.timingSafeEqual;
+      else subtle.timingSafeEqual = prev;
+    }
+  });
+
+  it("M-60: prunes expired ip:, admit_ip:, admit_pid:, and old pid: rows on daily salt rollover", async () => {
+    const h = createDoHarness();
+    const day1 = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const day2 = Date.UTC(2026, 11, 10, 10, 0, 0);
+    const { conv, sql } = await h.initPoll("m60poll001", {}, ["S1"], day1);
+
+    await conv.getHotMetadata(day1);
+    sql.exec(
+      `INSERT INTO rate_limits (bucket_key, count, window_start, total) VALUES
+         ('ip:2026-12-09:oldhash', 3, ?, 3),
+         ('admit_ip:staleip', 5, ?, 5),
+         ('pid:very-old-pid', 1, ?, 1),
+         ('pid:recent-pid', 2, ?, 2)`,
+      day1,
+      day1 - 36 * 60 * 60 * 1000,
+      day2 - 10 * 24 * 60 * 60 * 1000,
+      day2 - 60 * 60 * 1000,
+    );
+
+    // Day rollover triggers getOrRotateDailySalt() pruning
+    await conv.getHotMetadata(day2);
+
+    const remaining = sql
+      .exec(`SELECT bucket_key FROM rate_limits ORDER BY bucket_key`)
+      .toArray()
+      .map((r) => String(r.bucket_key));
+    expect(remaining).not.toContain("ip:2026-12-09:oldhash");
+    expect(remaining).not.toContain("admit_ip:staleip");
+    expect(remaining).not.toContain("pid:very-old-pid");
+    expect(remaining).toContain("pid:recent-pid");
+  });
+});
+
+describe("M-08: Alarm exponential backoff/circuit breaker and bounded recompute sampling", () => {
+  it("backs off exponentially and opens circuit breaker after 5 consecutive alarm failures", async () => {
+    const h = createDoHarness();
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { id, conv } = await h.initPoll("m08alarm01", {}, ["S1", "S2"], now);
+
+    const recomputeSpy = vi.spyOn(conv as any, "recompute").mockRejectedValue(new Error("simulated OOM"));
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      for (let i = 1; i <= 5; i++) {
+        await conv.alarm();
+        expect(Number((conv as any).getMeta("alarmFailureCount"))).toBe(i);
+      }
+      expect(recomputeSpy).toHaveBeenCalledTimes(5);
+      const circuitUntil = Number((conv as any).getMeta("alarmCircuitOpenUntil"));
+      expect(circuitUntil).toBeGreaterThan(Date.now());
+
+      // 6th alarm while circuit is open skips recompute completely!
+      await conv.alarm();
+      expect(recomputeSpy).toHaveBeenCalledTimes(5);
+    } finally {
+      errSpy.mockRestore();
+    }
+
+    // Bounded sampling guard in collectAllApprovedVotes caps returned VoteRow[]
+    recomputeSpy.mockRestore();
+    for (let p = 0; p < 30; p++) {
+      const pid = crypto.randomUUID();
+      await conv.castVote(pid, 1, 1, now + p);
+      await conv.castVote(pid, 2, -1, now + p);
+    }
+    const sampled = await (conv as any).collectAllApprovedVotes(id, new Set([1, 2]), 20);
+    expect(sampled.length).toBeLessThanOrEqual(20);
+    expect(sampled.length).toBeGreaterThan(0);
+
+    // VoteShard alarm circuit breaker after 5 consecutive flush failures
+    const shard = h.env.VOTE_SHARD.getByName(voteShardName(id, 0)) as VoteShard;
+    await shard.castVote({
+      conversationId: id,
+      shardId: 0,
+      pid: crypto.randomUUID(),
+      sid: 1,
+      value: 1,
+      now,
+      skipNext: true,
+    });
+    const flushSpy = vi.spyOn(shard, "flushToCoordinator").mockRejectedValue(new Error("coord unavailable"));
+    const shardErrSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      for (let i = 1; i <= 5; i++) {
+        await shard.alarm();
+        expect(Number((shard as any).getMeta("alarmFailureCount"))).toBe(i);
+      }
+      expect(flushSpy).toHaveBeenCalledTimes(5);
+      await shard.alarm();
+      expect(flushSpy).toHaveBeenCalledTimes(5);
+    } finally {
+      shardErrSpy.mockRestore();
+      flushSpy.mockRestore();
+    }
+  });
+});
+
+describe("C-F1: Bounded rejected statement retention and paginated adminOverview", () => {
+  it("caps stored rejected rows at 200 while keeping rate-limit counters intact and supports rejected pagination", async () => {
+    const h = createDoHarness();
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { conv, token, sql } = await h.initPoll("cf1poll001", { aiModeration: "auto" }, ["Seed"], now);
+
+    for (let i = 0; i < 205; i++) {
+      sql.exec(
+        `INSERT INTO statements (text, submitter_pid, status, is_seed, created_at) VALUES (?, ?, 'rejected', 0, ?)`,
+        `Old rejected ${i}`,
+        crypto.randomUUID(),
+        now + i,
+      );
+    }
+
+    const spamPid = crypto.randomUUID();
+    const rejectDecision = {
+      decision: "reject" as const,
+      code: "moderation_spam",
+      error: "rejected",
+      httpStatus: 422,
+      scores: {
+        safeCivil: 0.1,
+        noPiiOrPromo: 0.1,
+        onTopic: 0.1,
+        clearClaim: 0.1,
+        semanticDup: 0.0,
+        langConfidence: 0.9,
+      },
+      clairicFlagged: true,
+      detectedLang: "en" as const,
+      moderationNote: "{}",
+    };
+
+    const sub = await conv.submitStatement(spamPid, "Spam rejection trigger", now + 1000, "ip-spam", null, rejectDecision);
+    expect(sub).toMatchObject({ ok: false, status: 422 });
+
+    // Stored rejected rows pruned to exactly 200
+    const rejCount = Number(sql.exec(`SELECT COUNT(*) AS n FROM statements WHERE status = 'rejected'`).one().n);
+    expect(rejCount).toBe(200);
+    // Rejected submission did NOT insert a participant row
+    const spamPart = sql.exec(`SELECT 1 FROM participants WHERE pid = ?`, spamPid).toArray();
+    expect(spamPart).toHaveLength(0);
+    // Rate-limit counter WAS recorded independently of rejected pruning
+    const rl = sql.exec(`SELECT total FROM rate_limits WHERE bucket_key = ?`, `pid:${spamPid}`).one();
+    expect(Number(rl.total)).toBe(1);
+
+    // Paginated adminOverview
+    const page1 = await conv.adminOverview(token, false, { rejectedLimit: 25 });
+    expect("error" in page1).toBe(false);
+    if ("error" in page1) return;
+    const rej1 = page1.statements.filter((s) => s.status === "rejected");
+    expect(rej1).toHaveLength(25);
+    expect(page1.rejectedPagination.hasMore).toBe(true);
+    expect(page1.rejectedPagination.nextBeforeSid).not.toBeNull();
+
+    const page2 = await conv.adminOverview(token, false, {
+      rejectedLimit: 25,
+      rejectedBeforeSid: page1.rejectedPagination.nextBeforeSid!,
+    });
+    expect("error" in page2).toBe(false);
+    if ("error" in page2) return;
+    const rej2 = page2.statements.filter((s) => s.status === "rejected");
+    expect(rej2).toHaveLength(25);
+    expect(Math.max(...rej2.map((s) => s.sid))).toBeLessThan(Math.min(...rej1.map((s) => s.sid)));
+  });
+});
+
+describe("C-F5 & C-F6: Post-await revalidation on translations and pre-claim/pre-reserve job freshness", () => {
+  it("C-F5: does not persist or return statement translation if statement is rejected mid-flight", async () => {
+    let releaseAi!: () => void;
+    const gate = new Promise<void>((r) => {
+      releaseAi = r;
+    });
+    const aiRun = vi.fn(async () => {
+      await gate;
+      return { response: "日本語に翻訳された意見です。" };
+    });
+    const h = createDoHarness({ AI: { run: aiRun } });
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { conv, token, sql } = await h.initPoll("cf5stmt001", {}, ["Statement to revoke mid-flight"], now);
+
+    const inflight = conv.translateStatement(1, "ja", now);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Moderator rejects sid=1 while AI translation is awaited
+    await conv.moderateStatement(token, 1, "reject");
+    releaseAi();
+
+    const res = await inflight;
+    expect(res).toMatchObject({ ok: false, status: 404 });
+
+    // Must NOT have persisted to statement_translations!
+    const persisted = sql.exec(`SELECT * FROM statement_translations WHERE sid = 1 AND lang = 'ja'`).toArray();
+    expect(persisted).toHaveLength(0);
+
+    // Fallback path when AI throws after mid-flight rejection ALSO returns 404 (never returns rejected text!)
+    let releaseFail!: () => void;
+    const failGate = new Promise<void>((r) => {
+      releaseFail = r;
+    });
+    aiRun.mockImplementation(async () => {
+      await failGate;
+      throw new Error("provider failure");
+    });
+    await conv.addSeedStatement(token, "Second statement to reject on fallback", now + 10);
+    const failInflight = conv.translateStatement(2, "fr", now + 20);
+    await Promise.resolve();
+    await Promise.resolve();
+    await conv.moderateStatement(token, 2, "reject");
+    releaseFail();
+    const failRes = await failInflight;
+    expect(failRes).toMatchObject({ ok: false, status: 404 });
+  });
+
+  it("C-F5: does not persist or return synthesis translation if synthesis is superseded mid-flight", async () => {
+    let releaseAi!: () => void;
+    const gate = new Promise<void>((r) => {
+      releaseAi = r;
+    });
+    const aiRun = vi.fn(async () => {
+      await gate;
+      return { response: JSON.stringify({ overview: { summary: "Translated", participantContext: "" }, themes: [], commonGround: { summary: "", keyPoints: [] }, groupPortraits: [], tensions: [] }) };
+    });
+    const h = createDoHarness({ AI: { run: aiRun } });
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { conv, token, sql } = await h.initPoll("cf5syn0001", {}, ["S1", "S2", "S3"], now);
+
+    const readySynthesis: SensemakingSynthesis = {
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      model: "meta/muse-ember-1.1",
+      generatedAt: now - 5000,
+      mathRevision: 1,
+      lang: "en",
+      overview: { summary: "Original summary", participantContext: "10 voters", citedStatementIds: [1] },
+      themes: [],
+      commonGround: { summary: "CG", keyPoints: [] },
+      groupPortraits: [],
+      tensions: [],
+      provenance: {
+        generatedAt: now - 5000,
+        mathRevision: 1,
+        participantCount: 10,
+        clusteredCount: 10,
+        statementCount: 3,
+        voteCount: 30,
+        groupCount: 2,
+      },
+    };
+    (conv as any).setMeta("synthesis_data", JSON.stringify(readySynthesis));
+    vi.spyOn(conv, "getResults").mockResolvedValue({
+      result: {
+        conversationId: "cf5syn0001",
+        computedAt: 1,
+        nParticipantsTotal: 10,
+        nParticipantsClustered: 10,
+        nVotes: 30,
+        nStatements: 3,
+        inclusionThreshold: 2,
+        k: 2,
+        silhouette: 0.7,
+        points: [],
+        groups: [
+          { id: 0, label: "A", size: 5, center: [1, 0], representative: [], statementStats: [] },
+          { id: 1, label: "B", size: 5, center: [-1, 0], representative: [], statementStats: [] },
+        ],
+        consensus: { agree: [], disagree: [] },
+        statementStats: [],
+      },
+      you: null,
+    });
+
+    const inflight = conv.translateSynthesis("ja", now);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Moderator rejects sid=1 -> clears synthesis_data & synthesis_translations while AI translation is awaited
+    await conv.moderateStatement(token, 1, "reject");
+    releaseAi();
+
+    const res = await inflight;
+    expect(res).toMatchObject({ ok: false, status: 404 });
+
+    const persisted = sql.exec(`SELECT * FROM synthesis_translations`).toArray();
+    expect(persisted).toHaveLength(0);
+  });
+
+  it("C-F6: superseded synthesis job never writes SYNTHESIS_AI_CLAIM_KEY or calls NeuronCoordinator.reserve()", async () => {
+    const reserveSpy = vi.fn().mockResolvedValue(true);
+    const aiRun = vi.fn().mockResolvedValue({ response: "{}" });
+    const h = createDoHarness({
+      AI: { run: aiRun },
+      NEURON_COORDINATOR: { getByName: () => ({ reserve: reserveSpy }) },
+    });
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { id, conv } = await h.initPoll("cf6job0001", {}, ["S1", "S2", "S3"], now);
+
+    (conv as any).setMeta(
+      "synthesis_pending",
+      JSON.stringify({ jobId: "job-old", sourceRevision: 10, startedAt: now }),
+    );
+
+    // Supersede synthesis_pending DURING await getResults()!
+    vi.spyOn(conv, "getResults").mockImplementation(async () => {
+      (conv as any).setMeta(
+        "synthesis_pending",
+        JSON.stringify({ jobId: "job-newer", sourceRevision: 11, startedAt: now + 100 }),
+      );
+      return {
+        result: {
+          conversationId: id,
+          computedAt: 10,
+          nParticipantsTotal: 10,
+          nParticipantsClustered: 10,
+          nVotes: 30,
+          nStatements: 3,
+          inclusionThreshold: 2,
+          k: 2,
+          silhouette: 0.7,
+          points: [],
+          groups: [
+            { id: 0, label: "A", size: 5, center: [1, 0], representative: [], statementStats: [] },
+            { id: 1, label: "B", size: 5, center: [-1, 0], representative: [], statementStats: [] },
+          ],
+          consensus: { agree: [], disagree: [] },
+          statementStats: [],
+        },
+        you: null,
+      };
+    });
+
+    const result = await conv.processSensemakingJob(10, "job-old", now);
+    expect(result.ok).toBe(true);
+    expect((conv as any).getMeta(SYNTHESIS_AI_CLAIM_KEY)).toBeNull();
+    expect(reserveSpy).not.toHaveBeenCalled();
+    expect(aiRun).not.toHaveBeenCalled();
+    expect(JSON.parse((conv as any).getMeta("synthesis_pending")).jobId).toBe("job-newer");
+  });
+});
