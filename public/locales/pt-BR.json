@@ -176,5 +176,14 @@
   "a.liveVoteOnlyOff": "Retomar envios dos participantes",
   "p.submissionsPaused": "O envio de novas afirmações está pausado durante a sessão ao vivo — você pode continuar votando em todas as afirmações.",
   "r.presentMode": "Modo apresentação",
-  "r.exitPresentMode": "Sair do modo apresentação"
+  "r.exitPresentMode": "Sair do modo apresentação",
+  "p.translating": "Traduzindo…",
+  "p.modUnsafe": "Esta afirmação não pôde ser publicada porque pode violar as diretrizes de cordialidade ou segurança.",
+  "p.modPiiPromo": "Esta afirmação não pôde ser publicada porque parece conter informações de contato pessoais, links ou conteúdo promocional.",
+  "p.modOffTopic": "Esta afirmação não pôde ser publicada porque parece não ter relação com o tema desta deliberação.",
+  "p.modUnclear": "Escreva uma única afirmação clara com a qual outras pessoas possam Concordar ou Discordar.",
+  "a.aiModeration": "Moderação por IA (Clef + Clairic)",
+  "a.aiModOff": "Desativada (conforme a configuração de aprovação manual ou automática)",
+  "a.aiModAssist": "Pré-triagem por IA + revisão humana",
+  "a.aiModAuto": "Triagem automática rigorosa por IA + tradução automática para 30 idiomas"
 }

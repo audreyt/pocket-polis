@@ -92,11 +92,28 @@ export const STRINGS = {
   "p.showOriginal": ["顯示原文", "Show original"],
   "p.showTranslation": ["顯示譯文", "Show translation"],
   "p.translatedFrom": ["譯自 {lang}", "Translated from {lang}"],
+  "p.translating": ["翻譯中⋯", "Translating…"],
   "p.syncSaved": ["所有投票已儲存", "All votes saved"],
   "p.syncSyncing": ["正在同步 {n} 筆投票⋯", "Syncing {n} votes…"],
   "p.syncRetrying": ["已暫存於本機；重試中⋯", "Saved locally; retrying…"],
   "p.rateLimited": ["送出過於頻繁，請稍候再試。", "You're submitting a bit too fast. Please wait a moment and try again."],
   "p.duplicateStatement": ["已有相似的意見。", "A similar statement already exists."],
+  "p.modUnsafe": [
+    "此意見可能違反友善與安全準則，無法公開。",
+    "This statement could not be published because it may violate civility or safety guidelines.",
+  ],
+  "p.modPiiPromo": [
+    "此意見疑似包含個人聯絡資訊、連結或廣告內容，無法公開。",
+    "This statement could not be published because it appears to contain personal contact info, links, or promotional content.",
+  ],
+  "p.modOffTopic": [
+    "此意見似乎與本場審議主題無關，無法公開。",
+    "This statement could not be published because it appears off-topic for this deliberation.",
+  ],
+  "p.modUnclear": [
+    "請提出一句清晰明確、他人能選擇同意或不同意的主張。",
+    "Please write a single clear statement that others can Agree or Disagree with.",
+  ],
   "p.submissionsPaused": ["現場活動期間暫停提出新意見，你可以繼續為所有意見投票。", "New statement submissions are paused during the live session — you can keep voting on all statements."],
 
   // 結果頁
@@ -224,6 +241,10 @@ export const STRINGS = {
     "Link to another-language version (optional; shown on the participate and results pages)",
   ],
   "a.settingOpenData": ["公開資料下載（任何人可下載匿名化 CSV）", "Public data export (anyone can download the anonymized CSV)"],
+  "a.aiModeration": ["AI 審核（Clef + Clairic）", "AI moderation (Clef + Clairic)"],
+  "a.aiModOff": ["關閉（依自動或人工核准設定）", "Off (use manual or auto-approve setting)"],
+  "a.aiModAssist": ["AI 預檢 + 人工審查", "AI pre-screen + human review"],
+  "a.aiModAuto": ["嚴格 AI 自動把關 + 30 語系自動翻譯", "Strict AI auto-gate + 30-lang auto-translate"],
   "a.saved": ["已儲存。", "Saved."],
   "a.saveFail": ["儲存失敗：{msg}", "Couldn't save: {msg}"],
   "a.pendingTitle": ["待核准意見（{n}）", "Waiting for approval ({n})"],

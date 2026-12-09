@@ -176,5 +176,14 @@
   "a.liveVoteOnlyOff": "Reprendre les soumissions des participants",
   "p.submissionsPaused": "Les nouvelles soumissions de propositions sont en pause pendant la session en direct — vous pouvez continuer à voter sur toutes les propositions.",
   "r.presentMode": "Mode présentation",
-  "r.exitPresentMode": "Quitter le mode présentation"
+  "r.exitPresentMode": "Quitter le mode présentation",
+  "p.translating": "Traduction…",
+  "p.modUnsafe": "Cette proposition n’a pas pu être publiée, car elle pourrait enfreindre les règles de civilité ou de sécurité.",
+  "p.modPiiPromo": "Cette proposition n’a pas pu être publiée, car elle semble contenir des coordonnées personnelles, des liens ou du contenu promotionnel.",
+  "p.modOffTopic": "Cette proposition n’a pas pu être publiée, car elle semble hors sujet pour cette délibération.",
+  "p.modUnclear": "Veuillez rédiger une seule proposition claire, avec laquelle les autres pourront être D'accord ou Pas d'accord.",
+  "a.aiModeration": "Modération par IA (Clef + Clairic)",
+  "a.aiModOff": "Désactivée (selon le réglage d’approbation manuelle ou automatique)",
+  "a.aiModAssist": "Pré-vérification par IA + révision humaine",
+  "a.aiModAuto": "Filtrage automatique strict par IA + traduction automatique en 30 langues"
 }

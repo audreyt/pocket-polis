@@ -7,4 +7,12 @@ interface Env {
   SYNTHESIS_COOLDOWN_MS?: string;
   /** Optional vote shard count per conversation (defaults to 16). */
   VOTE_SHARD_COUNT?: string;
+  /** Optional Cloudflare AI Gateway ID for Unified Billing translation calls (defaults to "default"). */
+  AI_GATEWAY_ID?: string;
+  /** Optional primary translation model via AI Gateway (defaults to "meta/muse-ember-1.1"). */
+  TRANSLATION_MODEL?: string;
+  /** Optional backup gateway translation model (defaults to "google/gemini-4-hydrogen"). */
+  TRANSLATION_FALLBACK_MODEL?: string;
+  /** Optional reasoning effort for gateway translation batches (defaults to "max"). */
+  TRANSLATION_REASONING_EFFORT?: string;
 }

@@ -65,6 +65,8 @@ let retryTimer = null;
 let retryFailures = 0;
 let refreshTimer = null;
 let submitBusy = false;
+const translatedAttempted = new Set();
+const inflightTranslate = new Map();
 
 function fail(message) {
   titleNode.textContent = t("p.loadFail");
@@ -126,13 +128,47 @@ function pickNextStatement() {
   return unvoted[unvoted.length - 1];
 }
 
+function ensureCardTranslation(stmt) {
+  if (!stmt || stmt.translated === true || !stmt.originalLang || stmt.originalLang === lang) return;
+  const key = `${stmt.sid}:${lang}`;
+  if (translatedAttempted.has(key) || inflightTranslate.has(key)) return;
+  const p = api(`/api/conversations/${convId}/translate?sid=${stmt.sid}&lang=${encodeURIComponent(lang)}`, {
+    retries: 1,
+  })
+    .then((res) => {
+      translatedAttempted.add(key);
+      if (res && res.translated === true && typeof res.text === "string" && res.text.trim()) {
+        stmt.text = res.text.trim();
+        stmt.translated = true;
+        if (current && current.sid === stmt.sid) {
+          showingOriginal = false;
+          renderStatementCard();
+        }
+      }
+    })
+    .catch(() => {
+      translatedAttempted.add(key);
+    })
+    .finally(() => {
+      inflightTranslate.delete(key);
+      if (current && current.sid === stmt.sid) {
+        renderStatementCard();
+      }
+    });
+  inflightTranslate.set(key, p);
+}
+
 function renderStatementCard() {
   if (!current) return;
+  ensureCardTranslation(current);
+  const translateKey = `${current.sid}:${lang}`;
+  const isTranslating = inflightTranslate.has(translateKey);
   const hasOriginal = Boolean(current.translated === true && current.originalText);
   statementText.textContent = showingOriginal && hasOriginal ? current.originalText : current.text;
   if (hasOriginal) {
     toggleOriginalBtn.textContent = showingOriginal ? t("p.showTranslation") : t("p.showOriginal");
     toggleOriginalBtn.setAttribute("aria-pressed", String(showingOriginal));
+    show(toggleOriginalBtn, true);
     if (current.originalLang) {
       translatedFrom.textContent = t("p.translatedFrom", { lang: current.originalLang });
       show(translatedFrom, true);
@@ -140,7 +176,13 @@ function renderStatementCard() {
       show(translatedFrom, false);
     }
     show(translationBar, true);
+  } else if (isTranslating) {
+    show(toggleOriginalBtn, false);
+    translatedFrom.textContent = tf("p.translating", "翻譯中⋯", "Translating…");
+    show(translatedFrom, true);
+    show(translationBar, true);
   } else {
+    show(toggleOriginalBtn, true);
     show(translationBar, false);
   }
 }
@@ -314,14 +356,21 @@ submitButton.addEventListener("click", async () => {
     const result = await api(`/api/conversations/${convId}/statements`, {
       method: "POST",
       retries: 0,
-      body: { pid, text },
+      body: { pid, text, lang },
     });
     textarea.value = "";
     submitMessage.textContent = result.status === "approved" ? t("p.submitApproved") : t("p.submitPending");
     show(submitMessage, true);
     if (result.status === "approved") {
       if (result.sid && !statements.some((s) => s.sid === result.sid)) {
-        statements.push({ sid: result.sid, text, originalText: text, translated: false, voteCount: 0 });
+        statements.push({
+          sid: result.sid,
+          text,
+          originalText: text,
+          originalLang: result.originalLang || lang,
+          translated: false,
+          voteCount: 0,
+        });
       }
       const progress = getProgress();
       renderProgress(progress);
@@ -348,6 +397,30 @@ submitButton.addEventListener("click", async () => {
       /duplicate|already exists|similar/i.test(error.message)
     ) {
       submitMessage.textContent = t("p.duplicateStatement");
+    } else if (code === "moderation_unsafe") {
+      submitMessage.textContent = tf(
+        "p.modUnsafe",
+        "此意見可能違反友善與安全準則，無法公開。",
+        "This statement could not be published because it may violate civility or safety guidelines.",
+      );
+    } else if (code === "moderation_pii_or_promo") {
+      submitMessage.textContent = tf(
+        "p.modPiiPromo",
+        "此意見疑似包含個人聯絡資訊、連結或廣告內容，無法公開。",
+        "This statement could not be published because it appears to contain personal contact info, links, or promotional content.",
+      );
+    } else if (code === "moderation_off_topic") {
+      submitMessage.textContent = tf(
+        "p.modOffTopic",
+        "此意見似乎與本場審議主題無關，無法公開。",
+        "This statement could not be published because it appears off-topic for this deliberation.",
+      );
+    } else if (code === "moderation_unclear_claim") {
+      submitMessage.textContent = tf(
+        "p.modUnclear",
+        "請提出一句清晰明確、他人能選擇同意或不同意的主張。",
+        "Please write a single clear statement that others can Agree or Disagree with.",
+      );
     } else {
       submitMessage.textContent = t("p.submitFail", {
         msg: isNotFoundMessage(error.message) ? t("app.notFound") : error.message,

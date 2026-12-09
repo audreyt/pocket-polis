@@ -64,6 +64,12 @@
       <label class="checkbox-row"><input type="checkbox" id="setting-autoApprove"> <span data-i18n="a.settingAutoApprove">新意見直接公開（否則需你核准）</span></label>
       <label class="checkbox-row"><input type="checkbox" id="setting-allowSubmissions"> <span data-i18n="a.settingAllowSubmissions">開放參與者提出意見</span></label>
       <label class="checkbox-row"><input type="checkbox" id="setting-openData"> <span data-i18n="a.settingOpenData">公開資料下載（任何人可下載匿名化 CSV）</span></label>
+      <label for="setting-aiModeration" data-i18n="a.aiModeration">AI 審核（Clef + Clairic）</label>
+      <select id="setting-aiModeration">
+        <option value="off" data-i18n="a.aiModOff">關閉（依自動或人工核准設定）</option>
+        <option value="assist" data-i18n="a.aiModAssist">AI 預檢 + 人工審查</option>
+        <option value="auto" data-i18n="a.aiModAuto">嚴格 AI 自動把關 + 30 語系自動翻譯</option>
+      </select>
       <label for="setting-altUrl" data-i18n="a.settingAltUrl">另一語言版本的連結（選填，會顯示在參與與結果頁）</label>
       <input type="text" id="setting-altUrl" placeholder="https://…">
       <p id="settings-message" class="muted hidden"></p>

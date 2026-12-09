@@ -176,5 +176,14 @@
   "a.liveVoteOnlyOff": "Wznów zgłaszanie tez",
   "p.submissionsPaused": "Podczas sesji na żywo zgłaszanie nowych tez jest wstrzymane — możesz nadal głosować na wszystkie tezy.",
   "r.presentMode": "Tryb prezentacji",
-  "r.exitPresentMode": "Wyjdź z trybu prezentacji"
+  "r.exitPresentMode": "Wyjdź z trybu prezentacji",
+  "p.translating": "Tłumaczenie…",
+  "p.modUnsafe": "Ta teza nie mogła zostać opublikowana, ponieważ może naruszać zasady kultury wypowiedzi lub bezpieczeństwa.",
+  "p.modPiiPromo": "Ta teza nie mogła zostać opublikowana, ponieważ wygląda na zawierającą dane kontaktowe, linki lub treści promocyjne.",
+  "p.modOffTopic": "Ta teza nie mogła zostać opublikowana, ponieważ wygląda na niezwiązaną z tematem tej deliberacji.",
+  "p.modUnclear": "Napisz jedną jasną tezę, z którą inni mogą się zgodzić lub nie zgodzić.",
+  "a.aiModeration": "Moderacja AI (Clef + Clairic)",
+  "a.aiModOff": "Wyłączona (według ustawienia automatycznego lub ręcznego zatwierdzania)",
+  "a.aiModAssist": "Wstępna weryfikacja AI + przegląd przez człowieka",
+  "a.aiModAuto": "Automatyczna weryfikacja AI + automatyczne tłumaczenie na 30 języków"
 }

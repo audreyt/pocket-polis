@@ -176,5 +176,14 @@
   "a.liveVoteOnlyOff": "Reanudar envíos de participantes",
   "p.submissionsPaused": "El envío de nuevas opiniones está pausado durante la sesión en vivo; puedes seguir votando sobre todas las opiniones.",
   "r.presentMode": "Modo presentación",
-  "r.exitPresentMode": "Salir del modo presentación"
+  "r.exitPresentMode": "Salir del modo presentación",
+  "p.translating": "Traduciendo…",
+  "p.modUnsafe": "Esta opinión no se pudo publicar porque podría violar las normas de respeto o seguridad.",
+  "p.modPiiPromo": "Esta opinión no se pudo publicar porque parece contener datos de contacto personales, enlaces o contenido promocional.",
+  "p.modOffTopic": "Esta opinión no se pudo publicar porque parece no estar relacionada con el tema de esta deliberación.",
+  "p.modUnclear": "Escribe una única opinión clara con la que otras personas puedan estar De acuerdo o En desacuerdo.",
+  "a.aiModeration": "Moderación con IA (Clef + Clairic)",
+  "a.aiModOff": "Desactivada (según el ajuste de aprobación manual o automática)",
+  "a.aiModAssist": "Revisión previa con IA + revisión humana",
+  "a.aiModAuto": "Filtro automático estricto con IA + traducción automática a 30 idiomas"
 }

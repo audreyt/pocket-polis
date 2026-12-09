@@ -1,7 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
-import { GENERATION_NEURON_CEILING, resolveDailyNeuronCeiling } from "./ai-budget";
+import {
+  GENERATION_NEURON_CEILING,
+  NEURON_COORDINATOR_INSTANCE,
+  resolveDailyNeuronCeiling,
+} from "./ai-budget";
 
-export const NEURON_COORDINATOR_INSTANCE = "app";
+export { NEURON_COORDINATOR_INSTANCE };
 const DAY_STATE_KEY = "day";
 
 export interface DailyNeuronState {

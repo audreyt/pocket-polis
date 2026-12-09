@@ -176,5 +176,14 @@
   "a.liveVoteOnlyOff": "Rejesha mawasilisho ya washiriki",
   "p.submissionsPaused": "Uwasilishaji wa kauli mpya umesimamishwa wakati wa kikao cha moja kwa moja — unaweza kuendelea kupiga kura kuhusu kauli zote.",
   "r.presentMode": "Hali ya onyesho",
-  "r.exitPresentMode": "Ondoka kwenye hali ya onyesho"
+  "r.exitPresentMode": "Ondoka kwenye hali ya onyesho",
+  "p.translating": "Inatafsiriwa…",
+  "p.modUnsafe": "Kauli hii haikuweza kuchapishwa kwa sababu inaweza kuvunza miongozo ya adabu au usalama.",
+  "p.modPiiPromo": "Kauli hii haikuweza kuchapishwa kwa sababu inaonekana kuwa na mawasiliano ya binafsi, viungo au maudhui ya matangazo.",
+  "p.modOffTopic": "Kauli hii haikuweza kuchapishwa kwa sababu inaonekana kutokuwa na uhusiano na mada ya mijadala hii.",
+  "p.modUnclear": "Tafadhali andika kauli moja iliyo wazi ambayo wengine wanaweza kusema Nakubali au Sikubali.",
+  "a.aiModeration": "Uchangishaji wa AI (Clef + Clairic)",
+  "a.aiModOff": "Imezimwa (kufuatana na mpangilio wa idhini ya mkono au ya otomatiki)",
+  "a.aiModAssist": "Uchunguzi wa awali wa AI + ukaguzi wa binadamu",
+  "a.aiModAuto": "Uchunguzi wa hayati wa AI + tafsiri otomatiki kwa lugha 30"
 }

@@ -4,7 +4,7 @@ Multilingual Pocket Polis seed pack and launch script for the **"Let Humanity Se
 
 ## Deliberation design & seed pack
 
-- **Primary pack (`seed-pack.json`)**: Uses Audrey's exact **10 canonical English statements verbatim**, covering priority red lines vs. positive vision (`s01`–`s02`), frontier AI company commitments vs. treaties and government/regulator accountability (`s03`–`s05`), vetted independent pre-release evaluators (`s06`), funding firewall rules (`s07`), pilot vs. 1,000-person scale (`s08`), local-to-global agenda feeding (`s09`), and stipends/translation/offline access (`s10`).
+- **Primary pack (`seed-pack.json`)**: Uses the **14 canonical webinar statements** (Audrey's draft after Hélène Landemore's edits, removals, and addenda), covering red lines vs. positive vision (`s01`), pacing/slowdown (`s02`), company public commitments vs. treaties (`s03`), government/international-institution addressees (`s04`), public deadline to explain (`s05`), independent pre-release inspection by Assembly-trusted evaluators (`s06`), pilot vs. 1,000-person scale (`s07`), local-to-global agenda feeding (`s08`), universal core values vs. society adaptation (`s09`), equal participation vs. speed/cost (`s10`), lottery/sortition selection (`s11`), global equal chance vs. guaranteed national seats (`s12`–`s13`), and participant self-governance vs. experts/NGOs (`s14`). (`s07` can be unpublished in 1 click from `/a/:id` if organizers defer pilot sizing to funding.)
 - **30 canonical locales**: Pre-translated across all **30 Pocket Polis locales** (26 LTR + 4 RTL: `ar`, `fa`, `he`, `ur`) with strict propositional equivalence so multilingual votes map onto the same underlying claim.
 - **Suggested additions & backup pack**: `seed-pack.json` includes `suggestedAdditions` (6 contrast/bridge items) and `seed-pack-18-balanced.json` preserves the 18-statement balanced pack (with a 12-statement `lightning` subset) if organizers request extra contrast statements before go-live.
 - **Settings**: `autoApprove: false`, `allowSubmissions: true` (switched to `allowSubmissions: false` for Live Vote-Only Mode during the webinar), `openData: true` (anonymized CSV exports and opinion map JSON are public).
@@ -33,7 +33,8 @@ Multilingual Pocket Polis seed pack and launch script for the **"Let Humanity Se
 
 | File | Purpose |
 |---|---|
-| `seed-pack.json` | Primary launch pack: Audrey's exact 10 canonical statements + 30-locale translations + `suggestedAdditions` |
+| `seed-pack.json` | Primary launch pack: 14 canonical webinar statements (Audrey draft + Hélène Landemore edits) + 30-locale translations + `suggestedAdditions` |
+| `seed-pack-audrey-10.json` | Archived prior 10-statement pack with 30-locale translations |
 | `seed-pack-18-balanced.json` | Backup 18-statement balanced pack (with 12-statement `lightning` subset) |
 | `launch-webinar.mjs` | Dry-run validator (default) and `--execute --base <url>` launcher |
 | `README.md` | Deliberation structure, guardrails, and preflight -> pre-moderate -> Live Vote-Only runbook |

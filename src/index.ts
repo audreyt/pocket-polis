@@ -1,8 +1,13 @@
 import type { Conversation, ConversationSettings, HotConversationMeta } from "./conversation";
 import type { VoteValue } from "./math/types";
 import { createMcpHandler } from "agents/mcp/server";
+import {
+  moderateStatementWithSystemOne,
+  translateIntoAllOtherLocales,
+  type ModerationDecisionResult,
+} from "./ai-moderation-translate";
 import { resolveVoteShardCount } from "./ai-budget";
-import { canonicalizeLocale, invalidateConversationPublicCache } from "./cache";
+import { CANONICAL_LOCALES, canonicalizeLocale, invalidateConversationPublicCache } from "./cache";
 import { formatVotesCsvRows, POLIS_VOTES_HEADER } from "./export";
 import { createPocketPolisMcpServer, isGlobalMcpAdmin } from "./mcp";
 import { createConversationFromInput, randomId, sha256Hex } from "./service";
@@ -32,10 +37,20 @@ export function clearHotMetaCache(): void {
 }
 
 export interface SensemakingQueueMessage {
+  kind?: "sensemaking";
   conversationId: string;
   sourceRevision: number;
   jobId: string;
 }
+
+export interface TranslateStatementQueueMessage {
+  kind: "translate_statement";
+  conversationId: string;
+  sid: number;
+  origin: string;
+}
+
+export type WorkerQueueMessage = SensemakingQueueMessage | TranslateStatementQueueMessage;
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -43,18 +58,69 @@ export default {
   },
 
   async queue(
-    batch: MessageBatch<SensemakingQueueMessage>,
+    batch: MessageBatch<WorkerQueueMessage>,
     env: Env,
     _ctx: ExecutionContext,
   ): Promise<void> {
     for (const msg of batch.messages) {
       try {
-        const { conversationId, sourceRevision, jobId } = msg.body;
-        if (!conversationId || !jobId) {
+        const body = msg.body;
+        if (!body || !body.conversationId) {
           msg.ack();
           continue;
         }
-        const stub = env.CONVERSATION.getByName(`conv:${conversationId}`);
+        const stub = env.CONVERSATION.getByName(`conv:${body.conversationId}`);
+        if (body.kind === "translate_statement") {
+          const sid = Number(body.sid);
+          if (!Number.isInteger(sid) || sid <= 0) {
+            msg.ack();
+            continue;
+          }
+          const info = await stub.getStatementForTranslation(sid);
+          if (!info) {
+            msg.ack();
+            continue;
+          }
+          const missing = CANONICAL_LOCALES.filter(
+            (l) => l !== info.originalLang && !info.existingLangs.includes(l),
+          );
+          if (missing.length === 0) {
+            msg.ack();
+            continue;
+          }
+          const res = await translateIntoAllOtherLocales(env, {
+            text: info.text,
+            originalLang: info.originalLang,
+            topic: info.topic,
+            targetLocales: missing,
+          });
+          const entries = Object.entries(res.translations).filter(
+            (e): e is [typeof missing[number], string] => typeof e[1] === "string" && e[1].length > 0,
+          );
+          if (entries.length > 0) {
+            const payloadMap = Object.fromEntries(entries);
+            const saved = await stub.saveAiStatementTranslations(
+              sid,
+              payloadMap,
+              res.source === "ai-ember" ? "ai-ember" : "ai-gemma",
+              Date.now(),
+            );
+            if (body.origin) {
+              await invalidateConversationPublicCache(body.origin, body.conversationId, {
+                langs: saved.langs,
+                translatedPairs: saved.langs.map((lang) => ({ sid, lang })),
+              });
+            }
+          }
+          msg.ack();
+          continue;
+        }
+
+        const { sourceRevision, jobId } = body as SensemakingQueueMessage;
+        if (!jobId) {
+          msg.ack();
+          continue;
+        }
         const result = await stub.processSensemakingJob(sourceRevision, jobId, Date.now());
         if (result.ok) {
           msg.ack();
@@ -70,7 +136,7 @@ export default {
       }
     }
   },
-} satisfies ExportedHandler<Env, SensemakingQueueMessage>;
+} satisfies ExportedHandler<Env, WorkerQueueMessage>;
 
 // ---- Workers Cache Wrapper ----
 
@@ -441,7 +507,35 @@ async function handleConversationApi(
     }
 
     const langHint = typeof body.lang === "string" ? body.lang : null;
-    const result = await stub.submitStatement(pid, body.text, now, ipHash, langHint);
+    let aiDecision: ModerationDecisionResult | undefined;
+    const supportsPrecheck =
+      typeof (stub as { precheckStatementSubmission?: unknown }).precheckStatementSubmission === "function";
+    if (supportsPrecheck && env.AI) {
+      const precheck = await stub.precheckStatementSubmission(pid, body.text, now, ipHash);
+      if (!precheck.ok) {
+        const status = precheck.status ?? (precheck.error === "not found" ? 404 : 400);
+        return json(
+          { error: precheck.error, ...(precheck.code ? { code: precheck.code } : {}) },
+          status,
+          { "Cache-Control": "no-store, no-cache, must-revalidate" },
+        );
+      }
+      if (precheck.aiModeration !== "off") {
+        aiDecision = await moderateStatementWithSystemOne(
+          env.AI,
+          precheck.aiModeration,
+          {
+            text: body.text.trim(),
+            topic: precheck.topic,
+            description: precheck.description,
+            existingApprovedTexts: precheck.approvedTexts,
+          },
+          env.AI_GATEWAY_ID,
+        );
+      }
+    }
+
+    const result = await stub.submitStatement(pid, body.text, now, ipHash, langHint, aiDecision);
     if (!result.ok) {
       const status = result.status ?? (result.error === "not found" ? 404 : 400);
       return json(
@@ -453,6 +547,7 @@ async function handleConversationApi(
     if (result.status === "approved") {
       hotMetaCache.delete(conversationId);
       await invalidateConversationPublicCache(url.origin, conversationId);
+      await enqueueTranslationJobs(env, conversationId, [result.sid], url.origin);
     }
     return json(result, 200, { "Cache-Control": "no-store" });
   }
@@ -568,6 +663,9 @@ async function handleConversationApi(
     if (result.ok) {
       hotMetaCache.delete(conversationId);
       await invalidateConversationPublicCache(url.origin, conversationId, { langs: result.langs });
+      if (Array.isArray(result.approvedSids) && result.approvedSids.length > 0) {
+        await enqueueTranslationJobs(env, conversationId, result.approvedSids, url.origin);
+      }
     }
     return result.ok
       ? json(result, 200, { "Cache-Control": "no-store" })
@@ -592,6 +690,9 @@ async function handleConversationApi(
         langs: result.langs,
         translatedPairs: (result.translatedLangs ?? []).map((lang) => ({ sid, lang })),
       });
+      if (body.action === "approve") {
+        await enqueueTranslationJobs(env, conversationId, [sid], url.origin);
+      }
     }
     return result.ok
       ? json(result, 200, { "Cache-Control": "no-store" })
@@ -607,6 +708,9 @@ async function handleConversationApi(
     if (result.ok) {
       hotMetaCache.delete(conversationId);
       await invalidateConversationPublicCache(url.origin, conversationId, { langs: result.langs });
+      if (typeof result.sid === "number" && result.sid > 0) {
+        await enqueueTranslationJobs(env, conversationId, [result.sid], url.origin);
+      }
     }
     return result.ok
       ? json(result, 200, { "Cache-Control": "no-store" })
@@ -783,6 +887,29 @@ function streamVotesCsvResponse(
       "Cache-Control": "no-store, no-cache, must-revalidate",
     },
   });
+}
+
+async function enqueueTranslationJobs(
+  env: Env,
+  conversationId: string,
+  sids: number[],
+  origin: string,
+): Promise<void> {
+  if (!env.SENSEMAKING_QUEUE || sids.length === 0) return;
+  for (const sid of sids) {
+    if (!Number.isInteger(sid) || sid <= 0) continue;
+    try {
+      await env.SENSEMAKING_QUEUE.send({
+        kind: "translate_statement",
+        conversationId,
+        sid,
+        origin,
+      });
+    } catch (err) {
+      // Queue 無法使用時絕不中斷意見送出；參與與結果頁仍會透過 /translate 即時翻譯並邊緣快取
+      console.warn("translate queue enqueue skipped:", err);
+    }
+  }
 }
 
 async function handleSynthesisEnqueue(

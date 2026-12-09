@@ -120,6 +120,30 @@ function bigrams(str) {
   return set;
 }
 
+const MODERATION_LABELS = {
+  moderation_passed: ["AI: pass", "badge ai-status-badge ready"],
+  moderation_borderline: ["AI: borderline", "badge warning-badge"],
+  moderation_unsafe: ["AI: unsafe", "badge warning-badge"],
+  moderation_pii_or_promo: ["AI: PII/promo", "badge warning-badge"],
+  moderation_off_topic: ["AI: off-topic", "badge warning-badge"],
+  moderation_unclear_claim: ["AI: unclear", "badge warning-badge"],
+  duplicate_statement: ["AI: duplicate", "badge warning-badge"],
+  moderation_unavailable: ["AI: skipped", "badge ai-status-badge info"],
+};
+
+function buildModerationBadge(moderationNote) {
+  if (!moderationNote || typeof moderationNote !== "string") return null;
+  try {
+    const parsed = JSON.parse(moderationNote);
+    const code = parsed?.code;
+    if (!code || !MODERATION_LABELS[code]) return null;
+    const [text, cls] = MODERATION_LABELS[code];
+    return el("span", { class: cls, text });
+  } catch {
+    return null;
+  }
+}
+
 function isNearDuplicate(pendingText, approvedEntries) {
   const norm = normalizeText(pendingText);
   if (!norm) return false;
@@ -253,6 +277,8 @@ function renderStatementsViews() {
     const dupBadge = isNearDuplicate(s.text, approvedEntries)
       ? el("span", { class: "badge warning-badge", text: t("a.nearDuplicate") })
       : null;
+    const modBadge = buildModerationBadge(s.moderationNote);
+    const pendingBadges = [modBadge, dupBadge].filter(Boolean);
 
     const approve = el("button", { type: "button", class: "primary", text: t("a.approve") });
     approve.addEventListener("click", () => moderate(s.sid, "approve"));
@@ -264,7 +290,7 @@ function renderStatementsViews() {
       checkbox,
       el("div", { class: "text" }, [
         el("div", { text: s.text }),
-        dupBadge ? el("div", { class: "pending-badges" }, [dupBadge]) : null,
+        pendingBadges.length > 0 ? el("div", { class: "pending-badges" }, pendingBadges) : null,
       ]),
       el("div", { class: "actions" }, [approve, reject]),
     ]);
@@ -288,8 +314,11 @@ function renderStatementsViews() {
     all.append(el("p", { class: "muted", text: t("r.allEmpty") }));
   }
   for (const s of visibleAll) {
+    const modBadge = buildModerationBadge(s.moderationNote);
     const nodes = [
       el("span", { class: `tag ${s.status === "pending" ? "pending" : ""}`, text: statusText[s.status] || s.status }),
+      modBadge ? " " : null,
+      modBadge,
       " ",
       el("span", {
         class: "muted",
@@ -335,6 +364,8 @@ async function refresh() {
   document.getElementById("setting-autoApprove").checked = settings.autoApprove;
   document.getElementById("setting-allowSubmissions").checked = settings.allowSubmissions;
   document.getElementById("setting-openData").checked = settings.openData;
+  const aiModSelect = document.getElementById("setting-aiModeration");
+  if (aiModSelect) aiModSelect.value = settings.aiModeration || "off";
   document.getElementById("setting-altUrl").value = settings.altUrl ?? "";
   syncLiveVoteOnlyButton(settings.allowSubmissions);
 
@@ -410,6 +441,7 @@ async function saveSettings() {
         autoApprove: document.getElementById("setting-autoApprove").checked,
         allowSubmissions: document.getElementById("setting-allowSubmissions").checked,
         openData: document.getElementById("setting-openData").checked,
+        aiModeration: document.getElementById("setting-aiModeration")?.value || "off",
         altUrl: document.getElementById("setting-altUrl").value,
       },
     });
@@ -423,8 +455,8 @@ async function saveSettings() {
   }
 }
 
-for (const id of ["setting-status", "setting-autoApprove", "setting-allowSubmissions", "setting-openData"]) {
-  document.getElementById(id).addEventListener("change", saveSettings);
+for (const id of ["setting-status", "setting-autoApprove", "setting-allowSubmissions", "setting-openData", "setting-aiModeration"]) {
+  document.getElementById(id)?.addEventListener("change", saveSettings);
 }
 document.getElementById("setting-altUrl").addEventListener("change", saveSettings);
 

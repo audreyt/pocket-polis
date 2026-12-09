@@ -176,5 +176,14 @@
   "a.liveVoteOnlyOff": "Lanjutkan pengajuan pernyataan peserta",
   "p.submissionsPaused": "Pengiriman pernyataan baru dijeda selama sesi langsung — Anda tetap bisa memberi suara pada semua pernyataan.",
   "r.presentMode": "Mode presentasi",
-  "r.exitPresentMode": "Keluar dari mode presentasi"
+  "r.exitPresentMode": "Keluar dari mode presentasi",
+  "p.translating": "Menerjemahkan…",
+  "p.modUnsafe": "Pernyataan ini tidak dapat dipublikasikan karena mungkin melanggar pedoman kesantunan atau keselamatan.",
+  "p.modPiiPromo": "Pernyataan ini tidak dapat dipublikasikan karena tampaknya memuat informasi kontak pribadi, tautan, atau konten promosi.",
+  "p.modOffTopic": "Pernyataan ini tidak dapat dipublikasikan karena tampaknya tidak relevan dengan topik deliberasi ini.",
+  "p.modUnclear": "Silakan tulis satu pernyataan yang jelas agar orang lain dapat memilih Setuju atau Tidak Setuju.",
+  "a.aiModeration": "Moderasi AI (Clef + Clairic)",
+  "a.aiModOff": "Nonaktif (gunakan pengaturan persetujuan manual atau otomatis)",
+  "a.aiModAssist": "Prapemeriksaan AI + tinjauan manusia",
+  "a.aiModAuto": "Gerbang otomatis AI ketat + terjemahan otomatis 30 bahasa"
 }

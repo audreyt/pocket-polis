@@ -176,5 +176,14 @@
   "a.liveVoteOnlyOff": "Riprendi gli invii dei partecipanti",
   "p.submissionsPaused": "Gli invii di nuove affermazioni sono in pausa durante la sessione in diretta — puoi continuare a votare su tutte le affermazioni.",
   "r.presentMode": "Modalità presentazione",
-  "r.exitPresentMode": "Esci dalla modalità presentazione"
+  "r.exitPresentMode": "Esci dalla modalità presentazione",
+  "p.translating": "Traduzione…",
+  "p.modUnsafe": "Questa affermazione non è stata pubblicata perché potrebbe violare le linee guida di civiltà o sicurezza.",
+  "p.modPiiPromo": "Questa affermazione non è stata pubblicata perché sembra contenere dati di contatto personali, link o contenuto promozionale.",
+  "p.modOffTopic": "Questa affermazione non è stata pubblicata perché sembra non pertinente al tema di questa deliberazione.",
+  "p.modUnclear": "Scrivi una sola affermazione chiara con cui gli altri possano essere D'accordo o In disaccordo.",
+  "a.aiModeration": "Moderazione con IA (Clef + Clairic)",
+  "a.aiModOff": "Disattivata (secondo l'impostazione di approvazione manuale o automatica)",
+  "a.aiModAssist": "Pre-screening con IA + revisione umana",
+  "a.aiModAuto": "Filtro automatico rigoroso con IA + traduzione automatica in 30 lingue"
 }

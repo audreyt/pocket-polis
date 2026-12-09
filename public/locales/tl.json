@@ -176,5 +176,14 @@
   "a.liveVoteOnlyOff": "Ipagpatuloy ang mga pagsusumite ng mga kalahok",
   "p.submissionsPaused": "Nakahinto ang pagsusumite ng bagong pahayag sa live na sesyon — maaari kang magpatuloy sa pagboto sa lahat ng pahayag.",
   "r.presentMode": "Modong pagtatanghal",
-  "r.exitPresentMode": "Lumabas sa modong pagtatanghal"
+  "r.exitPresentMode": "Lumabas sa modong pagtatanghal",
+  "p.translating": "Isasalin…",
+  "p.modUnsafe": "Hindi mai-publish ang pahayag na ito dahil maaaring lumalabag ito sa mga alituntunin ng paggalang at kaligtutan.",
+  "p.modPiiPromo": "Hindi mai-publish ang pahayag na ito dahil mukhang naglalaman ito ng personal na impormasyon sa pakikipag-ugnayan, mga link, o pang-publicidad na nilalaman.",
+  "p.modOffTopic": "Hindi mai-publish ang pahayag na ito dahil mukhang hindi nauugnay sa paksa ng deliberasyong ito.",
+  "p.modUnclear": "Magsulat ng iisang malinaw na pahayag na maaaring pag-sang-ayunan o hindi sang-ayunan ng iba.",
+  "a.aiModeration": "Pag-momoderate ng AI (Clef + Clairic)",
+  "a.aiModOff": "Naka-off (gamit ang setting ng manu-manong o awtomatikong pag-apruba)",
+  "a.aiModAssist": "Paunang pagsala ng AI + pagrerebyu ng tao",
+  "a.aiModAuto": "Mahigpit na awtomatikong pagsala ng AI + awtomatikong pagsasalin sa 30 wika"
 }

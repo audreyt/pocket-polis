@@ -23,6 +23,8 @@ let currentSynthesis = null;
 let activeThemeFilter = null;
 let infoLoaded = false;
 let presentMode = false;
+const reportTranslateAttempted = new Set();
+let reportTranslating = false;
 
 function tf(key, fallbackZh, fallbackEn, vars = {}) {
   const val = t(key, vars);
@@ -1133,6 +1135,55 @@ async function loadStatementTexts(fetchOptions = {}) {
   statementIndex = new Map((data.statements || []).map((s) => [s.sid, s]));
 }
 
+async function fillMissingStatementTranslations() {
+  if (reportTranslating || !convId) return;
+  const targets = Array.from(statementIndex.values()).filter(
+    (s) =>
+      s &&
+      s.translated !== true &&
+      s.originalLang &&
+      s.originalLang !== lang &&
+      !reportTranslateAttempted.has(`${s.sid}:${lang}`),
+  );
+  if (targets.length === 0) return;
+  reportTranslating = true;
+  let updated = 0;
+  try {
+    const queue = [...targets];
+    const workerCount = Math.min(4, queue.length);
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (queue.length > 0) {
+          const item = queue.shift();
+          if (!item) break;
+          const key = `${item.sid}:${lang}`;
+          reportTranslateAttempted.add(key);
+          try {
+            const res = await api(
+              `/api/conversations/${convId}/translate?sid=${item.sid}&lang=${encodeURIComponent(lang)}`,
+              { retries: 1 },
+            );
+            if (res && res.translated === true && typeof res.text === "string" && res.text.trim()) {
+              item.text = res.text.trim();
+              item.translated = true;
+              updated++;
+            }
+          } catch {
+            /* 翻譯失敗時保留原文顯示 */
+          }
+        }
+      }),
+    );
+    if (updated > 0 && currentMathResult) {
+      renderConsensus(currentMathResult);
+      renderGroups(currentMathResult);
+      renderStatements(currentMathResult);
+    }
+  } finally {
+    reportTranslating = false;
+  }
+}
+
 async function refresh(options = {}) {
   const fetchOptions = options.force
     ? { cache: "no-store", headers: { "Cache-Control": "no-cache" } }
@@ -1190,6 +1241,7 @@ async function refresh(options = {}) {
   } else {
     applySynthesis({ status: "unavailable" }, result);
   }
+  fillMissingStatementTranslations().catch(() => {});
 
   document.getElementById("computed-at").textContent = t("r.computedAt", {
     time: formatTime(result.computedAt, lang, { dateStyle: "short", timeStyle: "short" }),

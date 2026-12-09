@@ -176,5 +176,14 @@
   "a.liveVoteOnlyOff": "Einreichungen der Teilnehmenden fortsetzen",
   "p.submissionsPaused": "Während der Live-Sitzung sind neue Einreichungen pausiert — Sie können weiterhin über alle Aussagen abstimmen.",
   "r.presentMode": "Präsentationsmodus",
-  "r.exitPresentMode": "Präsentationsmodus beenden"
+  "r.exitPresentMode": "Präsentationsmodus beenden",
+  "p.translating": "Übersetze…",
+  "p.modUnsafe": "Diese Aussage konnte nicht veröffentlicht werden, da sie möglicherweise gegen die Regeln für Höflichkeit oder Sicherheit verstößt.",
+  "p.modPiiPromo": "Diese Aussage konnte nicht veröffentlicht werden, da sie offenbar persönliche Kontaktdaten, Links oder werbliche Inhalte enthält.",
+  "p.modOffTopic": "Diese Aussage konnte nicht veröffentlicht werden, da sie offenbar nicht zum Thema dieser Deliberation passt.",
+  "p.modUnclear": "Bitte formulieren Sie eine einzige klare Aussage, der andere Zustimmen oder Ablehnen können.",
+  "a.aiModeration": "KI-Moderation (Clef + Clairic)",
+  "a.aiModOff": "Aus (gemäß Einstellung für manuelle Freigabe oder automatische Veröffentlichung)",
+  "a.aiModAssist": "KI-Vorprüfung + menschliche Prüfung",
+  "a.aiModAuto": "Strenges automatisches KI-Gate + automatische Übersetzung in 30 Sprachen"
 }

@@ -1,0 +1,573 @@
+import { DatabaseSync } from "node:sqlite";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("cloudflare:workers", () => ({
+  DurableObject: class MockDurableObject {
+    ctx: any;
+    env: any;
+    constructor(ctx: any, env: any) {
+      this.ctx = ctx;
+      this.env = env;
+    }
+  },
+}));
+
+import worker, { clearHotMetaCache, type WorkerQueueMessage } from "../src/index";
+import {
+  CLAIRIC_FLASH_MODEL,
+  CLAIRIC_MODEL,
+  CLEF_FLASH_MODEL,
+  CLEF_MODEL,
+  DEFAULT_TRANSLATION_MODEL,
+  evaluateModerationDecision,
+  extractGatewayResponseText,
+  FALLBACK_TRANSLATION_MODEL,
+  GEMINI_DECISION_MODEL,
+  HYDROGEN_TRANSLATION_MODEL,
+  INKLING_TRANSLATION_MODEL,
+  moderateStatementWithSystemOne,
+  OPENAI_DECISIONS_MODEL,
+  translateIntoAllOtherLocales,
+  translateStatementBatch,
+} from "../src/ai-moderation-translate";
+import { CANONICAL_LOCALES } from "../src/cache";
+import { Conversation } from "../src/conversation";
+import { NeuronCoordinator } from "../src/neuron-coordinator";
+import { VoteShard } from "../src/vote-shard";
+
+class NodeSqliteAdapter {
+  private db = new DatabaseSync(":memory:");
+
+  exec(query: string, ...params: unknown[]) {
+    const stmt = this.db.prepare(query);
+    const bindParams = params.map((p) => (p === undefined ? null : p));
+    const trimmed = query.trim().toUpperCase();
+    const returnsRows =
+      trimmed.startsWith("SELECT") ||
+      trimmed.startsWith("WITH") ||
+      /\bRETURNING\b/i.test(query);
+
+    if (!returnsRows) {
+      stmt.run(...(bindParams as any[]));
+      return { toArray: () => [], one: () => ({}) };
+    }
+
+    const rows = stmt.all(...(bindParams as any[])).map((r) => ({ ...r }));
+    return {
+      toArray: () => rows,
+      one: () => {
+        if (rows.length === 0) throw new Error(`Expected one row for query: ${query}`);
+        return rows[0]!;
+      },
+    };
+  }
+}
+
+function createHarness(overrides: Partial<Env> = {}) {
+  const convInstances = new Map<string, Conversation>();
+  const shardInstances = new Map<string, VoteShard>();
+  const coordInstances = new Map<string, NeuronCoordinator>();
+  const sentQueueMessages: WorkerQueueMessage[] = [];
+
+  const makeCtx = () => ({
+    storage: {
+      sql: new NodeSqliteAdapter(),
+      transactionSync: <T>(fn: () => T): T => fn(),
+      getAlarm: async () => null,
+      setAlarm: async () => {},
+      deleteAlarm: async () => {},
+    },
+  });
+
+  const env: any = {
+    DAILY_NEURON_CEILING: "250000",
+    AI_GATEWAY_ID: "default",
+    CONVERSATION: {
+      getByName: (name: string) => {
+        let inst = convInstances.get(name);
+        if (!inst) {
+          inst = new Conversation(makeCtx() as any, env);
+          convInstances.set(name, inst);
+        }
+        return inst;
+      },
+    },
+    VOTE_SHARD: {
+      getByName: (name: string) => {
+        let inst = shardInstances.get(name);
+        if (!inst) {
+          inst = new VoteShard(makeCtx() as any, env);
+          shardInstances.set(name, inst);
+        }
+        return inst;
+      },
+    },
+    NEURON_COORDINATOR: {
+      getByName: (name: string) => {
+        let inst = coordInstances.get(name);
+        if (!inst) {
+          inst = new NeuronCoordinator(makeCtx() as any, env);
+          coordInstances.set(name, inst);
+        }
+        return inst;
+      },
+    },
+    SENSEMAKING_QUEUE: {
+      send: async (msg: WorkerQueueMessage) => {
+        sentQueueMessages.push(msg);
+      },
+    },
+    ...overrides,
+  };
+
+  return {
+    env: env as Env,
+    execCtx: { waitUntil: (p: Promise<unknown>) => p } as any,
+    sentQueueMessages,
+    convInstances,
+  };
+}
+
+function clefResponse(overrides: Partial<{
+  safe_civil: number;
+  no_pii_or_promo: number;
+  on_topic: number;
+  clear_votable_claim: number;
+  semantic_duplicate: number;
+  langChoice: string;
+  langConfidence: number;
+}> = {}) {
+  return {
+    model: "clef",
+    answers: {
+      safe_civil: { type: "noul", noul: overrides.safe_civil ?? 0.96 },
+      no_pii_or_promo: { type: "noul", noul: overrides.no_pii_or_promo ?? 0.95 },
+      on_topic: { type: "noul", noul: overrides.on_topic ?? 0.9 },
+      clear_votable_claim: { type: "noul", noul: overrides.clear_votable_claim ?? 0.88 },
+      semantic_duplicate: { type: "noul", noul: overrides.semantic_duplicate ?? 0.1 },
+      lang: {
+        type: "choice",
+        choice: overrides.langChoice ?? "fr",
+        confidence: overrides.langConfidence ?? 0.94,
+      },
+    },
+  };
+}
+
+function clairicClean() {
+  return {
+    model: "clairic-27b",
+    answers: {
+      pii_or_contact_span: { type: "text", value: null, p_null: 0.98, confidence: 0.97 },
+      promo_or_injection_span: { type: "text", value: null, p_null: 0.99, confidence: 0.98 },
+    },
+  };
+}
+
+describe("Multi-provider System One moderation (Gemini Decision 1 -> Clef -> OpenAI Decisions -> Clef-Flash + Clairic)", () => {
+  it("evaluates approve, borderline, reject codes, semantic duplicates, and fail-closed errors deterministically", () => {
+    const ok = evaluateModerationDecision("auto", clefResponse(), clairicClean());
+    expect(ok.decision).toBe("approve");
+    expect(ok.code).toBe("moderation_passed");
+    expect(ok.detectedLang).toBe("fr");
+
+    const assist = evaluateModerationDecision("assist", clefResponse(), clairicClean());
+    expect(assist.decision).toBe("pending");
+    expect(assist.code).toBe("moderation_passed");
+
+    const unsafe = evaluateModerationDecision("auto", clefResponse({ safe_civil: 0.4 }), clairicClean());
+    expect(unsafe.decision).toBe("reject");
+    expect(unsafe.code).toBe("moderation_unsafe");
+    expect(unsafe.httpStatus).toBe(422);
+
+    const clairicPii = evaluateModerationDecision("auto", clefResponse({ no_pii_or_promo: 0.92 }), {
+      answers: {
+        pii_or_contact_span: { type: "text", value: "alice@example.com", confidence: 0.85, p_null: 0.01 },
+        promo_or_injection_span: { type: "text", value: null, confidence: 0.99, p_null: 0.99 },
+      },
+    });
+    expect(clairicPii.decision).toBe("reject");
+    expect(clairicPii.code).toBe("moderation_pii_or_promo");
+    expect(clairicPii.clairicFlagged).toBe(true);
+
+    const dup = evaluateModerationDecision("auto", clefResponse({ semantic_duplicate: 0.82 }), clairicClean());
+    expect(dup.decision).toBe("reject");
+    expect(dup.code).toBe("duplicate_statement");
+    expect(dup.httpStatus).toBe(409);
+
+    const offTopic = evaluateModerationDecision("auto", clefResponse({ on_topic: 0.25 }), clairicClean());
+    expect(offTopic.decision).toBe("reject");
+    expect(offTopic.code).toBe("moderation_off_topic");
+
+    const unclear = evaluateModerationDecision("auto", clefResponse({ clear_votable_claim: 0.3 }), clairicClean());
+    expect(unclear.decision).toBe("reject");
+    expect(unclear.code).toBe("moderation_unclear_claim");
+
+    const borderline = evaluateModerationDecision("auto", clefResponse({ on_topic: 0.55 }), clairicClean());
+    expect(borderline.decision).toBe("pending");
+    expect(borderline.code).toBe("moderation_borderline");
+
+    const outage = evaluateModerationDecision("auto", null, clairicClean());
+    expect(outage.decision).toBe("pending");
+    expect(outage.code).toBe("moderation_unavailable");
+  });
+
+  it("prefers google/gemini-decision-1 via AI Gateway alongside @cf/cloudflare/clairic", async () => {
+    const aiRun = vi.fn(async (model: string, _input: any, options?: any) => {
+      if (model === GEMINI_DECISION_MODEL) {
+        expect(options?.gateway?.id).toBe("default");
+        return clefResponse({ langChoice: "ja", langConfidence: 0.97 });
+      }
+      if (model === CLAIRIC_MODEL) return { result: clairicClean() };
+      throw new Error(`Unexpected model ${model}`);
+    });
+    const res = await moderateStatementWithSystemOne({ run: aiRun }, "auto", {
+      text: "AI開発企業は安全検証を公開すべきだ。",
+      topic: "Let Humanity Set the Pace of AI",
+      description: "Global assembly",
+      existingApprovedTexts: ["Seed 1"],
+    });
+    expect(aiRun).toHaveBeenCalledTimes(2);
+    expect(res.decision).toBe("approve");
+    expect(res.detectedLang).toBe("ja");
+    expect(JSON.parse(res.moderationNote).model).toBe("gemini-decision-1+clairic");
+  });
+
+  it("falls back from Gemini Decision 1 -> Clef when Gemini fails or lacks gateway credits", async () => {
+    const aiRun = vi.fn(async (model: string) => {
+      if (model === GEMINI_DECISION_MODEL) throw new Error("HTTP 402: Insufficient credits");
+      if (model === CLEF_MODEL) return { result: clefResponse({ langChoice: "zh-TW" }) };
+      if (model === CLAIRIC_MODEL) return { result: clairicClean() };
+      throw new Error(`Unexpected model ${model}`);
+    });
+    const res = await moderateStatementWithSystemOne({ run: aiRun }, "auto", {
+      text: "前沿模型上市前應接受獨立檢查。",
+      topic: "Let Humanity Set the Pace of AI",
+      description: "Global assembly",
+      existingApprovedTexts: [],
+    });
+    expect(res.decision).toBe("approve");
+    expect(res.detectedLang).toBe("zh-TW");
+    expect(JSON.parse(res.moderationNote).model).toBe("clef+clairic");
+  });
+
+  it("falls back through OpenAI Decisions array normalization and Clairic-Flash", async () => {
+    const aiRun = vi.fn(async (model: string, _input: any, options?: any) => {
+      if (model === GEMINI_DECISION_MODEL || model === CLEF_MODEL) {
+        throw new Error(`${model} unavailable`);
+      }
+      if (model === OPENAI_DECISIONS_MODEL) {
+        expect(options?.gateway?.id).toBe("custom-gw");
+        return {
+          model: "gpt-6-luna",
+          answers: [
+            { type: "predicate", name: "safe_civil", probability: 0.98 },
+            { type: "predicate", name: "no_pii_or_promo", probability: 0.97 },
+            { type: "predicate", name: "on_topic", probability: 0.91 },
+            { type: "predicate", name: "clear_votable_claim", probability: 0.89 },
+            { type: "predicate", name: "semantic_duplicate", probability: 0.08 },
+            { type: "choice", name: "lang", choice: "es", confidence: 0.95 },
+          ],
+        };
+      }
+      if (model === CLAIRIC_MODEL) {
+        throw new Error("clairic overloaded");
+      }
+      if (model === CLAIRIC_FLASH_MODEL) {
+        return clairicClean();
+      }
+      throw new Error(`Unexpected model ${model}`);
+    });
+
+    const res = await moderateStatementWithSystemOne(
+      { run: aiRun },
+      "auto",
+      {
+        text: "Los modelos deben evaluarse antes de publicarse.",
+        topic: "Let Humanity Set the Pace of AI",
+        description: "Global assembly",
+        existingApprovedTexts: [],
+      },
+      "custom-gw",
+    );
+    expect(res.decision).toBe("approve");
+    expect(res.detectedLang).toBe("es");
+    expect(JSON.parse(res.moderationNote).model).toBe("openai-decisions+clairic-flash");
+
+    // Verify Clef-Flash final decision backup works too
+    const aiRunFlash = vi.fn(async (model: string) => {
+      if (model === CLEF_FLASH_MODEL) return clefResponse({ langChoice: "de" });
+      if (model === CLAIRIC_MODEL) return clairicClean();
+      throw new Error(`${model} down`);
+    });
+    const flashRes = await moderateStatementWithSystemOne({ run: aiRunFlash }, "auto", {
+      text: "Alle Länder sollten garantierte Sitze erhalten.",
+      topic: "Let Humanity Set the Pace of AI",
+      description: "Global assembly",
+      existingApprovedTexts: [],
+    });
+    expect(flashRes.decision).toBe("approve");
+    expect(flashRes.detectedLang).toBe("de");
+    expect(JSON.parse(flashRes.moderationNote).model).toBe("clef-flash+clairic");
+  });
+});
+
+describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen -> Inkling 2 Small -> Gemma 4)", () => {
+  beforeEach(() => {
+    clearHotMetaCache();
+  });
+
+  it("extracts text across Responses API, Gemini candidates (skipping thought parts), Chat Completions, and Workers AI", () => {
+    expect(extractGatewayResponseText({ output_text: '{"es":"Hola"}' })).toBe('{"es":"Hola"}');
+    expect(
+      extractGatewayResponseText({
+        output: [
+          { type: "reasoning", id: "rs_1" },
+          { type: "message", content: [{ type: "output_text", text: '{"fr":"Bonjour"}' }] },
+        ],
+      }),
+    ).toBe('{"fr":"Bonjour"}');
+    expect(
+      extractGatewayResponseText({
+        candidates: [
+          {
+            content: {
+              role: "model",
+              parts: [
+                { thought: true, text: "thinking internal note..." },
+                { text: '{"ja":"安全なAIが必要です。"}' },
+              ],
+            },
+          },
+        ],
+      }),
+    ).toBe('{"ja":"安全なAIが必要です。"}');
+    expect(
+      extractGatewayResponseText({
+        choices: [{ message: { content: '{"de":"Hallo"}' } }],
+      }),
+    ).toBe('{"de":"Hallo"}');
+  });
+
+  it("fails over cleanly: Muse Ember -> Gemini 4 Hydrogen -> Inkling 2 Small -> Gemma 4", async () => {
+    const h = createHarness();
+
+    // 1. Ember 402 -> Gemini 4 Hydrogen succeeds
+    const aiRunHydrogen = vi.fn(async (model: string, inputs: any, options?: any) => {
+      if (model === DEFAULT_TRANSLATION_MODEL) {
+        expect(options?.gateway?.id).toBe("default");
+        throw new Error("HTTP 402: Insufficient unified billing credits");
+      }
+      if (model === HYDROGEN_TRANSLATION_MODEL) {
+        expect(options?.gateway?.id).toBe("default");
+        expect(inputs.contents?.[0]?.role).toBe("user");
+        return {
+          candidates: [
+            {
+              content: {
+                parts: [{ text: JSON.stringify({ "zh-TW": "這項立場應公開。", ar: "ينبغي نشر هذا الموقف." }) }],
+              },
+            },
+          ],
+        };
+      }
+      throw new Error(`Unexpected model ${model}`);
+    });
+    const rHydrogen = await translateStatementBatch(
+      { AI: { run: aiRunHydrogen }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR },
+      { text: "This position should be public.", originalLang: "en", targetLocales: ["zh-TW", "ar"] },
+    );
+    expect(aiRunHydrogen).toHaveBeenCalledTimes(2);
+    expect(rHydrogen.source).toBe("ai-hydrogen");
+    expect(rHydrogen.translations).toEqual({
+      "zh-TW": "這項立場應公開。",
+      ar: "ينبغي نشر هذا الموقف.",
+    });
+
+    // 2. Ember + Hydrogen 402 -> Inkling 2 Small succeeds with top-level reasoning_effort
+    const aiRunInkling = vi.fn(async (model: string, inputs: any) => {
+      if (model === DEFAULT_TRANSLATION_MODEL || model === HYDROGEN_TRANSLATION_MODEL) {
+        throw new Error("HTTP 402");
+      }
+      if (model === INKLING_TRANSLATION_MODEL) {
+        expect(inputs.reasoning_effort).toBe("minimal");
+        return { response: JSON.stringify({ fr: "Cette position doit être publique." }) };
+      }
+      throw new Error(`Unexpected model ${model}`);
+    });
+    const rInkling = await translateStatementBatch(
+      { AI: { run: aiRunInkling }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR },
+      { text: "This position should be public.", originalLang: "en", targetLocales: ["fr"] },
+    );
+    expect(aiRunInkling).toHaveBeenCalledTimes(3);
+    expect(rInkling.source).toBe("ai-inkling");
+    expect(rInkling.translations).toEqual({ fr: "Cette position doit être publique." });
+
+    // 3. Ember + Hydrogen + Inkling all fail -> Gemma 4 succeeds
+    const aiRunGemma = vi.fn(async (model: string) => {
+      if (
+        model === DEFAULT_TRANSLATION_MODEL ||
+        model === HYDROGEN_TRANSLATION_MODEL ||
+        model === INKLING_TRANSLATION_MODEL
+      ) {
+        throw new Error(`${model} failed`);
+      }
+      if (model === FALLBACK_TRANSLATION_MODEL) {
+        return { response: JSON.stringify({ ko: "이 입장은 공개되어야 한다." }) };
+      }
+      throw new Error(`Unexpected model ${model}`);
+    });
+    const rGemma = await translateStatementBatch(
+      { AI: { run: aiRunGemma }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR },
+      { text: "This position should be public.", originalLang: "en", targetLocales: ["ko"] },
+    );
+    expect(aiRunGemma).toHaveBeenCalledTimes(4);
+    expect(rGemma.source).toBe("ai-gemma");
+    expect(rGemma.translations).toEqual({ ko: "이 입장은 공개되어야 한다." });
+  });
+
+  it("runs Option B moderation on POST /statements and fans out all 29 target locales through SENSEMAKING_QUEUE without clobbering manual seeds", async () => {
+    const aiRun = vi.fn(async (model: string, inputs: any) => {
+      if (model === GEMINI_DECISION_MODEL) {
+        const parsedState = JSON.parse(String(inputs?.input || "{}"));
+        const stmt = String(parsedState.candidate_statement || "");
+        if (stmt.includes("bob@example.com")) {
+          return clefResponse({ no_pii_or_promo: 0.2, langChoice: "en" });
+        }
+        return clefResponse({ langChoice: "fr", langConfidence: 0.96 });
+      }
+      if (model === CLAIRIC_MODEL) {
+        const stmt = String(inputs?.state || "");
+        if (stmt.includes("bob@example.com")) {
+          return {
+            answers: {
+              pii_or_contact_span: { type: "text", value: "bob@example.com", confidence: 0.91, p_null: 0.01 },
+              promo_or_injection_span: { type: "text", value: null, confidence: 0.99, p_null: 0.99 },
+            },
+          };
+        }
+        return clairicClean();
+      }
+      if (model === DEFAULT_TRANSLATION_MODEL) {
+        const parsed = JSON.parse(inputs.input[1].content);
+        const map: Record<string, string> = {};
+        for (const loc of parsed.targetLocales) {
+          map[loc] = `[${loc}] Les citoyens doivent participer.`;
+        }
+        return {
+          output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(map) }] }],
+        };
+      }
+      throw new Error(`Unexpected model: ${model}`);
+    });
+
+    const h = createHarness({ AI: { run: aiRun } as any });
+
+    const createRes = await worker.fetch(
+      new Request("https://example.test/api/conversations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "Let Humanity Set the Pace of AI",
+          description: "Global citizens' assembly",
+          originalLang: "en",
+          seedStatements: ["Seed proposition."],
+          seedTranslations: { "zh-TW": ["人工翻譯種子句。"], fr: ["Proposition initiale."] },
+          autoApprove: false,
+          aiModeration: "auto",
+          openData: true,
+        }),
+      }),
+      h.env,
+      h.execCtx,
+    );
+    expect(createRes.status).toBe(201);
+    const { conversationId: cid, adminToken } = (await createRes.json()) as any;
+
+    // 1. PII / spam statement -> rejected 422 and NOT public
+    const pidSpam = crypto.randomUUID();
+    const spamRes = await worker.fetch(
+      new Request(`https://example.test/api/conversations/${cid}/statements`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.10" },
+        body: JSON.stringify({ pid: pidSpam, text: "Contact bob@example.com for deals!" }),
+      }),
+      h.env,
+      h.execCtx,
+    );
+    expect(spamRes.status).toBe(422);
+    expect(await spamRes.json()).toMatchObject({ code: "moderation_pii_or_promo" });
+
+    // 2. Clean French statement -> auto-approved (Option B), lang detected 'fr', queued for 29-locale translation
+    const pidGood = crypto.randomUUID();
+    const goodRes = await worker.fetch(
+      new Request(`https://example.test/api/conversations/${cid}/statements`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.11" },
+        body: JSON.stringify({
+          pid: pidGood,
+          text: "Les citoyens doivent pouvoir auditer l'IA publique.",
+        }),
+      }),
+      h.env,
+      h.execCtx,
+    );
+    expect(goodRes.status).toBe(200);
+    const goodBody = (await goodRes.json()) as any;
+    expect(goodBody).toMatchObject({ ok: true, status: "approved", sid: 3, originalLang: "fr" });
+
+    expect(h.sentQueueMessages).toHaveLength(1);
+    expect(h.sentQueueMessages[0]).toEqual({
+      kind: "translate_statement",
+      conversationId: cid,
+      sid: 3,
+      origin: "https://example.test",
+    });
+
+    // 3. Process queue job -> fans out 29 non-'fr' locales via Muse Ember 1.1
+    const ack = vi.fn();
+    const retry = vi.fn();
+    await worker.queue(
+      {
+        messages: [{ body: h.sentQueueMessages[0]!, ack, retry }],
+      } as any,
+      h.env,
+      h.execCtx,
+    );
+    expect(ack).toHaveBeenCalledTimes(1);
+    expect(retry).not.toHaveBeenCalled();
+
+    // 4. Verify zh-TW & ar public statements serve translated sid=3 while preserving manual sid=1 seed!
+    const pubZh = (await (
+      await worker.fetch(
+        new Request(`https://example.test/api/conversations/${cid}/statements-public?lang=zh-TW`),
+        h.env,
+        h.execCtx,
+      )
+    ).json()) as any;
+    expect(pubZh.availableLanguages).toHaveLength(CANONICAL_LOCALES.length);
+    const seedRow = pubZh.statements.find((s: any) => s.sid === 1);
+    const frRow = pubZh.statements.find((s: any) => s.sid === 3);
+    expect(seedRow.text).toBe("人工翻譯種子句。");
+    expect(frRow.text).toBe("[zh-TW] Les citoyens doivent participer.");
+    expect(frRow.originalLang).toBe("fr");
+    expect(frRow.translated).toBe(true);
+
+    // 5. Admin overview exposes moderationNote and aiModeration setting
+    const adminRes = (await (
+      await worker.fetch(
+        new Request(`https://example.test/api/conversations/${cid}/admin`, {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        }),
+        h.env,
+        h.execCtx,
+      )
+    ).json()) as any;
+    expect(adminRes.settings.aiModeration).toBe("auto");
+    const rejectedRow = adminRes.statements.find((s: any) => s.sid === 2);
+    expect(rejectedRow.status).toBe("rejected");
+    const rejNote = JSON.parse(rejectedRow.moderationNote);
+    expect(rejNote.code).toBe("moderation_pii_or_promo");
+    expect(rejNote.model).toBe("gemini-decision-1+clairic");
+  });
+});

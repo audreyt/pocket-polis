@@ -19,7 +19,10 @@ Key verified outcomes on live Cloudflare Workers staging (`https://polis-serverl
   - **Phase 3 (`/results` + `/synthesis` burst, 1,000 requests, concurrency 400):** `1,000 / 1,000` `200 OK` (**1,563 RPS**), `k=3`, `pointsTotal=9,978`, `points.length=1,500` (`pointsDownsampled=true`), max `/results` JSON **61,116 bytes** (`< 100 KB`), **0 `SQLITE_TOOBIG`**, and `3/3` `/results?pid=` probes `200 OK` (p50 `75 ms`). Post-storm convergence stabilized at `9,978 / 9,984` clustered participants (`61,138 bytes`).
   - **Phase 4 (Admin ops under 482 RPS background load):** `GET /admin` (`10,001` participants, `149,739` votes, `16` shards), `POST /admin/statements/bulk` (`200 OK`, `updated: 5`), `POST /admin/synthesis/refresh` (`200 OK`), and streaming `votes.csv` (**5,393,693 bytes**, `149,743` rows, `6.8 s`) + `comments.csv` (`4,224` bytes, `25` rows, no UTF-8 BOM).
 - **Math engine (`test/math-scale-10k.test.ts`):** `10,000` participants × `30` statements (`300,000` votes) completes in **42.8 ms** (`64.82 KB` JSON); `50,000` participants × `20` statements (`1,000,000` votes) completes in **152.7 ms** (`61.09 KB` JSON).
-- **Linguistic quality (`xai/grok-4.7` independent judge):** **30/30 locales PASS** for both UI (`178` keys, min `9.0`, avg `9.48`) and Audrey's webinar seed pack (`10` canonical statements + title + description, min `9.1`, avg `9.53`), with **0 critical/major defects**.
+- **Linguistic quality (`xai/grok-4.7` independent judge):** **30/30 locales PASS** for both UI (`public/locales/*.json` + `i18n.js`) and Hélène Landemore's canonical 14 webinar seed pack (`data/webinar-humanity-pace/seed-pack.json` v3.0.0: **30/30 PASS**, min `9.0`, median `9.6`, avg **`9.58`**, max `10.0`, **0 critical/major defects**).
+- **Resilient multi-provider Option B AI moderation & translation (`src/ai-moderation-translate.ts`):**
+  - **System One glass-box moderation (`aiModeration: "auto"`):** Parallel typed decision classifier (**`google/gemini-decision-1` → `@cf/cloudflare/clef` → `openai/decisions` → `@cf/cloudflare/clef-flash`**) + span extractor (**`@cf/cloudflare/clairic` → `@cf/cloudflare/clairic-flash`**), 8s per-tier timeout, failing closed to human moderation queue (`pending`) whenever uncertain or unavailable.
+  - **4-tier 30-language auto-translation (Workers Queue):** **`meta/muse-ember-1.1` Max → `google/gemini-4-hydrogen` → `@cf/thinkingmachines/inkling-2-small` → `@cf/google/gemma-4-26b-a4b-it`** (protected by `NeuronCoordinator` on Workers AI tiers; pre-translated manual seeds preserved).
 - **Browser QA (Headless Chromium):** **0 console errors, 0 page errors, 0 CSP violations, 0 horizontal overflows** across `en`, `zh-TW`, `ja`, `hi`, `es` (LTR) and `ar`, `he`, `ur` (RTL) in light & dark themes on desktop (`1280×800`) and mobile (`390×844`).
 
 ---
@@ -33,7 +36,7 @@ Key verified outcomes on live Cloudflare Workers staging (`https://polis-serverl
 | **Math & Storage (`SQLITE_TOOBIG` fix)** | Dense PCA matrices + storing `pidPoints` in DO `meta` risked >1–2 MB SQLite row limits | Compact TypedArray CSR `VoteMatrix`, zero-alloc sparse CSR `powerPCA`, `spatialBin` + incremental k-means++ in `chooseGroups()`, `includePidPoints: false` in `Conversation.recompute()`, adaptive `10–30s` `alarm()` SWR, and Andrew-chain hull-preserving stratified downsampling (`MAX_DISPLAY_POINTS = 1500`) | 10k math **42.8 ms**, 50k math **152.7 ms**, `/results` JSON **61.1 KB** (`0 SQLITE_TOOBIG`) |
 | **10k UI Rendering & Resilience** | SVG DOM lag at >400 dots, directional CSS breaking RTL, `Math.max(...xs)` spread risk | High-DPI `<canvas>` participant layer under transparent SVG hull/label/You overlay (`>400` points); explicit min/max loops; CSS logical properties + `[dir="rtl"]` + 30-script typography; `api()` jittered retry + `localStorage` vote queue + non-blocking sync badge | 450-point seeded `<canvas>`+SVG map + 0 layout/CSP errors across 8 LTR/RTL locales |
 | **Abuse & Moderation Controls** | No per-IP/per-pid submission rate limit or bulk moderation | Migration `v4` (`statement_translations`, `shard_totals`, `rate_limits`); separate `500` approved / `500` pending caps; salted daily hashed-IP (`5/5m`) + pid (`3/5m`, `10` total) `429 rate_limited`; normalized `409 duplicate_statement`; bulk moderation (`j/k/a/r` shortcuts), SVG QR export, 1-click Live Vote-Only Mode, and streaming `ReadableStream` `votes.csv` | `409` duplicate + `429×8` flood verified under load; `5.14 MB` `votes.csv` streamed cleanly |
-| **30-Locale i18n & Webinar Pack** | Only `zh-TW`/`en` | 26 LTR + 4 RTL locales (`ar`, `fa`, `he`, `ur`), native-autonym switcher, `Show original / Show translation` pill, pre-translated webinar `seed-pack.json` + `launch-webinar.mjs` | `validate-i18n.mjs` (`30 × 178`), Grok-4.7 **30/30 PASS**, staging `?lang=` checks 200 OK |
+| **30-Locale i18n & Webinar Pack** | Only `zh-TW`/`en` | 26 LTR + 4 RTL locales (`ar`, `fa`, `he`, `ur`), native-autonym switcher, `Show original / Show translation` pill, Hélène's 14-seed `seed-pack.json` v3.0.0 + `launch-webinar.mjs`, 4-tier translation (`meta/muse-ember-1.1` Max → `google/gemini-4-hydrogen` → `@cf/thinkingmachines/inkling-2-small` → `@cf/google/gemma-4-26b-a4b-it`) + System One moderation failover (`google/gemini-decision-1` → `@cf/cloudflare/clef` → `openai/decisions` → `@cf/cloudflare/clef-flash` paired with `@cf/cloudflare/clairic` → `@cf/cloudflare/clairic-flash`) | `validate-i18n.mjs`, Grok-4.7 **30/30 PASS** (min `9.0`, avg `9.58`), live staging & prod smoke verified |
 
 ---
 
@@ -43,9 +46,9 @@ Key verified outcomes on live Cloudflare Workers staging (`https://polis-serverl
 
 | Check / Benchmark | Scope | Result |
 |---|---|---|
-| `npm run check` (`typecheck` + `vitest run` + `deploy:dry`) | 13 test files, 187 tests, 50 public assets | **PASS** (13/13 files, 187/187 tests, 262.11 KiB gzip upload) |
-| `node scripts/validate-i18n.mjs` | 30 canonical locales × 178 keys | **PASS** (0 errors) |
-| `node data/webinar-humanity-pace/launch-webinar.mjs` | Dry-run validation of 10-seed 30-locale pack | **PASS** (max EN 130 chars, max any locale 194 chars) |
+| `npm run check` (`typecheck` + `vitest run` + `deploy:dry`) | 14 test files, 194 tests, 50 public assets | **PASS** (14/14 files, 194/194 tests) |
+| `node scripts/validate-i18n.mjs` | 30 canonical locales × 187 keys | **PASS** (0 errors) |
+| `node data/webinar-humanity-pace/launch-webinar.mjs` | Dry-run validation of 14-seed 30-locale `seed-pack.json` v3.0.0 (`aiModeration: "auto"`) | **PASS** (14/14 seeds, 30/30 locales) |
 | `npm run demo:verify:live` | Existing `polis.tw` demos (`o56v53wbwv`, `hc4jr84mya`) | **PASS** (both 200 OK on `https://polis.tw`) |
 | `test/math-scale-10k.test.ts` (10k × 30 = 300k votes) | CSR PCA + spatial-binned k-means + hull downsample | **42.8 ms**, JSON **64.82 KB** (`66,379 B`), `k=3`, `1500/10000` pts |
 | `test/math-scale-10k.test.ts` (50k × 20 = 1M votes) | CSR PCA + spatial-binned k-means + hull downsample | **152.7 ms**, JSON **61.09 KB**, `k=3` |
@@ -78,21 +81,21 @@ Key verified outcomes on live Cloudflare Workers staging (`https://polis-serverl
 ## 4. Grok-4.7 Linguistic & Deliberation Audit Scorecard (30/30 PASS)
 
 Independent `xai/grok-4.7` audit across all 30 canonical locales (`0` critical/major issues):
-- **UI Pack (`public/locales/*.json` + `i18n.js`, 178 keys):** **30/30 PASS** — min `9.0` (`bn`), max `9.8` (`en`, `pl`, `uk`), avg **`9.48`**.
-- **Webinar Seed Pack (`data/webinar-humanity-pace/seed-pack.json`, Audrey's 10 canonical statements + title + description):** **30/30 PASS** — min `9.1` (`id`, `fa`), max `10.0` (`en`) / `9.8` (`it`, `pl`, `sv`), avg **`9.53`**. (Stage 1 18-statement balanced backup pack also passed at **`9.4`**.)
+- **UI Pack (`public/locales/*.json` + `i18n.js`):** **30/30 PASS** — min `9.0`, max `9.8`, avg `9.48` (archived baseline audit across 178 core keys before v3.0.0 moderation UI additions verified by `validate-i18n.mjs` across 187 keys).
+- **Primary Webinar Seed Pack (`data/webinar-humanity-pace/seed-pack.json` v3.0.0, Hélène Landemore's 14 canonical statements × 30 locales):** **30/30 PASS** — **min `9.0` (`uk`), median `9.6`, avg `9.58`, max `10.0` (`en`, `fr`, `pt-BR`)**, with **0 critical defects and 0 major defects**. (Archived 10-seed Audrey pack `seed-pack-audrey-10.json` also passed at avg `9.53`; 18-statement balanced backup `seed-pack-18-balanced.json` also passed at `9.4`.)
 
-| Locale | UI | Seed | Locale | UI | Seed | Locale | UI | Seed |
+| Locale | UI (178 baseline) | Primary 14-Seed v3.0.0 | Locale | UI (178 baseline) | Primary 14-Seed v3.0.0 | Locale | UI (178 baseline) | Primary 14-Seed v3.0.0 |
 |---|---:|---:|---|---:|---:|---|---:|---:|
-| `en` | 9.8 | 10.0 | `hi` | 9.4 | 9.7 | `de` | 9.3 | 9.7 |
-| `zh-TW` | 9.2 | 9.5 | `bn` | 9.0 | 9.7 | `it` | 9.5 | 9.8 |
-| `zh-CN` | 9.7 | 9.5 | `ta` | 9.7 | 9.6 | `nl` | 9.1 | 9.5 |
-| `ja` | 9.6 | 9.6 | `ur` | 9.4 | 9.3 | `pl` | 9.8 | 9.8 |
-| `ko` | 9.2 | 9.6 | `ar` | 9.7 | 9.2 | `uk` | 9.8 | 9.3 |
-| `vi` | 9.3 | 9.5 | `fa` | 9.7 | 9.1 | `ru` | 9.4 | 9.6 |
-| `th` | 9.6 | 9.6 | `he` | 9.5 | 9.3 | `tr` | 9.4 | 9.2 |
-| `id` | 9.6 | 9.1 | `es` | 9.7 | 9.5 | `sv` | 9.4 | 9.8 |
-| `ms` | 9.3 | 9.7 | `pt-BR` | 9.4 | 9.6 | `sw` | 9.7 | 9.5 |
-| `tl` | 9.3 | 9.5 | `fr` | 9.5 | 9.3 | `am` | 9.5 | 9.7 |
+| `en` | 9.8 | 10.0 | `hi` | 9.4 | 9.6 | `de` | 9.3 | 9.4 |
+| `zh-TW` | 9.2 | 9.8 | `bn` | 9.0 | 9.3 | `it` | 9.5 | 9.8 |
+| `zh-CN` | 9.7 | 9.8 | `ta` | 9.7 | 9.7 | `nl` | 9.1 | 9.7 |
+| `ja` | 9.6 | 9.3 | `ur` | 9.4 | 9.4 | `pl` | 9.8 | 9.1 |
+| `ko` | 9.2 | 9.5 | `ar` | 9.7 | 9.5 | `uk` | 9.8 | 9.0 |
+| `vi` | 9.3 | 9.8 | `fa` | 9.7 | 9.4 | `ru` | 9.4 | 9.7 |
+| `th` | 9.6 | 9.5 | `he` | 9.5 | 9.8 | `tr` | 9.4 | 9.6 |
+| `id` | 9.6 | 9.8 | `es` | 9.7 | 9.6 | `sv` | 9.4 | 9.7 |
+| `ms` | 9.3 | 9.3 | `pt-BR` | 9.4 | 10.0 | `sw` | 9.7 | 9.6 |
+| `tl` | 9.3 | 9.5 | `fr` | 9.5 | 10.0 | `am` | 9.5 | 9.7 |
 
 ---
 

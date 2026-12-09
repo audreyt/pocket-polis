@@ -176,5 +176,14 @@
   "a.liveVoteOnlyOff": "Återuppta deltagarnas inlämningar",
   "p.submissionsPaused": "Nya inlämningar av utsagor är pausade under livesessionen — du kan fortsätta rösta på alla utsagor.",
   "r.presentMode": "Presentationsläge",
-  "r.exitPresentMode": "Avsluta presentationsläget"
+  "r.exitPresentMode": "Avsluta presentationsläget",
+  "p.translating": "Översätter…",
+  "p.modUnsafe": "Denna utsaga kunde inte publiceras eftersom den kan bryta mot riktlinjerna för saklighet och säkerhet.",
+  "p.modPiiPromo": "Denna utsaga kunde inte publiceras eftersom den verkar innehålla personlig kontaktinformation, länkar eller reklam.",
+  "p.modOffTopic": "Denna utsaga kunde inte publiceras eftersom den verkar vara irrelevant för den här deliberationen.",
+  "p.modUnclear": "Skriv en enda tydlig utsaga som andra kan hålla med eller inte hålla med om.",
+  "a.aiModeration": "AI-moderering (Clef + Clairic)",
+  "a.aiModOff": "Av (använder inställningen för manuell eller automatisk godkännande)",
+  "a.aiModAssist": "AI-förkontroll + granskning av en person",
+  "a.aiModAuto": "Strikt AI-automatisk granskning + automatisk översättning till 30 språk"
 }

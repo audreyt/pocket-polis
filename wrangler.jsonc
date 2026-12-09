@@ -79,7 +79,11 @@
       "vars": {
         "DAILY_NEURON_CEILING": "250000",
         "SYNTHESIS_COOLDOWN_MS": "1800000",
-        "VOTE_SHARD_COUNT": "16"
+        "VOTE_SHARD_COUNT": "16",
+        "AI_GATEWAY_ID": "default",
+        "TRANSLATION_MODEL": "meta/muse-ember-1.1",
+        "TRANSLATION_FALLBACK_MODEL": "google/gemini-4-hydrogen",
+        "TRANSLATION_REASONING_EFFORT": "max"
       },
       "durable_objects": {
         "bindings": [

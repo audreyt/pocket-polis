@@ -176,5 +176,14 @@
   "a.liveVoteOnlyOff": "Inzendingen van deelnemers hervatten",
   "p.submissionsPaused": "Nieuwe stellingen zijn tijdelijk stopgezet tijdens de live-sessie — je kunt blijven stemmen op alle stellingen.",
   "r.presentMode": "Presentatiemodus",
-  "r.exitPresentMode": "Presentatiemodus verlaten"
+  "r.exitPresentMode": "Presentatiemodus verlaten",
+  "p.translating": "Vertalen…",
+  "p.modUnsafe": "Deze stelling kon niet worden gepubliceerd omdat deze mogelijk de richtlijnen voor beleefdheid of veiligheid schendt.",
+  "p.modPiiPromo": "Deze stelling kon niet worden gepubliceerd omdat deze mogelijk persoonlijke contactgegevens, links of promotionele inhoud bevat.",
+  "p.modOffTopic": "Deze stelling kon niet worden gepubliceerd omdat deze niet over het onderwerp van deze deliberatie lijkt te gaan.",
+  "p.modUnclear": "Formuleer één duidelijke stelling waarmee anderen Eens of Oneens kunnen zijn.",
+  "a.aiModeration": "AI-moderatie (Clef + Clairic)",
+  "a.aiModOff": "Uit (volgens de instelling voor handmatige of automatische goedkeuring)",
+  "a.aiModAssist": "AI-voorscreening + menselijke beoordeling",
+  "a.aiModAuto": "Strikte automatische AI-filter + automatische vertaling in 30 talen"
 }

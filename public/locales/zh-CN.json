@@ -176,5 +176,14 @@
   "a.liveVoteOnlyOff": "恢复参与者提交",
   "p.submissionsPaused": "现场讨论期间暂停接收新意见——你仍可继续对所有意见投票。",
   "r.presentMode": "演示模式",
-  "r.exitPresentMode": "退出演示模式"
+  "r.exitPresentMode": "退出演示模式",
+  "p.translating": "翻译中…",
+  "p.modUnsafe": "此意见可能违反友善与安全准则，无法公开。",
+  "p.modPiiPromo": "此意见疑似包含个人联系方式、链接或广告内容，无法公开。",
+  "p.modOffTopic": "此意见似乎与本次审议主题无关，无法公开。",
+  "p.modUnclear": "请提出一句清晰明确、他人可以选择同意或不同意的主张。",
+  "a.aiModeration": "AI 审核（Clef + Clairic）",
+  "a.aiModOff": "关闭（按自动或人工核准设置）",
+  "a.aiModAssist": "AI 预检 + 人工审查",
+  "a.aiModAuto": "严格 AI 自动把关 + 30 语种自动翻译"
 }

@@ -562,8 +562,12 @@ describe("Multilingual APIs, rate limiting, caps, duplicate rejection, and admin
     expect(((await trPersistedRes.json()) as any).cached).toBe(true);
     expect(aiRun).toHaveBeenCalledTimes(1);
 
-    // Safe fallback when AI fails / budget exhausted
-    aiRun.mockRejectedValueOnce(new Error("AI outage"));
+    // Safe fallback when AI fails (Ember + Hydrogen + Inkling + Gemma 4 all fail) / budget exhausted
+    aiRun
+      .mockRejectedValueOnce(new Error("AI outage"))
+      .mockRejectedValueOnce(new Error("AI outage"))
+      .mockRejectedValueOnce(new Error("AI outage"))
+      .mockRejectedValueOnce(new Error("AI outage"));
     const trFailRes = await worker.fetch(
       new Request(`https://example.test/api/conversations/${cid}/translate?sid=1&lang=fr`),
       h.env,

@@ -176,5 +176,14 @@
   "a.liveVoteOnlyOff": "참여자 의견 제출 재개",
   "p.submissionsPaused": "실시간 투표 중에는 새로운 의견 제출이 일시 중지됩니다. 모든 의견에 계속 투표할 수 있습니다.",
   "r.presentMode": "발표 모드",
-  "r.exitPresentMode": "발표 모드 종료"
+  "r.exitPresentMode": "발표 모드 종료",
+  "p.translating": "번역 중…",
+  "p.modUnsafe": "이 의견은 예의 또는 안전 지침을 위반했을 수 있어 게시할 수 없습니다.",
+  "p.modPiiPromo": "이 의견에는 개인 연락처 정보, 링크 또는 홍보성 내용이 포함된 것으로 보여 게시할 수 없습니다.",
+  "p.modOffTopic": "이 의견은 이 심의 주제와 무관한 것으로 보여 게시할 수 없습니다.",
+  "p.modUnclear": "다른 사람이 '찬성' 또는 '반대'를 선택할 수 있는 명확한 의견 한 문장을 작성해 주세요.",
+  "a.aiModeration": "AI 검토 (Clef + Clairic)",
+  "a.aiModOff": "끔 (수동 또는 자동 승인 설정 사용)",
+  "a.aiModAssist": "AI 사전 검토 + 사람 검토",
+  "a.aiModAuto": "엄격한 AI 자동 검토 + 30개 언어 자동 번역"
 }

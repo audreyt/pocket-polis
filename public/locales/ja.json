@@ -176,5 +176,14 @@
   "a.liveVoteOnlyOff": "参加者からの投稿を再開",
   "p.submissionsPaused": "ライブセッション中は新しい意見の投稿を一時停止しています。引き続きすべての意見に投票できます。",
   "r.presentMode": "プレゼンモード",
-  "r.exitPresentMode": "プレゼンモードを終了"
+  "r.exitPresentMode": "プレゼンモードを終了",
+  "p.translating": "翻訳中…",
+  "p.modUnsafe": "この意見は、礼節や安全に関するガイドラインに違反する可能性があるため、公開できませんでした。",
+  "p.modPiiPromo": "この意見には、個人の連絡先情報、リンク、または宣伝内容が含まれていると思われるため、公開できませんでした。",
+  "p.modOffTopic": "この意見は、この審議のテーマに関係していないと思われるため、公開できませんでした。",
+  "p.modUnclear": "他の人が「同意」または「不同意」を選べる、明確な意見を一文で書いてください。",
+  "a.aiModeration": "AI モデレーション（Clef + Clairic）",
+  "a.aiModOff": "オフ（手動または自動承認の設定に従う）",
+  "a.aiModAssist": "AI 事前スクリーニング + 人間による审查",
+  "a.aiModAuto": "厳格な AI 自動審査 + 30 言語への自動翻訳"
 }

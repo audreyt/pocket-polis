@@ -176,5 +176,14 @@
   "a.liveVoteOnlyOff": "Sambung Semula Penghantaran Peserta",
   "p.submissionsPaused": "Penghantaran pernyataan baharu dijeda semasa sesi langsung — anda masih boleh terus mengundi semua pernyataan.",
   "r.presentMode": "Mod persembahan",
-  "r.exitPresentMode": "Keluar dari mod persembahan"
+  "r.exitPresentMode": "Keluar dari mod persembahan",
+  "p.translating": "Menterjemahkan…",
+  "p.modUnsafe": "Pernyataan ini tidak dapat diterbitkan kerana mungkin melanggar garis panduan kesopanan atau keselamatan.",
+  "p.modPiiPromo": "Pernyataan ini tidak dapat diterbitkan kerana kelihatan mengandungi maklumat hubungan peribadi, pautan atau kandungan promosi.",
+  "p.modOffTopic": "Pernyataan ini tidak dapat diterbitkan kerana kelihatan tidak berkaitan dengan topik deliberasi ini.",
+  "p.modUnclear": "Sila tulis satu pernyataan yang jelas supaya orang lain boleh memilih Setuju atau Tidak Setuju.",
+  "a.aiModeration": "Moderasi AI (Clef + Clairic)",
+  "a.aiModOff": "Dimatikan (gunakan tetapan kelulusan manual atau automatik)",
+  "a.aiModAssist": "Saringan awal AI + semakan manusia",
+  "a.aiModAuto": "Gerbang automatik AI yang ketat + terjemahan automatik 30 bahasa"
 }

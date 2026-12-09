@@ -176,5 +176,14 @@
   "a.liveVoteOnlyOff": "Katılımcı gönderimlerini yeniden aç",
   "p.submissionsPaused": "Canlı oturum sırasında yeni ifade gönderimi duraklatıldı — tüm ifadeler üzerinde oy vermeye devam edebilirsiniz.",
   "r.presentMode": "Sunum modu",
-  "r.exitPresentMode": "Sunum modundan çık"
+  "r.exitPresentMode": "Sunum modundan çık",
+  "p.translating": "Çevriliyor…",
+  "p.modUnsafe": "Bu ifade nezaket veya güvenlik kurallarını ihlal edebileceği için yayımlanamadı.",
+  "p.modPiiPromo": "Bu ifade kişisel iletişim bilgileri, bağlantılar veya tanıtım içeriği barındırıyor göründüğü için yayımlanamadı.",
+  "p.modOffTopic": "Bu ifade bu değerlendirmenin konusuyla ilgisiz göründüğü için yayımlanamadı.",
+  "p.modUnclear": "Lütfen başkalarının Katılıyorum ya da Katılmıyorum diyebileceği tek bir net ifade yazın.",
+  "a.aiModeration": "AI moderasyonu (Clef + Clairic)",
+  "a.aiModOff": "Kapalı (manuel veya otomatik onay ayarına göre)",
+  "a.aiModAssist": "AI ön tarama + insan incelemesi",
+  "a.aiModAuto": "Katı AI otomatik filtreleme + 30 dile otomatik çeviri"
 }

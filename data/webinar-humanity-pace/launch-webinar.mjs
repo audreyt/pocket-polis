@@ -4,9 +4,9 @@
  *
  * Usage:
  *   node data/webinar-humanity-pace/launch-webinar.mjs
- *     Dry-run by default: validates seed-pack.json (Audrey's 10 canonical statements,
- *     all 30 canonical locales, and character limits <= 100/120 title, <= 180 EN seed,
- *     <= 280 all locales).
+ *     Dry-run by default: validates seed-pack.json (the 14 canonical webinar
+ *     statements, all 30 canonical locales, and character limits <= 100/120 title,
+ *     <= 180 EN seed, <= 280 all locales).
  *
  *   node data/webinar-humanity-pace/launch-webinar.mjs --execute --base http://127.0.0.1:8787
  *     Creates the conversation on the target Pocket Polis deployment, ensures all 30
@@ -117,6 +117,12 @@ export function validateSeedPack(pack, { requireAll30Locales = true } = {}) {
   if (!pack.settings || pack.settings.autoApprove !== false || pack.settings.allowSubmissions !== true || pack.settings.openData !== true) {
     errors.push("settings must be { autoApprove: false, allowSubmissions: true, openData: true }");
   }
+  if (
+    pack.settings?.aiModeration !== undefined &&
+    !["off", "assist", "auto"].includes(pack.settings.aiModeration)
+  ) {
+    errors.push(`settings.aiModeration must be off, assist, or auto (got ${pack.settings.aiModeration})`);
+  }
 
   if (typeof pack.title !== "string" || !pack.title.trim()) {
     errors.push("canonical title must be a non-empty string");
@@ -160,8 +166,8 @@ export function validateSeedPack(pack, { requireAll30Locales = true } = {}) {
 
   if (!Array.isArray(pack.statements) || pack.statements.length === 0) {
     errors.push("statements must be a non-empty array");
-  } else if (requireAll30Locales && pack.statements.length !== 10 && pack.statements.length !== 18) {
-    errors.push(`statements must contain 10 (primary) or 18 (balanced) entries, found ${pack.statements.length}`);
+  } else if (requireAll30Locales && ![10, 14, 18].includes(pack.statements.length)) {
+    errors.push(`statements must contain 14 (primary), 10 (archive), or 18 (balanced) entries, found ${pack.statements.length}`);
   }
 
   let maxEnStmtLen = 0;
@@ -242,6 +248,7 @@ export function buildCreatePayload(pack, { lightning = false } = {}) {
     autoApprove: pack.settings.autoApprove,
     allowSubmissions: pack.settings.allowSubmissions,
     openData: pack.settings.openData,
+    aiModeration: pack.settings.aiModeration || "off",
     titleTranslations: { ...pack.titleTranslations },
     descriptionTranslations: { ...pack.descriptionTranslations },
     seedTranslations,
@@ -270,7 +277,7 @@ async function main() {
       [
         "Usage: node data/webinar-humanity-pace/launch-webinar.mjs [--execute --base <url>] [--allow-prod] [--pack balanced18] [--lightning]",
         "",
-        "Dry-run by default: validates seed-pack.json (Audrey's 10 canonical seeds, 30 locales, char limits) and prints payload summary.",
+        "Dry-run by default: validates seed-pack.json (the 14 canonical webinar seeds, 30 locales, char limits) and prints payload summary.",
       ].join("\n"),
     );
     return;
@@ -297,7 +304,7 @@ async function main() {
   console.log(`  Title (EN):   "${payload.title}" (${validation.stats.titleEnLen} chars <= 100)`);
   console.log(`  Desc (EN):    ${validation.stats.descEnLen} chars (<= 2000)`);
   console.log(`  Seeds:        ${payload.seedStatements.length} statements (max EN ${validation.stats.maxEnStmtLen} <= 180; max any locale ${validation.stats.maxAnyStmtLen} <= 280)`);
-  console.log(`  Settings:     autoApprove=${payload.autoApprove}, allowSubmissions=${payload.allowSubmissions}, openData=${payload.openData}`);
+  console.log(`  Settings:     autoApprove=${payload.autoApprove}, aiModeration=${payload.aiModeration}, allowSubmissions=${payload.allowSubmissions}, openData=${payload.openData}`);
 
   if (!opts.execute) {
     console.log("\nDry-run complete. Pass --execute --base <url> to create the conversation.");

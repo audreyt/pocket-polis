@@ -176,5 +176,14 @@
   "a.liveVoteOnlyOff": "Tiếp tục nhận ý kiến của người tham gia",
   "p.submissionsPaused": "Trong phiên trực tiếp, việc gửi ý kiến mới đang tạm dừng — bạn vẫn có thể tiếp tục bỏ phiếu cho tất cả các ý kiến.",
   "r.presentMode": "Chế độ trình bày",
-  "r.exitPresentMode": "Thoát chế độ trình bày"
+  "r.exitPresentMode": "Thoát chế độ trình bày",
+  "p.translating": "Đang dịch…",
+  "p.modUnsafe": "Không thể đăng ý kiến này vì nó có thể vi phạm hướng dẫn về văn minh hoặc an toàn.",
+  "p.modPiiPromo": "Không thể đăng ý kiến này vì nó có vẻ chứa thông tin liên lạc cá nhân, liên kết hoặc nội dung quảng cáo.",
+  "p.modOffTopic": "Không thể đăng ý kiến này vì nó có vẻ không liên quan đến chủ đề thẩm vấn này.",
+  "p.modUnclear": "Hãy viết một ý kiến rõ ràng, mạch lạc để người khác có thể chọn Đồng ý hoặc Không đồng ý.",
+  "a.aiModeration": "Kiểm duyệt bằng AI (Clef + Clairic)",
+  "a.aiModOff": "Tắt (dùng cài đặt duyệt tự động hoặc thủ công)",
+  "a.aiModAssist": "Sàng lọc trước bằng AI + xem xét của con người",
+  "a.aiModAuto": "Kiểm duyệt tự động nghiêm ngặt bằng AI + tự động dịch 30 ngôn ngữ"
 }

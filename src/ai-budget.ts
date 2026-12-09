@@ -24,6 +24,7 @@ export const GENERATION_NEURON_CEILING = 9_000;
 export const AI_ATTEMPT_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const DEFAULT_VOTE_SHARD_COUNT = 16;
 export const MAX_VOTE_SHARD_COUNT = 64;
+export const NEURON_COORDINATOR_INSTANCE = "app";
 export const SYNTHESIS_AI_CLAIM_KEY = "synthesis_ai_claim";
 /** Conservative special-token / chat-template overhead (not content bytes). */
 export const CHAT_TEMPLATE_OVERHEAD_TOKENS = 256;

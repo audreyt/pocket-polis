@@ -1,3 +1,4 @@
+import { normalizeAiModerationMode } from "./ai-moderation-translate";
 import { canonicalizeLocale } from "./cache";
 import type { Conversation, ConversationSettings, InitTranslationsInput } from "./conversation";
 
@@ -62,6 +63,7 @@ export async function createConversationFromInput(env: Env, input: unknown): Pro
   }
   const originalLang = canonicalizeLocale(typeof input.originalLang === "string" ? input.originalLang : null);
 
+  const aiModeration = normalizeAiModerationMode(input.aiModeration) ?? "off";
   const settings: ConversationSettings = {
     title,
     description,
@@ -69,6 +71,7 @@ export async function createConversationFromInput(env: Env, input: unknown): Pro
     allowSubmissions: input.allowSubmissions !== false,
     openData: input.openData === true,
     status: "open",
+    aiModeration,
   };
 
   const now = Date.now();
