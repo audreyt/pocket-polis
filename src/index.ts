@@ -285,7 +285,10 @@ type ExtendedConvStub = Omit<
     now: number,
     trusted?: boolean,
   ) => Promise<
-    | (Awaited<ReturnType<Conversation["checkOrStartSynthesis"]>> & { ok: true })
+    | (Awaited<ReturnType<Conversation["checkOrStartSynthesis"]>> & {
+        ok: true;
+        synthesisRev?: number | null;
+      })
     | { ok: false; error: string; code?: string; status?: number; retryAfter?: number }
   >;
   prepareVotesExport?: (token: string | null, trusted?: boolean) => Promise<ExtendedVotesExportPrep | null>;
@@ -1493,7 +1496,7 @@ async function handleConversationApi(
         "Cache-Control": "no-store, no-cache, must-revalidate",
       };
       if (typeof result.retryAfter === "number" && result.retryAfter > 0) {
-        extraHeaders["Retry-After"] = String(Math.ceil(result.retryAfter));
+        extraHeaders["Retry-After"] = String(retryAfterDeltaSeconds(result.retryAfter, now));
       }
       return json(
         { error: result.error, ...(result.code ? { code: result.code } : {}) },
@@ -1528,7 +1531,7 @@ async function handleConversationApi(
         "Cache-Control": "no-store, no-cache, must-revalidate",
       };
       if (typeof refresh.retryAfter === "number" && refresh.retryAfter > 0) {
-        extraHeaders["Retry-After"] = String(Math.ceil(refresh.retryAfter));
+        extraHeaders["Retry-After"] = String(retryAfterDeltaSeconds(refresh.retryAfter, now));
       }
       return json(
         { error: refresh.error, ...(refresh.code ? { code: refresh.code } : {}) },
@@ -1537,7 +1540,9 @@ async function handleConversationApi(
       );
     }
     const response = await handleSynthesisEnqueue(env, stub, conversationId, now, refresh);
-    await invalidateConversationPublicCache(url.origin, conversationId);
+    await invalidateConversationPublicCache(url.origin, conversationId, {
+      synthesisRev: refresh.synthesisRev ?? null,
+    });
     clearCachedSynthesisRevs(conversationId);
     return json({ ok: true, ...response }, 200, { "Cache-Control": "no-store" });
   }
@@ -1801,21 +1806,38 @@ async function handleVote(
     const shardCount = hotMeta.shardCount || resolveVoteShardCount(env.VOTE_SHARD_COUNT);
     const shardId = shardIndexForPid(pid, shardCount);
     const shardStub = shardNs.getByName(voteShardName(conversationId, shardId)) as ExtendedShardStub;
-    const shardRes = await shardStub.castVote({
-      conversationId,
-      shardId,
-      pid,
-      sid,
-      value,
-      now,
-      skipNext,
-      ...(hotMeta.closeGeneration !== undefined
-        ? { expectedCloseGeneration: hotMeta.closeGeneration }
-        : {}),
-    });
+    const castOnShard = (closeGen?: number) =>
+      shardStub.castVote({
+        conversationId,
+        shardId,
+        pid,
+        sid,
+        value,
+        now,
+        skipNext,
+        ...(closeGen !== undefined ? { expectedCloseGeneration: closeGen } : {}),
+      });
+
+    let shardRes = await castOnShard(hotMeta.closeGeneration);
+
+    // M-23: A host rejecting one statement bumps closeGeneration without closing the poll.
+    // On stale_close_generation (409), refresh hotMeta once, recheck status & sid approval,
+    // and retry once with the fresh closeGeneration so votes on other approved statements succeed.
+    if (!shardRes.ok && (shardRes.code === "stale_close_generation" || shardRes.status === 409)) {
+      hotMeta = await getHotMetadataCached(stub, conversationId, now, true);
+      if (!hotMeta) return jsonError("conversation not found", 404);
+      if (hotMeta.status !== "open") return jsonError("conversation closed", 400);
+      if (!hotMeta.approvedSids.has(sid)) return jsonError("statement not available", 400);
+      shardRes = await castOnShard(hotMeta.closeGeneration);
+    }
 
     if (!shardRes.ok) {
-      if (shardRes.code === "conversation_closed" || shardRes.status === 400) {
+      if (
+        shardRes.code === "conversation_closed" ||
+        shardRes.code === "stale_close_generation" ||
+        shardRes.status === 400 ||
+        shardRes.status === 409
+      ) {
         clearHotMetaCache(conversationId);
       }
       return json(
@@ -2403,6 +2425,12 @@ function parseStrictPositiveInt(raw: string | null | undefined): number | null {
   if (typeof raw !== "string" || !STRICT_POS_INT_PATTERN.test(raw)) return null;
   const n = Number(raw);
   return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+function retryAfterDeltaSeconds(retryAfter: number, now: number): number {
+  return retryAfter > 1_000_000_000_000
+    ? Math.max(1, Math.ceil((retryAfter - now) / 1000))
+    : Math.max(1, Math.ceil(retryAfter));
 }
 
 function parsePositiveIntEnv(raw: string | undefined, fallback: number): number {

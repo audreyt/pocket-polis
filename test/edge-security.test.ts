@@ -1511,4 +1511,193 @@ describe("Edge HTTP Security Hardening", () => {
       expect(CANONICAL_LOCALES).toHaveLength(30);
     });
   });
+
+  // ---- 18. Cross-lane integration regressions (#27): M-12 Retry-After, M-23 stale_close_generation, M-09 synthesisRev ----
+  describe("Cross-lane regressions (do-core parity): M-12 Retry-After, M-23 stale_close_generation retry, M-09 forceSynthesisRefresh synthesisRev", () => {
+    it("converts epoch-ms retryAfter from DO cooldowns into RFC 9110 delta-seconds Retry-After header (M-12)", async () => {
+      const now = Date.now();
+      const stub = {
+        listSidsForTranslationRefresh: vi
+          .fn()
+          .mockResolvedValueOnce({
+            ok: false,
+            error: "translation refresh cooldown active",
+            code: "rate_limited",
+            status: 429,
+            retryAfter: now + 45_000,
+          })
+          .mockResolvedValueOnce({
+            ok: false,
+            error: "translation refresh cooldown active",
+            code: "rate_limited",
+            status: 429,
+            retryAfter: 60,
+          }),
+        forceSynthesisRefresh: vi.fn().mockResolvedValue({
+          ok: false,
+          error: "synthesis refresh cooldown active",
+          code: "rate_limited",
+          status: 429,
+          retryAfter: now + 180_000,
+        }),
+      };
+      const env = { CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) } } as any;
+
+      const tEpoch = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/admin/translations/refresh`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${VALID_ADMIN_TOKEN}` },
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(tEpoch.status).toBe(429);
+      const tDelta = Number(tEpoch.headers.get("Retry-After"));
+      expect(tDelta).toBeGreaterThanOrEqual(40);
+      expect(tDelta).toBeLessThanOrEqual(46);
+
+      const tSec = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/admin/translations/refresh`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${VALID_ADMIN_TOKEN}` },
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(tSec.status).toBe(429);
+      expect(tSec.headers.get("Retry-After")).toBe("60");
+
+      const sEpoch = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/admin/synthesis/refresh`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${VALID_ADMIN_TOKEN}` },
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(sEpoch.status).toBe(429);
+      const sDelta = Number(sEpoch.headers.get("Retry-After"));
+      expect(sDelta).toBeGreaterThanOrEqual(175);
+      expect(sDelta).toBeLessThanOrEqual(181);
+    });
+
+    it("refreshes hotMeta and retries once on VoteShard stale_close_generation (409), while rejecting rejected sid or closed poll (M-23)", async () => {
+      const secret = "conv-secret-256-bit-hex-0123456789abcdef";
+      const token = await _internal.signAdmissionToken(
+        VALID_CID,
+        VALID_PID,
+        Math.floor(Date.now() / 1000) + 3600,
+        secret,
+        "",
+      );
+
+      // Case A: sid=3 was rejected remotely (closeGeneration 1 -> 2), vote for still-approved sid=1 succeeds after refresh+retry
+      const staleMeta = makeBaseHotMeta({ admissionSecret: secret, approvedSids: [1, 2, 3], closeGeneration: 1 });
+      const freshMeta = makeBaseHotMeta({ admissionSecret: secret, approvedSids: [1, 2], closeGeneration: 2 });
+      const getHotMetadata = vi.fn().mockResolvedValueOnce(staleMeta).mockResolvedValueOnce(freshMeta);
+      const shardCastVote = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: false, error: "stale close generation", code: "stale_close_generation", status: 409 })
+        .mockResolvedValueOnce({ ok: true, sharded: true });
+      const env = {
+        CONVERSATION: { getByName: vi.fn().mockReturnValue({ getHotMetadata }) },
+        VOTE_SHARD: { getByName: vi.fn().mockReturnValue({ castVote: shardCastVote }) },
+      } as any;
+
+      const rApproved = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/votes`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Polis-Admission": token },
+          body: JSON.stringify({ pid: VALID_PID, sid: 1, value: 1, skipNext: true }),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(rApproved.status).toBe(200);
+      expect(getHotMetadata).toHaveBeenCalledTimes(2);
+      expect(shardCastVote).toHaveBeenCalledTimes(2);
+      expect(shardCastVote.mock.calls[0]![0].expectedCloseGeneration).toBe(1);
+      expect(shardCastVote.mock.calls[1]![0].expectedCloseGeneration).toBe(2);
+
+      // Case B: stale cache thinks sid=3 is approved, shard returns 409, fresh hotMeta excludes sid=3 -> 400 statement not available without retry
+      _internal.resetEdgeSecurityState();
+      const getHotMetadataB = vi.fn().mockResolvedValueOnce(staleMeta).mockResolvedValueOnce(freshMeta);
+      const shardCastVoteB = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: false, error: "stale close generation", code: "stale_close_generation", status: 409 });
+      const envB = {
+        CONVERSATION: { getByName: vi.fn().mockReturnValue({ getHotMetadata: getHotMetadataB }) },
+        VOTE_SHARD: { getByName: vi.fn().mockReturnValue({ castVote: shardCastVoteB }) },
+      } as any;
+
+      const rRejectedSid = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/votes`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Polis-Admission": token },
+          body: JSON.stringify({ pid: VALID_PID, sid: 3, value: 1, skipNext: true }),
+        }),
+        envB,
+        makeExecCtx(),
+      );
+      expect(rRejectedSid.status).toBe(400);
+      expect(((await rRejectedSid.json()) as any).error).toBe("statement not available");
+      expect(shardCastVoteB).toHaveBeenCalledTimes(1);
+
+      // Case C: poll closed remotely -> 409 triggers refresh -> 400 conversation closed without retry
+      _internal.resetEdgeSecurityState();
+      const closedMeta = makeBaseHotMeta({ admissionSecret: secret, status: "closed", closeGeneration: 3 });
+      const getHotMetadataC = vi.fn().mockResolvedValueOnce(staleMeta).mockResolvedValueOnce(closedMeta);
+      const shardCastVoteC = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: false, error: "stale close generation", code: "stale_close_generation", status: 409 });
+      const envC = {
+        CONVERSATION: { getByName: vi.fn().mockReturnValue({ getHotMetadata: getHotMetadataC }) },
+        VOTE_SHARD: { getByName: vi.fn().mockReturnValue({ castVote: shardCastVoteC }) },
+      } as any;
+
+      const rClosed = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/votes`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Polis-Admission": token },
+          body: JSON.stringify({ pid: VALID_PID, sid: 1, value: 1, skipNext: true }),
+        }),
+        envC,
+        makeExecCtx(),
+      );
+      expect(rClosed.status).toBe(400);
+      expect(((await rClosed.json()) as any).error).toBe("conversation closed");
+      expect(shardCastVoteC).toHaveBeenCalledTimes(1);
+    });
+
+    it("purges explicit synthesisRev cache keys returned by forceSynthesisRefresh cross-isolate (M-09)", async () => {
+      const deleteSpy = vi.fn().mockResolvedValue(true);
+      vi.stubGlobal("caches", { default: { delete: deleteSpy, match: vi.fn(), put: vi.fn() } });
+
+      const stub = {
+        forceSynthesisRefresh: vi.fn().mockResolvedValue({
+          ok: true,
+          response: { status: "pending", jobId: "job-99", startedAt: Date.now() },
+          synthesisRev: 1700009999,
+        }),
+      };
+      const env = { CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) } } as any;
+
+      const res = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/admin/synthesis/refresh`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${VALID_ADMIN_TOKEN}` },
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(res.status).toBe(200);
+      const deletedUrls = deleteSpy.mock.calls.map(([req]) => (req as Request).url);
+      expect(deletedUrls).toContain(
+        `https://polis.tw/api/conversations/${VALID_CID}/synthesis/translate?lang=en&rev=1700009999`,
+      );
+      expect(deletedUrls).toContain(
+        `https://polis.tw/api/conversations/${VALID_CID}/synthesis/translate?lang=zh-TW&rev=1700009999`,
+      );
+    });
+  });
 });
