@@ -37,6 +37,7 @@ import {
   type CachedHotMetaEntry,
 } from "./cache";
 import { formatVotesCsvRows, POLIS_VOTES_HEADER } from "./export";
+import { logEvent } from "./log";
 import { createPocketPolisMcpServer, isGlobalMcpAdmin } from "./mcp";
 import {
   createConversationFromInput,
@@ -384,13 +385,13 @@ export default {
       try {
         const body: unknown = msg.body;
         if (!isRecord(body)) {
-          console.warn("queue: dropping non-object message");
+          logEvent("warn", "queue.drop_message", { reason: "non_object" });
           msg.ack();
           continue;
         }
         const conversationId = body.conversationId;
         if (typeof conversationId !== "string" || !CONVERSATION_ID_PATTERN.test(conversationId)) {
-          console.warn("queue: dropping message with invalid conversationId");
+          logEvent("warn", "queue.drop_message", { reason: "invalid_conversation_id" });
           msg.ack();
           continue;
         }
@@ -399,18 +400,30 @@ export default {
         if (kind === "translate_statement") {
           const sid = body.sid;
           if (typeof sid !== "number" || !Number.isInteger(sid) || sid <= 0) {
-            console.warn("queue: dropping translate_statement with invalid sid");
+            logEvent("warn", "queue.drop_message", {
+              kind: "translate_statement",
+              conversationId,
+              reason: "invalid_sid",
+            });
             msg.ack();
             continue;
           }
           if (body.force !== undefined && typeof body.force !== "boolean") {
-            console.warn("queue: dropping translate_statement with invalid force flag");
+            logEvent("warn", "queue.drop_message", {
+              kind: "translate_statement",
+              conversationId,
+              reason: "invalid_force",
+            });
             msg.ack();
             continue;
           }
           const validOrigin = parseSafeQueueOrigin(body.origin, canonicalHostname);
           if (!validOrigin) {
-            console.warn("queue: dropping translate_statement with invalid origin");
+            logEvent("warn", "queue.drop_message", {
+              kind: "translate_statement",
+              conversationId,
+              reason: "invalid_origin",
+            });
             msg.ack();
             continue;
           }
@@ -470,7 +483,11 @@ export default {
             !Number.isSafeInteger(sourceRevision) ||
             sourceRevision < 0
           ) {
-            console.warn("queue: dropping malformed sensemaking message");
+            logEvent("warn", "queue.drop_message", {
+              kind: "sensemaking",
+              conversationId,
+              reason: "malformed_payload",
+            });
             msg.ack();
             continue;
           }
@@ -487,10 +504,14 @@ export default {
           continue;
         }
 
-        console.warn("queue: dropping message with unknown kind:", String(kind));
+        logEvent("warn", "queue.drop_message", {
+          conversationId,
+          reason: "unknown_kind",
+          kind: String(kind).slice(0, 64),
+        });
         msg.ack();
       } catch (error) {
-        console.error("queue worker error:", error);
+        logEvent("error", "queue.worker_error", { error });
         msg.retry();
       }
     }
@@ -569,7 +590,13 @@ function enforceCanonicalHost(request: Request, url: URL, canonicalHost: string)
   if (matchesUrl && matchesHeader) return null;
 
   const isApiOrMcp = url.pathname === "/mcp" || url.pathname.startsWith("/api/");
-  if (isApiOrMcp || (request.method !== "GET" && request.method !== "HEAD")) {
+  const rejectWith421 = isApiOrMcp || (request.method !== "GET" && request.method !== "HEAD");
+  logEvent("warn", "security.host_rejected", {
+    method: request.method,
+    path: url.pathname,
+    action: rejectWith421 ? "reject_421" : "redirect_301",
+  });
+  if (rejectWith421) {
     return jsonError("misdirected request", 421);
   }
 
@@ -646,7 +673,11 @@ async function handleRequest(
     const stub = env.CONVERSATION.getByName(`conv:${conversationId}`) as ExtendedConvStub;
     return await handleConversationApi(request, url, env, stub, subPath, conversationId);
   } catch (error) {
-    console.error("unhandled", error instanceof Error ? error.stack : error);
+    logEvent("error", "http.unhandled_error", {
+      method: request.method,
+      path: url.pathname,
+      error,
+    });
     // 免費額度觸頂（每日 00:00 UTC 重置）：給人話，不要 internal error
     const message = error instanceof Error ? error.message : "";
     if (message.includes("Exceeded allowed") && message.includes("free tier")) {
@@ -706,6 +737,10 @@ async function handleMcpRoute(
     }
     if (Array.isArray(parsed)) {
       if (parsed.length === 0 || parsed.length > MAX_MCP_BATCH_SIZE) {
+        logEvent("warn", "security.mcp_batch_rejected", {
+          batchSize: parsed.length,
+          maxBatchSize: MAX_MCP_BATCH_SIZE,
+        });
         return jsonError(`json-rpc batch must contain between 1 and ${MAX_MCP_BATCH_SIZE} requests`, 400);
       }
     }
@@ -739,6 +774,13 @@ async function handleMcpRoute(
     env,
     ctx,
   );
+  if (mcpRes.status === 403) {
+    logEvent("warn", "security.csrf_rejected", {
+      surface: "mcp",
+      path: url.pathname,
+      status: 403,
+    });
+  }
   const headers = new Headers(mcpRes.headers);
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "no-referrer");
@@ -938,6 +980,9 @@ async function createConversation(request: Request, env: Env, url: URL): Promise
   if (result.ok && isRecord(parsed.value) && parsed.value.openData === true) {
     await invalidateDirectoryPublicCache(url.origin);
   }
+  if (!result.ok && result.status === 429) {
+    logEvent("warn", "security.rate_limited", { scope: "create_conversation" });
+  }
 
   return result.ok
     ? json(result.value, 201, { "Cache-Control": "no-store" })
@@ -967,6 +1012,10 @@ async function listConversationDirectory(request: Request, url: URL, env: Env): 
     );
     const rl = checkIsolateRateLimit(`dir:${clientIp}`, limit, DEFAULT_DIRECTORY_SEARCH_WINDOW_MS, now);
     if (!rl.allowed) {
+      logEvent("warn", "security.rate_limited", {
+        scope: "directory_search",
+        retryAfterSec: rl.retryAfterSec,
+      });
       return json(
         { error: "too many directory queries, please wait", code: "rate_limited" },
         429,
@@ -1020,6 +1069,11 @@ async function handleConversationApi(
     );
     const rl = checkIsolateRateLimit(`next:${clientIp}`, nextLimit, DEFAULT_NEXT_RATE_WINDOW_MS, now);
     if (!rl.allowed) {
+      logEvent("warn", "security.rate_limited", {
+        scope: "next_statement",
+        conversationId,
+        retryAfterSec: rl.retryAfterSec,
+      });
       return json(
         { error: "too many requests, please slow down", code: "rate_limited" },
         429,
@@ -1498,6 +1552,13 @@ async function handleConversationApi(
       if (typeof result.retryAfter === "number" && result.retryAfter > 0) {
         extraHeaders["Retry-After"] = String(retryAfterDeltaSeconds(result.retryAfter, now));
       }
+      if (status === 429) {
+        logEvent("warn", "security.rate_limited", {
+          scope: "admin_refresh",
+          path: subPath,
+          conversationId,
+        });
+      }
       return json(
         { error: result.error, ...(result.code ? { code: result.code } : {}) },
         status,
@@ -1532,6 +1593,13 @@ async function handleConversationApi(
       };
       if (typeof refresh.retryAfter === "number" && refresh.retryAfter > 0) {
         extraHeaders["Retry-After"] = String(retryAfterDeltaSeconds(refresh.retryAfter, now));
+      }
+      if (status === 429) {
+        logEvent("warn", "security.rate_limited", {
+          scope: "admin_refresh",
+          path: subPath,
+          conversationId,
+        });
       }
       return json(
         { error: refresh.error, ...(refresh.code ? { code: refresh.code } : {}) },
@@ -1600,6 +1668,10 @@ async function handleAdmit(
 
   if (turnstileRequired) {
     if (!turnstileToken || turnstileToken.length > 4096) {
+      logEvent("warn", "security.admission_denied", {
+        conversationId,
+        reason: "turnstile_required",
+      });
       return json(
         { error: "turnstile verification required", code: "turnstile_required" },
         403,
@@ -1608,6 +1680,10 @@ async function handleAdmit(
     }
     const verified = await verifyTurnstileToken(turnstileSecret, turnstileToken, clientIp);
     if (!verified) {
+      logEvent("warn", "security.admission_denied", {
+        conversationId,
+        reason: "turnstile_failed",
+      });
       return json(
         { error: "turnstile verification failed", code: "turnstile_failed" },
         403,
@@ -1640,6 +1716,15 @@ async function handleAdmit(
       ...(maxNewPids > 0 ? { maxNewPidsPerIpWindow: maxNewPids } : {}),
     });
     if (!issued.ok) {
+      if (issued.status === 429) {
+        logEvent("warn", "security.rate_limited", { scope: "admit", conversationId });
+      } else {
+        logEvent("warn", "security.admission_denied", {
+          conversationId,
+          reason: issued.code ?? "issue_rejected",
+          status: issued.status,
+        });
+      }
       return json(
         { error: issued.error, ...(issued.code ? { code: issued.code } : {}) },
         issued.status,
@@ -1678,6 +1763,11 @@ async function handleAdmit(
       now,
     );
     if (!rl.allowed) {
+      logEvent("warn", "security.rate_limited", {
+        scope: "admit_fallback",
+        conversationId,
+        retryAfterSec: rl.retryAfterSec,
+      });
       return json(
         { error: "too many admissions from this network, please wait", code: "rate_limited" },
         429,
@@ -1742,6 +1832,11 @@ async function handleVote(
   );
   const voteRl = checkIsolateRateLimit(`vote:${clientIp}`, burstLimit, burstWindowMs, now);
   if (!voteRl.allowed) {
+    logEvent("warn", "security.rate_limited", {
+      scope: "vote_burst",
+      conversationId,
+      retryAfterSec: voteRl.retryAfterSec,
+    });
     return json(
       { error: "too many votes from this network, please slow down", code: "rate_limited" },
       429,
@@ -1774,6 +1869,10 @@ async function handleVote(
   const bodyToken = typeof body.admissionToken === "string" ? body.admissionToken.trim() : "";
   const admissionToken = headerToken || bodyToken;
   if (!admissionToken || !parseAdmissionTokenParts(admissionToken, conversationId, pid, now)) {
+    logEvent("warn", "security.admission_denied", {
+      conversationId,
+      reason: "missing_or_malformed_token",
+    });
     return admissionRequiredError();
   }
 
@@ -1794,6 +1893,10 @@ async function handleVote(
     eEnv.ADMISSION_SECRET?.trim() || "",
   );
   if (!admissionValid) {
+    logEvent("warn", "security.admission_denied", {
+      conversationId,
+      reason: "invalid_signature",
+    });
     return admissionRequiredError();
   }
 
@@ -1909,6 +2012,12 @@ async function handleSubmitStatement(
     const precheck = await stub.precheckStatementSubmission!(pid, body.text, now, ipHash);
     if (!precheck.ok) {
       const status = precheck.status ?? (precheck.error === "not found" ? 404 : 400);
+      if (status === 429) {
+        logEvent("warn", "security.rate_limited", {
+          scope: "submit_statement",
+          conversationId,
+        });
+      }
       return json(
         { error: precheck.error, ...(precheck.code ? { code: precheck.code } : {}) },
         status,
@@ -1957,6 +2066,12 @@ async function handleSubmitStatement(
 
   if (!result.ok) {
     const status = result.status ?? (result.error === "not found" ? 404 : 400);
+    if (status === 429) {
+      logEvent("warn", "security.rate_limited", {
+        scope: "submit_statement",
+        conversationId,
+      });
+    }
     return json(
       { error: result.error, ...(result.code ? { code: result.code } : {}) },
       status,
@@ -2194,7 +2309,10 @@ async function handleSynthesisEnqueue(
 ) {
   if (!checkResult.needsEnqueue) return checkResult.response;
   if (!env.SENSEMAKING_QUEUE) {
-    console.error("SENSEMAKING_QUEUE binding is not configured");
+    logEvent("error", "queue.missing_binding", {
+      conversationId,
+      binding: "SENSEMAKING_QUEUE",
+    });
     await stub.markSensemakingEnqueueFailed(
       checkResult.needsEnqueue.jobId,
       now,
@@ -2207,7 +2325,11 @@ async function handleSynthesisEnqueue(
     await env.SENSEMAKING_QUEUE.send(checkResult.needsEnqueue);
     return checkResult.response;
   } catch (enqueueError) {
-    console.error("Queue enqueue error:", enqueueError);
+    logEvent("error", "queue.enqueue_error", {
+      conversationId,
+      kind: "sensemaking",
+      error: enqueueError,
+    });
     await stub.markSensemakingEnqueueFailed(
       checkResult.needsEnqueue.jobId,
       now,
@@ -2471,10 +2593,21 @@ function checkBrowserWriteOrigin(request: Request, url: URL, allowDelib: boolean
   if (origin) {
     if (origin === url.origin) return null;
     if (allowDelib && origin === DELIB_ORIGIN) return null;
+    logEvent("warn", "security.csrf_rejected", {
+      path: url.pathname,
+      reason: "origin_mismatch",
+      allowDelib,
+    });
     return jsonError("cross-site request blocked", 403);
   }
 
   if (secFetchSite && secFetchSite !== "same-origin" && secFetchSite !== "none") {
+    logEvent("warn", "security.csrf_rejected", {
+      path: url.pathname,
+      reason: "sec_fetch_site",
+      secFetchSite,
+      allowDelib,
+    });
     return jsonError("cross-site request blocked", 403);
   }
   return null;
@@ -2497,6 +2630,14 @@ function requireJsonContentType(request: Request, allowEmptyBody = false): Respo
   return null;
 }
 
+function safePathname(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).pathname;
+  } catch {
+    return "/";
+  }
+}
+
 /**
  * M-22: Streaming byte-capped body reader.
  * Aborts immediately once `totalBytes > maxBytes` without ever buffering unbounded chunked bodies.
@@ -2506,6 +2647,11 @@ async function readBodyWithLimit(request: Request, maxBytes: number): Promise<Re
   if (contentLen !== null) {
     const parsedLen = Number(contentLen);
     if (Number.isFinite(parsedLen) && parsedLen > maxBytes) {
+      logEvent("warn", "security.body_too_large", {
+        path: safePathname(request.url),
+        maxBytes,
+        via: "content_length",
+      });
       await request.body?.cancel().catch(() => {});
       return { ok: false, reason: "too_large" };
     }
@@ -2525,6 +2671,11 @@ async function readBodyWithLimit(request: Request, maxBytes: number): Promise<Re
       if (!value || value.byteLength === 0) continue;
       totalBytes += value.byteLength;
       if (totalBytes > maxBytes) {
+        logEvent("warn", "security.body_too_large", {
+          path: safePathname(request.url),
+          maxBytes,
+          via: "stream",
+        });
         await reader.cancel().catch(() => {});
         return { ok: false, reason: "too_large" };
       }

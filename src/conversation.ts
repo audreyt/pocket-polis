@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { computeMath, privacySafeMathResult } from "./math/pipeline";
 import { projectSingleParticipant } from "./math/pca";
+import { logEvent } from "./log";
 import {
   coarsenVoteTimestamp,
   csvEscape,
@@ -866,7 +867,10 @@ export class Conversation extends DurableObject<Env> {
         await registry.setConversationListing(id, true, this.getMeta("takedownReason") || "takedown", now);
         this.setMeta("delist_sync_pending", "");
       } catch (err) {
-        console.warn("registry delist retry failed:", err);
+        logEvent("warn", "conversation.registry_delist_retry_error", {
+          conversationId: id,
+          error: err,
+        });
       }
     }
 
@@ -913,7 +917,7 @@ export class Conversation extends DurableObject<Env> {
         await this.scheduleMathAlarmIfNeeded(Date.now());
       }
     } catch (error) {
-      console.error("Conversation math alarm error:", error);
+      logEvent("error", "conversation.math_alarm_error", { conversationId: id, error });
       const failures = Number(this.getMeta("alarmFailureCount") ?? "0") + 1;
       this.setMeta("alarmFailureCount", String(failures));
       const delayMs =
@@ -1234,7 +1238,10 @@ export class Conversation extends DurableObject<Env> {
       this.setMeta("registryVersion", REGISTRY_VERSION);
       this.setMeta("registry_sync_pending", "");
     } catch (err) {
-      console.warn("registry sync failed, will retry via alarm:", err);
+      logEvent("warn", "conversation.registry_sync_error", {
+        conversationId: info.id,
+        error: err,
+      });
       this.setMeta("registry_sync_pending", "1");
       await this.scheduleRegistryRetryAlarm(now);
     }
@@ -2710,10 +2717,17 @@ export class Conversation extends DurableObject<Env> {
         this.setMeta("synthesis_pending", "");
         return { ok: true };
       }
-      console.error("AI synthesis unavailable:", response.status === "unavailable" ? response.reason : response);
+      logEvent("error", "conversation.synthesis_unavailable", {
+        conversationId: convId ?? undefined,
+        status: response.status,
+        reason: response.status === "unavailable" ? response.reason : undefined,
+      });
       return finishDeterministic();
     } catch (error) {
-      console.error("AI synthesis job error:", error);
+      logEvent("error", "conversation.synthesis_job_error", {
+        conversationId: convId ?? undefined,
+        error,
+      });
       return finishDeterministic();
     }
   }
@@ -3991,7 +4005,10 @@ export class Conversation extends DurableObject<Env> {
         delisted = listed.ok && listed.delisted;
         this.setMeta("delist_sync_pending", "");
       } catch (err) {
-        console.warn("takedown registry delist failed, scheduling alarm retry:", err);
+        logEvent("warn", "conversation.takedown_delist_error", {
+          conversationId: id,
+          error: err,
+        });
         this.setMeta("delist_sync_pending", "1");
         await this.scheduleRegistryRetryAlarm(now);
       }

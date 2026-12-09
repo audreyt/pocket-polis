@@ -22,6 +22,7 @@ import {
 } from "./cache";
 import type { Conversation, ConversationRegistryEntry, HotConversationMeta } from "./conversation";
 import { formatVotesCsvRows, POLIS_VOTES_HEADER } from "./export";
+import { logEvent } from "./log";
 import type { VoteValue } from "./math/types";
 import {
   KNOWN_CONVERSATION_IDS,
@@ -526,6 +527,12 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
         ipHash,
         trusted: access.globalAdmin,
       });
+      if (!result.ok && result.status === 429) {
+        logEvent("warn", "security.rate_limited", {
+          surface: "mcp",
+          scope: "mcp_create_conversation",
+        });
+      }
       return result.ok ? toolResult(result.value) : toolError(result.error);
     },
   );
@@ -579,7 +586,14 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
       if (!access.globalAdmin) {
         const ipHash = await computeConversationIpHash(stubExt, meta, access, now);
         const rateLimit = checkAndRecordMcpVoteRateLimit(conversationId, ipHash, pid, now);
-        if (!rateLimit.ok) return toolError(rateLimit.error);
+        if (!rateLimit.ok) {
+          logEvent("warn", "security.rate_limited", {
+            surface: "mcp",
+            scope: "mcp_vote",
+            conversationId,
+          });
+          return toolError(rateLimit.error);
+        }
 
         if (meta && !meta.approvedSids.includes(statementId)) {
           return toolError("statement not available");
@@ -587,7 +601,14 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
 
         if (typeof stubExt.issueAdmissionToken === "function") {
           const admission = await stubExt.issueAdmissionToken(pid, ipHash, now, { turnstileVerified: false });
-          if (!admission.ok) return toolError(admission.error || "vote admission rate limit exceeded");
+          if (!admission.ok) {
+            logEvent("warn", "security.admission_denied", {
+              surface: "mcp",
+              conversationId,
+              reason: "mcp_admission_rejected",
+            });
+            return toolError(admission.error || "vote admission rate limit exceeded");
+          }
         }
       }
 
@@ -940,6 +961,11 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
     },
     async ({ conversationId, adminToken }) => {
       if (!access.globalAdmin && !adminToken) {
+        logEvent("warn", "security.mcp_auth_failed", {
+          surface: "mcp",
+          tool: "rotate_admin_token",
+          conversationId,
+        });
         return toolError("unauthorized: adminToken or global MCP authorization required");
       }
       const stub = await getConversation(env, conversationId);
@@ -951,7 +977,19 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
       const newAdminToken = randomToken();
       const newTokenHash = await sha256Hex(newAdminToken);
       const res = await stubExt.rotateAdminToken(adminToken ?? "", newTokenHash, Date.now(), access.globalAdmin);
-      if (!res.ok) return toolError(res.error ?? "unauthorized");
+      if (!res.ok) {
+        logEvent("warn", "security.mcp_auth_failed", {
+          surface: "mcp",
+          tool: "rotate_admin_token",
+          conversationId,
+        });
+        return toolError(res.error ?? "unauthorized");
+      }
+      logEvent("info", "security.token_rotated", {
+        surface: "mcp",
+        conversationId,
+        actor: access.globalAdmin ? "global_admin" : "conversation_admin",
+      });
       return toolResult({
         ok: true,
         conversationId,
@@ -1005,7 +1043,14 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     async ({ conversationId, delisted, reason }) => {
-      if (!access.globalAdmin) return toolError("global MCP authorization required");
+      if (!access.globalAdmin) {
+        logEvent("warn", "security.mcp_auth_failed", {
+          surface: "mcp",
+          tool: "set_conversation_listing",
+          conversationId,
+        });
+        return toolError("global MCP authorization required");
+      }
       const result = await registry(env).setConversationListing(
         conversationId,
         delisted,
@@ -1013,6 +1058,12 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
         Date.now(),
       );
       if (result.ok) {
+        logEvent("info", "security.listing_updated", {
+          surface: "mcp",
+          conversationId,
+          delisted,
+          hasReason: reason.trim().length > 0,
+        });
         clearHotMetaCache(conversationId);
         if (access.origin) {
           await invalidatePublicCache(
@@ -1044,7 +1095,14 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     async ({ conversationId, reason }) => {
-      if (!access.globalAdmin) return toolError("global MCP authorization required");
+      if (!access.globalAdmin) {
+        logEvent("warn", "security.mcp_auth_failed", {
+          surface: "mcp",
+          tool: "takedown_conversation",
+          conversationId,
+        });
+        return toolError("global MCP authorization required");
+      }
       const stub = await getConversation(env, conversationId);
       if (!stub) return toolError("conversation not found");
       const now = Date.now();
@@ -1089,6 +1147,13 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
           buildCacheInvalidationExtra(takedownHints, undefined, { purgePages: true, purgeDirectory: true }),
         );
       }
+
+      logEvent("info", "security.takedown", {
+        surface: "mcp",
+        conversationId,
+        delisted,
+        hasReason: trimmedReason.length > 0,
+      });
 
       return toolResult({
         ok: true,

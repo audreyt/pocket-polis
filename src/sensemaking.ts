@@ -1,5 +1,6 @@
 import type { MathResult, StatementStat } from "./math/types";
 import { MIN_GROUP_STATS_SIZE } from "./math/pipeline";
+import { logEvent } from "./log";
 import {
   CATEGORIZE_BATCH_SIZE,
   CATEGORIZE_BATCH_PROMPT_MAX_BYTES,
@@ -622,7 +623,7 @@ export async function generateSensemaking(
     }
     return synthesis;
   } catch (error) {
-    console.error("sensemaking generation error:", error instanceof Error ? error.stack : error);
+    logEvent("error", "sensemaking.generation_error", { mathRevision, error });
     return fallback();
   }
 }
@@ -2189,9 +2190,16 @@ async function runAiModel(
         aiCtx.lastModelUsed = tier.model;
         return extracted;
       }
-      console.warn(`Sensemaking model ${tier.model} returned empty or non-JSON output, trying next backup.`);
+      logEvent("warn", "sensemaking.model_invalid_output", {
+        model: tier.model,
+        viaGateway: tier.viaGateway,
+      });
     } catch (err) {
-      console.warn(`Sensemaking model ${tier.model} failed, trying next backup:`, err);
+      logEvent("warn", "sensemaking.model_error", {
+        model: tier.model,
+        viaGateway: tier.viaGateway,
+        error: err,
+      });
     }
   }
   return null;

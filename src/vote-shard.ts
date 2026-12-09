@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { fnv1a, shardIndexForPid, voteShardName } from "./ai-budget";
 import { coarsenVoteTimestamp } from "./export";
+import { logEvent } from "./log";
 import type { VoteValue } from "./math/types";
 
 export { fnv1a, shardIndexForPid, voteShardName };
@@ -558,7 +559,11 @@ export class VoteShard extends DurableObject<Env> {
         this.setMeta("alarmCircuitOpenUntil", "");
       }
     } catch (error) {
-      console.error("VoteShard flush alarm error:", error);
+      logEvent("error", "vote_shard.flush_alarm_error", {
+        conversationId: this.getMeta("conversationId") ?? undefined,
+        shardId: this.getMeta("shardId") ?? undefined,
+        error,
+      });
       const failures = Number(this.getMeta("alarmFailureCount") ?? "0") + 1;
       this.setMeta("alarmFailureCount", String(failures));
       const delayMs =

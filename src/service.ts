@@ -1,5 +1,6 @@
 import { normalizeAiModerationMode } from "./ai-moderation-translate";
 import { canonicalizeLocale, clampUtf16Clean, sanitizeStatementInput } from "./cache";
+import { logEvent } from "./log";
 import type {
   Conversation,
   ConversationRegistryEntry,
@@ -258,7 +259,12 @@ export async function enqueueTranslationJobs(
       });
     } catch (err) {
       // Queue 無法使用時絕不中斷意見送出；參與與結果頁仍會透過 /translate 即時翻譯並邊緣快取
-      console.warn("translate queue enqueue skipped:", err);
+      logEvent("warn", "queue.enqueue_skipped", {
+        conversationId,
+        kind: "translate_statement",
+        sid,
+        error: err,
+      });
     }
   }
 }

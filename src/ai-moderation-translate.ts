@@ -15,6 +15,7 @@ import {
   sanitizeStatementInput,
   type CanonicalLocale,
 } from "./cache";
+import { logEvent } from "./log";
 import { sanitizeText, SENSEMAKING_MODEL, type SensemakingSynthesis } from "./sensemaking";
 
 // Moderation decision chain: Gemini Decision 1 -> Clef -> OpenAI Decisions -> Clef-Flash
@@ -548,9 +549,9 @@ async function runDecisionWithFallbacks(
       if (hasValidDecisionScores(unwrapAnswers(normalized))) {
         return { raw: normalized, provider: tier.provider, budgetExhausted: false };
       }
-      console.warn(`Decision provider ${tier.provider} returned incomplete answers, failing over.`);
+      logEvent("warn", "moderation.decision_incomplete", { provider: tier.provider });
     } catch (err) {
-      console.warn(`Decision provider ${tier.provider} failed, failing over:`, err);
+      logEvent("warn", "moderation.decision_error", { provider: tier.provider, error: err });
     }
   }
   return { raw: null, provider: "none", budgetExhausted: false };
@@ -597,9 +598,9 @@ async function runClairicWithFallback(
       if (hasValidSpanAnswers(unwrapAnswers(raw))) {
         return { raw, provider: tier.provider, budgetExhausted: false };
       }
-      console.warn(`Span provider ${tier.provider} returned invalid answers, failing over.`);
+      logEvent("warn", "moderation.span_invalid", { provider: tier.provider });
     } catch (err) {
-      console.warn(`Span provider ${tier.provider} failed:`, err);
+      logEvent("warn", "moderation.span_error", { provider: tier.provider, error: err });
     }
   }
   return { raw: null, provider: "none", budgetExhausted: false };
@@ -1126,9 +1127,16 @@ export async function translateStatementBatch(
       if (Object.keys(parsed).length > 0) {
         return { translations: parsed, source: sourceLabelForGatewayModel(model) };
       }
-      console.warn(`Gateway translation model ${model} returned 0 valid locale entries.`);
+      logEvent("warn", "translation.gateway_empty", {
+        model,
+        conversationId: input.conversationId,
+      });
     } catch (err) {
-      console.warn(`Gateway translation model ${model} failed, trying next backup:`, err);
+      logEvent("warn", "translation.gateway_error", {
+        model,
+        conversationId: input.conversationId,
+        error: err,
+      });
     }
   }
 
@@ -1195,9 +1203,16 @@ export async function translateStatementBatch(
       if (Object.keys(parsed).length > 0) {
         return { translations: parsed, source: tier.source };
       }
-      console.warn(`Workers AI translation model ${tier.model} returned 0 valid entries.`);
+      logEvent("warn", "translation.workers_ai_empty", {
+        model: tier.model,
+        conversationId: input.conversationId,
+      });
     } catch (err) {
-      console.warn(`Workers AI translation model ${tier.model} failed:`, err);
+      logEvent("warn", "translation.workers_ai_error", {
+        model: tier.model,
+        conversationId: input.conversationId,
+        error: err,
+      });
     }
   }
 
@@ -1617,9 +1632,18 @@ export async function translateSynthesisPayload(
           return { synthesis: translated, source };
         }
       }
-      console.warn(`Gateway synthesis translation model ${model} returned invalid or incomplete JSON.`);
+      logEvent("warn", "synthesis_translation.gateway_invalid", {
+        model,
+        targetLang,
+        conversationId: input.conversationId,
+      });
     } catch (err) {
-      console.warn(`Gateway synthesis translation model ${model} failed, trying next backup:`, err);
+      logEvent("warn", "synthesis_translation.gateway_error", {
+        model,
+        targetLang,
+        conversationId: input.conversationId,
+        error: err,
+      });
     }
   }
 
@@ -1682,9 +1706,18 @@ export async function translateSynthesisPayload(
           return { synthesis: translated, source: tier.source };
         }
       }
-      console.warn(`Workers AI synthesis translation model ${tier.model} returned invalid or incomplete JSON.`);
+      logEvent("warn", "synthesis_translation.workers_ai_invalid", {
+        model: tier.model,
+        targetLang,
+        conversationId: input.conversationId,
+      });
     } catch (err) {
-      console.warn(`Workers AI synthesis translation model ${tier.model} failed:`, err);
+      logEvent("warn", "synthesis_translation.workers_ai_error", {
+        model: tier.model,
+        targetLang,
+        conversationId: input.conversationId,
+        error: err,
+      });
     }
   }
 
