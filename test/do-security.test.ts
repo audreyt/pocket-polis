@@ -1731,4 +1731,440 @@ describe("C-F5 & C-F6: Post-await revalidation on translations and pre-claim/pre
     expect((conv as any).getMeta("synthesis_data")).toBe("");
     expect(sql.exec(`SELECT COUNT(*) AS n FROM synthesis_translations`).one().n).toBe(0);
   });
+
+  it("transient AI fallback preserves valid meta/muse-ember-1.1 AI synthesis & translations, backs off 30s, then re-enqueues", async () => {
+    const aiRun = vi.fn().mockRejectedValue(new Error("transient AI gateway 503"));
+    const sendBatch = vi.fn().mockResolvedValue(undefined);
+    const h = createDoHarness({
+      SYNTHESIS_COOLDOWN_MS: "120000",
+      AI: { run: aiRun },
+      NEURON_COORDINATOR: { getByName: () => ({ reserve: vi.fn().mockResolvedValue(true) }) },
+      SENSEMAKING_QUEUE: { sendBatch },
+    });
+    const now = Date.UTC(2026, 11, 9, 16, 49, 22);
+    const { id, conv, sql } = await h.initPoll(
+      "nodwngrd01",
+      { autoApprove: true, allowSubmissions: true },
+      ["Seed statement one.", "Seed statement two.", "Seed statement three."],
+      now,
+    );
+
+    const readyAi: SensemakingSynthesis = {
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      generationMode: "ai",
+      model: "meta/muse-ember-1.1",
+      generatedAt: now,
+      mathRevision: now - 1000,
+      lang: "en",
+      overview: {
+        summary: "Valid live AI synthesis.",
+        participantContext: "54 clustered participants.",
+        citedStatementIds: [1, 2],
+      },
+      themes: [
+        {
+          id: "t1",
+          title: "Humanity pace",
+          description: "Key deliberation theme.",
+          primaryStatementIds: [1],
+          secondaryStatementIds: [2],
+          statementIds: [1, 2],
+        },
+      ],
+      commonGround: {
+        summary: "Broad consensus.",
+        keyPoints: [
+          {
+            title: "Address governments, not only companies",
+            description: "Broad support.",
+            direction: "agree",
+            citedStatementIds: [1],
+          },
+        ],
+      },
+      groupPortraits: [
+        {
+          groupId: 0,
+          groupLabel: "A",
+          size: 28,
+          title: "Group A",
+          summary: "Group A view.",
+          keyStances: [{ sid: 1, stance: "agree", summary: "Supports s1" }],
+          citedStatementIds: [1],
+        },
+        {
+          groupId: 1,
+          groupLabel: "B",
+          size: 17,
+          title: "Group B",
+          summary: "Group B view.",
+          keyStances: [{ sid: 2, stance: "disagree", summary: "Opposes s2" }],
+          citedStatementIds: [2],
+        },
+      ],
+      tensions: [
+        {
+          groupAId: 0,
+          groupALabel: "A",
+          groupBId: 1,
+          groupBLabel: "B",
+          topic: "Pace vs caution",
+          groupAPerspective: "A perspective",
+          groupBPerspective: "B perspective",
+          tensions: "Tension description",
+          bridgingQuestion: "How to balance?",
+          citedStatementIds: [1, 2],
+        },
+      ],
+      provenance: {
+        generatedAt: now,
+        mathRevision: now - 1000,
+        participantCount: 66,
+        clusteredCount: 54,
+        statementCount: 3,
+        voteCount: 1106,
+        groupCount: 2,
+      },
+    };
+    (conv as any).setMeta("synthesis_data", JSON.stringify(readyAi));
+    sql.exec(
+      `INSERT OR REPLACE INTO synthesis_translations (generated_at, lang, payload_json, source, updated_at)
+       VALUES (?, 'zh-TW', ?, 'ai-ember', ?)`,
+      now,
+      JSON.stringify({ ...readyAi, translated: true, translatedLang: "zh-TW" }),
+      now,
+    );
+
+    const newMathRevision = now + 130_000;
+    const mathResult = {
+      conversationId: id,
+      computedAt: newMathRevision,
+      nParticipantsTotal: 68,
+      nParticipantsClustered: 56,
+      nVotes: 1155,
+      nStatements: 3,
+      inclusionThreshold: 2,
+      k: 2,
+      silhouette: 0.42,
+      points: [],
+      groups: [
+        {
+          id: 0,
+          label: "A",
+          size: 28,
+          center: [1, 0] as [number, number],
+          representative: [{ sid: 1, z: 3, agreeRate: 0.9, nSeen: 28, nAgree: 25, nDisagree: 3, nPass: 0 }],
+          statementStats: [],
+        },
+        {
+          id: 1,
+          label: "B",
+          size: 17,
+          center: [-1, 0] as [number, number],
+          representative: [{ sid: 2, z: -3, agreeRate: 0.1, nSeen: 17, nAgree: 2, nDisagree: 15, nPass: 0 }],
+          statementStats: [],
+        },
+      ],
+      consensus: { agree: [], disagree: [] },
+      statementStats: [],
+    };
+    vi.spyOn(conv, "getResults").mockResolvedValue({ result: mathResult, you: null });
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      // 1. After cooldown expires, checkOrStartSynthesis serves preserved AI synthesis and enqueues refresh job
+      const tRefresh = now + 130_000;
+      const startRes = await conv.checkOrStartSynthesis(id, tRefresh);
+      expect(startRes.response.status).toBe("ready");
+      if (startRes.response.status === "ready") {
+        expect(startRes.response.model).toBe("meta/muse-ember-1.1");
+        expect(startRes.response.generationMode).toBe("ai");
+        expect(startRes.response.isStale).toBe(true);
+        expect(startRes.response.refreshPending).toBe(true);
+      }
+      expect(startRes.needsEnqueue).toBeDefined();
+
+      // 2. Background job hits transient AI failure -> generateSensemaking falls back to deterministic
+      const jobRes = await conv.processSensemakingJob(
+        startRes.needsEnqueue!.sourceRevision,
+        startRes.needsEnqueue!.jobId,
+        tRefresh,
+      );
+      expect(jobRes).toEqual({ ok: true });
+      expect(sendBatch).not.toHaveBeenCalled();
+
+      // Must preserve AI synthesis_data and synthesis_translations intact
+      const storedAfter = JSON.parse((conv as any).getMeta("synthesis_data")) as SensemakingSynthesis;
+      expect(storedAfter.model).toBe("meta/muse-ember-1.1");
+      expect(storedAfter.generationMode).toBe("ai");
+      expect(storedAfter.generatedAt).toBe(now);
+      expect(sql.exec(`SELECT COUNT(*) AS n FROM synthesis_translations`).one().n).toBe(1);
+
+      // Must clear pending, enqueued revision, and this job's AI claim, and write 30s synthesis_failure backoff
+      expect((conv as any).getMeta("synthesis_pending")).toBe("");
+      expect((conv as any).getMeta("synthesis_enqueued_revision")).toBe("");
+      expect((conv as any).getMeta(SYNTHESIS_AI_CLAIM_KEY)).toBe("");
+      const failure = JSON.parse((conv as any).getMeta("synthesis_failure"));
+      expect(failure).toEqual({
+        failedAt: tRefresh,
+        retryAfter: tRefresh + 30_000,
+        reason: "transient_ai_fallback",
+      });
+
+      // Must log structured warning event
+      expect(
+        warnSpy.mock.calls.some((args) =>
+          String(args[0]).includes("conversation.synthesis_preserved_ai_over_deterministic"),
+        ),
+      ).toBe(true);
+
+      // 3. persistDeterministicReady directly also preserves AI synthesis & translations
+      (conv as any).setMeta("synthesis_pending", JSON.stringify({ jobId: "tmp", sourceRevision: newMathRevision, startedAt: tRefresh }));
+      const directDet = (conv as any).persistDeterministicReady(
+        "en",
+        "Security Test Poll",
+        mathResult,
+        [
+          { sid: 1, text: "Seed statement one." },
+          { sid: 2, text: "Seed statement two." },
+          { sid: 3, text: "Seed statement three." },
+        ],
+        newMathRevision,
+        tRefresh + 1_000,
+      ) as SensemakingSynthesis;
+      expect(directDet.model).toBe("meta/muse-ember-1.1");
+      expect(directDet.generationMode).toBe("ai");
+      expect(directDet.isStale).toBe(true);
+      expect((conv as any).getMeta("synthesis_pending")).toBe("");
+      expect(sql.exec(`SELECT COUNT(*) AS n FROM synthesis_translations`).one().n).toBe(1);
+
+      // 4. During 30s backoff, checkOrStartSynthesis keeps serving preserved AI synthesis (not unavailable or deterministic)
+      const duringBackoff = await conv.checkOrStartSynthesis(id, tRefresh + 10_000);
+      expect(duringBackoff.needsEnqueue).toBeUndefined();
+      expect(duringBackoff.response.status).toBe("ready");
+      if (duringBackoff.response.status === "ready") {
+        expect(duringBackoff.response.model).toBe("meta/muse-ember-1.1");
+        expect(duringBackoff.response.generationMode).toBe("ai");
+        expect(duringBackoff.response.isStale).toBe(true);
+        expect(duringBackoff.response.refreshPending).toBeUndefined();
+      }
+
+      // 5. After 30s backoff expires, a fresh AI job is enqueued while still serving preserved AI synthesis
+      const afterBackoff = await conv.checkOrStartSynthesis(id, tRefresh + 30_000);
+      expect(afterBackoff.needsEnqueue).toBeDefined();
+      expect(afterBackoff.needsEnqueue?.jobId).not.toBe(startRes.needsEnqueue!.jobId);
+      expect(afterBackoff.response.status).toBe("ready");
+      if (afterBackoff.response.status === "ready") {
+        expect(afterBackoff.response.model).toBe("meta/muse-ember-1.1");
+        expect(afterBackoff.response.generationMode).toBe("ai");
+        expect(afterBackoff.response.isStale).toBe(true);
+        expect(afterBackoff.response.refreshPending).toBe(true);
+      }
+    } finally {
+      warnSpy.mockRestore();
+      errSpy.mockRestore();
+    }
+  });
+
+  it("getPreservableAiSynthesis rejects AI syntheses citing rejected statements across all citation fields", async () => {
+    const aiRun = vi.fn().mockRejectedValue(new Error("transient AI failure"));
+    const h = createDoHarness({
+      SYNTHESIS_COOLDOWN_MS: "120000",
+      AI: { run: aiRun },
+      NEURON_COORDINATOR: { getByName: () => ({ reserve: vi.fn().mockResolvedValue(true) }) },
+    });
+    const now = Date.UTC(2026, 11, 9, 16, 55, 0);
+    const { id, conv, sql } = await h.initPoll(
+      "nodwngrd02",
+      { autoApprove: true, allowSubmissions: true },
+      ["Seed statement one.", "Seed statement two.", "Seed statement three.", "Seed statement four."],
+      now,
+    );
+
+    const makeBaseAi = (): SensemakingSynthesis => ({
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      generationMode: "ai",
+      model: "meta/muse-ember-1.1",
+      generatedAt: now,
+      mathRevision: now - 1000,
+      lang: "en",
+      overview: { summary: "Overview", participantContext: "20p", citedStatementIds: [1] },
+      themes: [{ id: "t1", title: "Theme", description: "Desc", primaryStatementIds: [1], secondaryStatementIds: [], statementIds: [1] }],
+      commonGround: { summary: "CG", keyPoints: [{ title: "KP", description: "D", direction: "agree", citedStatementIds: [1] }] },
+      groupPortraits: [
+        { groupId: 0, groupLabel: "A", size: 10, title: "A", summary: "A", keyStances: [{ sid: 1, stance: "agree", summary: "s1" }], citedStatementIds: [1] },
+        { groupId: 1, groupLabel: "B", size: 10, title: "B", summary: "B", keyStances: [{ sid: 3, stance: "disagree", summary: "s3" }], citedStatementIds: [3] },
+      ],
+      tensions: [
+        { groupAId: 0, groupALabel: "A", groupBId: 1, groupBLabel: "B", topic: "T", groupAPerspective: "A", groupBPerspective: "B", tensions: "T", bridgingQuestion: "Q", citedStatementIds: [1] },
+      ],
+      provenance: { generatedAt: now, mathRevision: now - 1000, participantCount: 20, clusteredCount: 20, statementCount: 4, voteCount: 60, groupCount: 2 },
+    });
+
+    const approvedWithout2 = new Set([1, 3, 4]);
+    const approvedAll = new Set([1, 2, 3, 4]);
+
+    // Check every single citation surface blocks preservation when sid=2 is not approved
+    const variants: SensemakingSynthesis[] = [
+      (() => { const s = makeBaseAi(); s.overview.citedStatementIds = [2]; return s; })(),
+      (() => { const s = makeBaseAi(); s.themes[0]!.primaryStatementIds = [2]; return s; })(),
+      (() => { const s = makeBaseAi(); s.themes[0]!.secondaryStatementIds = [2]; return s; })(),
+      (() => { const s = makeBaseAi(); s.themes[0]!.statementIds = [2]; return s; })(),
+      (() => { const s = makeBaseAi(); s.commonGround.keyPoints[0]!.citedStatementIds = [2]; return s; })(),
+      (() => { const s = makeBaseAi(); s.groupPortraits[0]!.citedStatementIds = [2]; return s; })(),
+      (() => { const s = makeBaseAi(); s.groupPortraits[0]!.keyStances[0]!.sid = 2; return s; })(),
+      (() => { const s = makeBaseAi(); s.tensions[0]!.citedStatementIds = [2]; return s; })(),
+    ];
+
+    for (const variant of variants) {
+      (conv as any).setMeta("synthesis_data", JSON.stringify(variant));
+      expect((conv as any).getPreservableAiSynthesis(approvedAll)).not.toBeNull();
+      expect((conv as any).getPreservableAiSynthesis(approvedWithout2)).toBeNull();
+    }
+
+    // Reject sid=2 directly in SQL while synthesis_data still cites sid=2
+    const citedTwo = variants[0]!;
+    (conv as any).setMeta("synthesis_data", JSON.stringify(citedTwo));
+    sql.exec(
+      `INSERT OR REPLACE INTO synthesis_translations (generated_at, lang, payload_json, source, updated_at)
+       VALUES (?, 'zh-TW', ?, 'ai-ember', ?)`,
+      now,
+      JSON.stringify({ ...citedTwo, translated: true, translatedLang: "zh-TW" }),
+      now,
+    );
+    sql.exec(`UPDATE statements SET status = 'rejected' WHERE sid = 2`);
+
+    const newRev = now + 200_000;
+    vi.spyOn(conv, "getResults").mockResolvedValue({
+      result: {
+        conversationId: id,
+        computedAt: newRev,
+        nParticipantsTotal: 20,
+        nParticipantsClustered: 20,
+        nVotes: 60,
+        nStatements: 3,
+        inclusionThreshold: 2,
+        k: 2,
+        silhouette: 0.6,
+        points: [],
+        groups: [
+          { id: 0, label: "A", size: 10, center: [1, 0], representative: [], statementStats: [] },
+          { id: 1, label: "B", size: 10, center: [-1, 0], representative: [], statementStats: [] },
+        ],
+        consensus: { agree: [], disagree: [] },
+        statementStats: [],
+      },
+      you: null,
+    });
+
+    // During synthesis_failure backoff, revoked-citation cache must NOT be served
+    (conv as any).setMeta(
+      "synthesis_failure",
+      JSON.stringify({ failedAt: newRev, retryAfter: newRev + 30_000, reason: "transient_ai_fallback" }),
+    );
+    const duringBackoff = await conv.checkOrStartSynthesis(id, newRev + 5_000);
+    expect(duringBackoff.response.status).toBe("unavailable");
+
+    // Once backoff expires and AI fails, revoked-citation cache is overwritten by clean deterministic synthesis
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const retryStart = await conv.checkOrStartSynthesis(id, newRev + 30_000);
+      expect(retryStart.response.status).toBe("pending");
+      expect(retryStart.needsEnqueue).toBeDefined();
+      await conv.processSensemakingJob(
+        retryStart.needsEnqueue!.sourceRevision,
+        retryStart.needsEnqueue!.jobId,
+        newRev + 30_000,
+      );
+      const stored = JSON.parse((conv as any).getMeta("synthesis_data")) as SensemakingSynthesis;
+      expect(stored.model).toBe("deterministic");
+      expect(stored.generationMode).toBe("deterministic");
+      expect(stored.overview.citedStatementIds).not.toContain(2);
+      expect(sql.exec(`SELECT COUNT(*) AS n FROM synthesis_translations`).one().n).toBe(0);
+    } finally {
+      warnSpy.mockRestore();
+      errSpy.mockRestore();
+    }
+  });
+
+  it("when no prior AI synthesis exists, transient AI failure still persists and serves deterministic fallback normally", async () => {
+    const aiRun = vi.fn().mockRejectedValue(new Error("AI unavailable"));
+    const sendBatch = vi.fn().mockResolvedValue(undefined);
+    const h = createDoHarness({
+      SYNTHESIS_COOLDOWN_MS: "120000",
+      AI: { run: aiRun },
+      NEURON_COORDINATOR: { getByName: () => ({ reserve: vi.fn().mockResolvedValue(true) }) },
+      SENSEMAKING_QUEUE: { sendBatch },
+    });
+    const now = Date.UTC(2026, 11, 9, 17, 0, 0);
+    const { id, conv } = await h.initPoll(
+      "nodwngrd03",
+      { autoApprove: true, allowSubmissions: true },
+      ["Seed statement one.", "Seed statement two.", "Seed statement three."],
+      now,
+    );
+
+    vi.spyOn(conv, "getResults").mockResolvedValue({
+      result: {
+        conversationId: id,
+        computedAt: now,
+        nParticipantsTotal: 20,
+        nParticipantsClustered: 20,
+        nVotes: 60,
+        nStatements: 3,
+        inclusionThreshold: 2,
+        k: 2,
+        silhouette: 0.65,
+        points: [],
+        groups: [
+          { id: 0, label: "A", size: 10, center: [1, 0], representative: [], statementStats: [] },
+          { id: 1, label: "B", size: 10, center: [-1, 0], representative: [], statementStats: [] },
+        ],
+        consensus: { agree: [], disagree: [] },
+        statementStats: [],
+      },
+      you: null,
+    });
+
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const startRes = await conv.checkOrStartSynthesis(id, now);
+      expect(startRes.response.status).toBe("pending");
+      expect(startRes.needsEnqueue).toBeDefined();
+
+      const jobRes = await conv.processSensemakingJob(
+        startRes.needsEnqueue!.sourceRevision,
+        startRes.needsEnqueue!.jobId,
+        now,
+      );
+      expect(jobRes).toEqual({ ok: true });
+      expect(sendBatch).not.toHaveBeenCalled();
+
+      const stored = JSON.parse((conv as any).getMeta("synthesis_data")) as SensemakingSynthesis;
+      expect(stored.status).toBe("ready");
+      expect(stored.model).toBe("deterministic");
+      expect(stored.generationMode).toBe("deterministic");
+      expect((conv as any).getMeta("synthesis_failure")).toBe("");
+      expect((conv as any).getMeta("synthesis_pending")).toBe("");
+
+      const afterRes = await conv.checkOrStartSynthesis(id, now + 5_000);
+      expect(afterRes.needsEnqueue).toBeUndefined();
+      expect(afterRes.response.status).toBe("ready");
+      if (afterRes.response.status === "ready") {
+        expect(afterRes.response.model).toBe("deterministic");
+        expect(afterRes.response.generationMode).toBe("deterministic");
+        expect(afterRes.response.isStale).toBe(false);
+      }
+    } finally {
+      warnSpy.mockRestore();
+      errSpy.mockRestore();
+    }
+  });
 });

@@ -331,6 +331,49 @@ function aiClaimBlocksAttempt(raw: string | null, now: number, cooldownMs = AI_A
   if (claim === "absent") return false;
   return now - claim.claimedAt < cooldownMs;
 }
+
+function collectSynthesisCitedStatementIds(synthesis: SensemakingSynthesis): number[] {
+  const allCited: number[] = [];
+  if (Array.isArray(synthesis.overview?.citedStatementIds)) {
+    allCited.push(...synthesis.overview.citedStatementIds);
+  }
+  if (Array.isArray(synthesis.themes)) {
+    for (const th of synthesis.themes as {
+      statementIds?: number[];
+      primaryStatementIds?: number[];
+      secondaryStatementIds?: number[];
+    }[]) {
+      if (Array.isArray(th.statementIds)) allCited.push(...th.statementIds);
+      if (Array.isArray(th.primaryStatementIds)) allCited.push(...th.primaryStatementIds);
+      if (Array.isArray(th.secondaryStatementIds)) allCited.push(...th.secondaryStatementIds);
+    }
+  }
+  if (Array.isArray(synthesis.commonGround?.keyPoints)) {
+    for (const kp of synthesis.commonGround.keyPoints as { citedStatementIds?: number[] }[]) {
+      if (Array.isArray(kp.citedStatementIds)) allCited.push(...kp.citedStatementIds);
+    }
+  }
+  if (Array.isArray(synthesis.groupPortraits)) {
+    for (const gp of synthesis.groupPortraits as { citedStatementIds?: number[]; keyStances?: { sid: number }[] }[]) {
+      if (Array.isArray(gp.citedStatementIds)) allCited.push(...gp.citedStatementIds);
+      if (Array.isArray(gp.keyStances)) {
+        for (const stance of gp.keyStances) {
+          allCited.push(stance.sid);
+        }
+      }
+    }
+  }
+  if (Array.isArray(synthesis.tensions)) {
+    for (const t of synthesis.tensions as { citedStatementIds?: number[] }[]) {
+      if (Array.isArray(t.citedStatementIds)) allCited.push(...t.citedStatementIds);
+    }
+  }
+  return allCited;
+}
+
+function synthesisCitesUnapprovedStatements(synthesis: SensemakingSynthesis, approvedSids: Set<number>): boolean {
+  return collectSynthesisCitedStatementIds(synthesis).some((sid) => !approvedSids.has(sid));
+}
 /** 已為此 revision 送過 Queue 訊息（送件失敗時清除）。防止逾時任務被同一 revision 重複送件。 */
 const SYNTHESIS_ENQUEUED_REVISION_KEY = "synthesis_enqueued_revision";
 const MATH_CACHE_SCHEMA_VERSION = 7;
@@ -2372,6 +2415,21 @@ export class Conversation extends DurableObject<Env> {
     }
   }
 
+  private getPreservableAiSynthesis(approvedSids: Set<number>): SensemakingSynthesis | null {
+    const existing = this.readReadySynthesis();
+    if (
+      !existing ||
+      existing.status !== "ready" ||
+      existing.generationMode !== "ai" ||
+      existing.model === "deterministic" ||
+      !isSynthesisPrivacyCurrent(existing) ||
+      synthesisCitesUnapprovedStatements(existing, approvedSids)
+    ) {
+      return null;
+    }
+    return existing;
+  }
+
   private persistDeterministicReady(
     lang: "zh" | "en",
     title: string,
@@ -2380,8 +2438,22 @@ export class Conversation extends DurableObject<Env> {
     mathRevision: number,
     now: number,
   ): SensemakingSynthesis {
+    const approvedSids = new Set(statements.map((s) => s.sid));
+    const preserved = this.getPreservableAiSynthesis(approvedSids);
+    if (preserved) {
+      this.setMeta("synthesis_pending", "");
+      return {
+        ...dropUnreportableGroups(preserved, mathResult),
+        isStale: preserved.mathRevision !== mathRevision,
+      };
+    }
     const existing = this.readReadySynthesis();
-    if (existing && existing.mathRevision === mathRevision && isSynthesisPrivacyCurrent(existing)) {
+    if (
+      existing &&
+      existing.mathRevision === mathRevision &&
+      isSynthesisPrivacyCurrent(existing) &&
+      !synthesisCitesUnapprovedStatements(existing, approvedSids)
+    ) {
       this.setMeta("synthesis_pending", "");
       return existing;
     }
@@ -2439,6 +2511,7 @@ export class Conversation extends DurableObject<Env> {
     }
 
     const currentRevision = math.result.computedAt;
+    const approvedSids = new Set(statements.map((s) => s.sid));
     const rawCache = this.getMeta("synthesis_data");
     let cached: SensemakingSynthesis | null = null;
     if (rawCache) {
@@ -2459,8 +2532,15 @@ export class Conversation extends DurableObject<Env> {
             );
             return { response: det };
           }
-          // 當前版本仍需深層隱私再驗證（keyStance、張力引用、Distinctive 主題）
-          cached = dropUnreportableGroups(cached, math.result);
+          // 若舊綜整引用已被審核撤銷的陳述，不應繼續公開該 prose / citations（且 citation 按鈕已無法定位）
+          if (synthesisCitesUnapprovedStatements(cached, approvedSids)) {
+            cached = null;
+          } else {
+            // 當前版本仍需深層隱私再驗證（keyStance、張力引用、Distinctive 主題）
+            cached = dropUnreportableGroups(cached, math.result);
+          }
+        } else {
+          cached = null;
         }
       } catch {
         cached = null;
@@ -2474,56 +2554,23 @@ export class Conversation extends DurableObject<Env> {
         return { response: { ...cached, isStale: false } };
       }
 
-      // 資料有變動：未滿冷卻時間（預設 24 小時）前，正常走 stale，但若舊綜整引用已被審核撤銷的陳述，
-      // 不應繼續公開該 prose / citations（且 citation 按鈕已無法定位），直接跳過 stale 並讓後續邏輯重建
+      // 資料有變動：未滿冷卻時間前，沿用已驗證隱私與引用皆有效的舊快取（stale）
       const cooldownMs = resolveSynthesisCooldownMs(this.env?.SYNTHESIS_COOLDOWN_MS);
       if (now - cached.generatedAt < cooldownMs) {
-        const currentSids = new Set(statements.map((s) => s.sid));
-        const citesRejected = (() => {
-          const allCited: number[] = [];
-          if (Array.isArray(cached.overview?.citedStatementIds)) allCited.push(...cached.overview.citedStatementIds);
-          if (Array.isArray(cached.themes)) {
-            for (const th of cached.themes as { statementIds?: number[]; primaryStatementIds?: number[]; secondaryStatementIds?: number[] }[]) {
-              if (Array.isArray(th.statementIds)) allCited.push(...th.statementIds);
-              if (Array.isArray(th.primaryStatementIds)) allCited.push(...th.primaryStatementIds);
-              if (Array.isArray(th.secondaryStatementIds)) allCited.push(...th.secondaryStatementIds);
-            }
-          }
-          if (Array.isArray(cached.commonGround?.keyPoints)) {
-            for (const kp of cached.commonGround.keyPoints as { citedStatementIds?: number[] }[]) {
-              if (Array.isArray(kp.citedStatementIds)) allCited.push(...kp.citedStatementIds);
-            }
-          }
-          if (Array.isArray(cached.groupPortraits)) {
-            for (const gp of cached.groupPortraits as { citedStatementIds?: number[]; keyStances?: { sid: number }[] }[]) {
-              if (Array.isArray(gp.citedStatementIds)) allCited.push(...gp.citedStatementIds);
-              if (Array.isArray(gp.keyStances)) allCited.push(...gp.keyStances.map((k) => k.sid));
-            }
-          }
-          if (Array.isArray(cached.tensions)) {
-            for (const t of cached.tensions as { citedStatementIds?: number[] }[]) {
-              if (Array.isArray(t.citedStatementIds)) allCited.push(...t.citedStatementIds);
-            }
-          }
-          return allCited.some((sid) => !currentSids.has(sid));
-        })();
-        if (!citesRejected) {
-          return { response: { ...cached, isStale: true } };
-        }
-        // 引用已被撤銷的內容：不回傳 stale，下方將依當前公開結果重建（不再走 24 小時寬限）
+        return { response: { ...cached, isStale: true } };
       }
 
-      // 已滿 24 小時：可進行一次每日刷新
+      // 已滿冷卻期：可進行背景刷新
     }
 
-    // 2. 檢查失敗退避（若先前失敗且未過 retryAfter，回傳 unavailable 或舊快取）
+    // 2. 檢查失敗退避（若先前失敗且未過 retryAfter，有有效快取則續用舊快取，否則回傳 unavailable）
     const rawFailure = this.getMeta("synthesis_failure");
     if (rawFailure) {
       try {
         const failure = JSON.parse(rawFailure) as { failedAt: number; retryAfter: number; reason: string };
         if (now < failure.retryAfter) {
-          if (cached) {
-            return { response: { ...cached, isStale: true } };
+          if (cached && cached.status === "ready") {
+            return { response: { ...cached, isStale: cached.mathRevision !== currentRevision } };
           }
           return {
             response: {
@@ -2533,6 +2580,7 @@ export class Conversation extends DurableObject<Env> {
             },
           };
         }
+        this.setMeta("synthesis_failure", "");
       } catch {
         this.setMeta("synthesis_failure", "");
       }
@@ -2767,6 +2815,31 @@ export class Conversation extends DurableObject<Env> {
     this.setMeta(SYNTHESIS_AI_CLAIM_KEY, JSON.stringify({ claimedAt: now, jobId }));
 
     const convId = this.getMeta("id");
+    const preserveAiOverTransientFailure = (): boolean => {
+      if (!stillCurrentJob()) return true;
+      const preserved = this.getPreservableAiSynthesis(new Set(statements.map((s) => s.sid)));
+      if (!preserved) return false;
+      this.setMeta("synthesis_pending", "");
+      this.setMeta(SYNTHESIS_ENQUEUED_REVISION_KEY, "");
+      const liveClaim = parseAiClaim(this.getMeta(SYNTHESIS_AI_CLAIM_KEY));
+      if (liveClaim !== "absent" && liveClaim !== "malformed" && liveClaim.jobId === jobId) {
+        this.setMeta(SYNTHESIS_AI_CLAIM_KEY, "");
+      }
+      this.setMeta(
+        "synthesis_failure",
+        JSON.stringify({
+          failedAt: now,
+          retryAfter: now + 30_000,
+          reason: "transient_ai_fallback",
+        }),
+      );
+      logEvent("warn", "conversation.synthesis_preserved_ai_over_deterministic", {
+        conversationId: convId ?? undefined,
+        preservedGeneratedAt: preserved.generatedAt,
+      });
+      return true;
+    };
+
     try {
       const response = await generateSensemaking({
         ai: this.env.AI,
@@ -2806,6 +2879,11 @@ export class Conversation extends DurableObject<Env> {
       }
 
       if (response.status === "ready") {
+        if (response.model === "deterministic" || response.generationMode === "deterministic") {
+          if (preserveAiOverTransientFailure()) {
+            return { ok: true };
+          }
+        }
         this.setMeta("synthesis_data", JSON.stringify(response));
         this.setMeta("synthesis_pending", "");
         this.setMeta("synthesis_failure", "");
@@ -2825,12 +2903,18 @@ export class Conversation extends DurableObject<Env> {
         status: response.status,
         reason: response.status === "unavailable" ? response.reason : undefined,
       });
+      if (preserveAiOverTransientFailure()) {
+        return { ok: true };
+      }
       return finishDeterministic();
     } catch (error) {
       logEvent("error", "conversation.synthesis_job_error", {
         conversationId: convId ?? undefined,
         error,
       });
+      if (preserveAiOverTransientFailure()) {
+        return { ok: true };
+      }
       return finishDeterministic();
     }
   }
