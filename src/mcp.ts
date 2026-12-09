@@ -1,10 +1,16 @@
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { resolveVoteShardCount, shardIndexForPid, voteShardName } from "./ai-budget";
-import { canonicalizeLocale, invalidateConversationPublicCache } from "./cache";
+import { moderateStatementWithSystemOne, type ModerationDecisionResult } from "./ai-moderation-translate";
+import {
+  canonicalizeLocale,
+  clearHotMetaCache,
+  invalidateConversationPublicCache,
+  sanitizeStatementInput,
+} from "./cache";
 import type { Conversation, ConversationRegistryEntry, PublicInfo } from "./conversation";
 import type { VoteValue } from "./math/types";
-import { createConversationFromInput, getConversation } from "./service";
+import { createConversationFromInput, enqueueTranslationJobs, getConversation } from "./service";
 
 const MCP_SERVER_NAME = "pocket-polis";
 const MCP_SERVER_VERSION = "0.1.0";
@@ -119,6 +125,7 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
         autoApprove: z.boolean().default(true),
         allowSubmissions: z.boolean().default(true),
         openData: z.boolean().default(false),
+        aiModeration: z.enum(["off", "assist", "auto"]).optional(),
         originalLang: z.string().max(32).optional(),
         titleTranslations: z.record(z.string(), z.string()).optional(),
         descriptionTranslations: z.record(z.string(), z.string()).optional(),
@@ -201,13 +208,40 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
         conversationId: conversationIdSchema,
         pid: participantIdSchema,
         text: z.string().min(1).max(280),
+        lang: z.string().max(32).optional(),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    async ({ conversationId, pid, text }) => {
+    async ({ conversationId, pid, text, lang }) => {
       const stub = await getConversation(env, conversationId);
       if (!stub) return toolError("conversation not found");
-      const result = await stub.submitStatement(pid, text, Date.now());
+      const now = Date.now();
+      let aiDecision: ModerationDecisionResult | undefined;
+      if (typeof (stub as { precheckStatementSubmission?: unknown }).precheckStatementSubmission === "function" && env.AI) {
+        const precheck = await stub.precheckStatementSubmission(pid, text, now, null);
+        if (!precheck.ok) return toolError(precheck.error);
+        if (precheck.aiModeration !== "off") {
+          aiDecision = await moderateStatementWithSystemOne(
+            env.AI,
+            precheck.aiModeration,
+            {
+              text: sanitizeStatementInput(text),
+              topic: precheck.topic,
+              description: precheck.description,
+              existingApprovedTexts: precheck.approvedTexts,
+            },
+            env.AI_GATEWAY_ID,
+          );
+        }
+      }
+      const result = await stub.submitStatement(pid, text, now, null, lang ?? null, aiDecision);
+      if (result.ok && result.status === "approved") {
+        clearHotMetaCache(conversationId);
+        if (access.origin) {
+          await invalidateConversationPublicCache(access.origin, conversationId);
+          await enqueueTranslationJobs(env, conversationId, [result.sid], access.origin);
+        }
+      }
       return result.ok ? toolResult(result) : toolError(result.error);
     },
   );
@@ -268,17 +302,23 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
       const stub = await getConversation(env, conversationId);
       if (!stub) return toolError("conversation not found");
       const result = await stub.moderateStatement(adminToken ?? "", statementId, action, access.globalAdmin);
-      if (result.ok && access.origin) {
-        await invalidateConversationPublicCache(
-          access.origin,
-          conversationId,
-          result.langs
-            ? {
-                langs: result.langs,
-                translatedPairs: (result.translatedLangs ?? []).map((lang) => ({ sid: statementId, lang })),
-              }
-            : undefined,
-        );
+      if (result.ok) {
+        clearHotMetaCache(conversationId);
+        if (access.origin) {
+          await invalidateConversationPublicCache(
+            access.origin,
+            conversationId,
+            result.langs
+              ? {
+                  langs: result.langs,
+                  translatedPairs: (result.translatedLangs ?? []).map((lang) => ({ sid: statementId, lang })),
+                }
+              : undefined,
+          );
+          if (action === "approve") {
+            await enqueueTranslationJobs(env, conversationId, [statementId], access.origin);
+          }
+        }
       }
       return result.ok ? toolResult(result) : toolError(result.error);
     },
@@ -300,12 +340,18 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
       const stub = await getConversation(env, conversationId);
       if (!stub) return toolError("conversation not found");
       const result = await stub.addSeedStatement(adminToken ?? "", text, Date.now(), access.globalAdmin);
-      if (result.ok && access.origin) {
-        await invalidateConversationPublicCache(
-          access.origin,
-          conversationId,
-          result.langs ? { langs: result.langs } : undefined,
-        );
+      if (result.ok) {
+        clearHotMetaCache(conversationId);
+        if (access.origin) {
+          await invalidateConversationPublicCache(
+            access.origin,
+            conversationId,
+            result.langs ? { langs: result.langs } : undefined,
+          );
+          if (typeof result.sid === "number" && result.sid > 0) {
+            await enqueueTranslationJobs(env, conversationId, [result.sid], access.origin);
+          }
+        }
       }
       return result.ok ? toolResult(result) : toolError(result.error);
     },
@@ -334,8 +380,11 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
       const stub = await getConversation(env, conversationId);
       if (!stub) return toolError("conversation not found");
       const result = await stub.updateSettings(adminToken ?? "", settings, access.globalAdmin);
-      if (result.ok && access.origin) {
-        await invalidateConversationPublicCache(access.origin, conversationId);
+      if (result.ok) {
+        clearHotMetaCache(conversationId);
+        if (access.origin) {
+          await invalidateConversationPublicCache(access.origin, conversationId);
+        }
       }
       return result.ok ? toolResult(result) : toolError(result.error);
     },

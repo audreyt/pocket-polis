@@ -1,5 +1,5 @@
 import { normalizeAiModerationMode } from "./ai-moderation-translate";
-import { canonicalizeLocale } from "./cache";
+import { canonicalizeLocale, clampUtf16Clean, sanitizeStatementInput } from "./cache";
 import type { Conversation, ConversationSettings, InitTranslationsInput } from "./conversation";
 
 const MAX_SEED_STATEMENTS = 50;
@@ -23,7 +23,7 @@ export function normalizeTextTranslations(raw: unknown, maxLen: number): Record<
   for (const [key, val] of Object.entries(raw)) {
     const loc = canonicalizeLocale(key);
     if (!loc || typeof val !== "string") continue;
-    const trimmed = val.trim().slice(0, maxLen);
+    const trimmed = clampUtf16Clean(val, maxLen);
     if (trimmed) out[loc] = trimmed;
   }
   return out;
@@ -31,10 +31,10 @@ export function normalizeTextTranslations(raw: unknown, maxLen: number): Record<
 
 export async function createConversationFromInput(env: Env, input: unknown): Promise<CreateConversationResult> {
   if (!isRecord(input)) return { ok: false, error: "invalid body", status: 400 };
-  const title = typeof input.title === "string" ? input.title.trim().slice(0, MAX_TITLE_LENGTH) : "";
+  const title = typeof input.title === "string" ? clampUtf16Clean(sanitizeStatementInput(input.title), MAX_TITLE_LENGTH) : "";
   if (!title) return { ok: false, error: "title is required", status: 400 };
   const description =
-    typeof input.description === "string" ? input.description.trim().slice(0, MAX_DESCRIPTION_LENGTH) : "";
+    typeof input.description === "string" ? clampUtf16Clean(input.description, MAX_DESCRIPTION_LENGTH) : "";
 
   const rawSeeds = Array.isArray(input.seedStatements) ? input.seedStatements.slice(0, MAX_SEED_STATEMENTS) : [];
   const keptIndices: number[] = [];
@@ -42,7 +42,7 @@ export async function createConversationFromInput(env: Env, input: unknown): Pro
   for (let i = 0; i < rawSeeds.length; i++) {
     const item = rawSeeds[i];
     if (typeof item !== "string") continue;
-    const trimmed = item.trim().slice(0, MAX_STATEMENT_LENGTH);
+    const trimmed = clampUtf16Clean(sanitizeStatementInput(item), MAX_STATEMENT_LENGTH);
     if (!trimmed) continue;
     keptIndices.push(i);
     seedStatements.push(trimmed);
@@ -57,7 +57,7 @@ export async function createConversationFromInput(env: Env, input: unknown): Pro
       if (!loc || !Array.isArray(arr)) continue;
       seedTranslations[loc] = keptIndices.map((idx) => {
         const val = arr[idx];
-        return typeof val === "string" ? val.trim().slice(0, MAX_STATEMENT_LENGTH) : "";
+        return typeof val === "string" ? clampUtf16Clean(sanitizeStatementInput(val), MAX_STATEMENT_LENGTH) : "";
       });
     }
   }
@@ -129,6 +129,29 @@ export function randomToken(): string {
 export async function sha256Hex(input: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export async function enqueueTranslationJobs(
+  env: Env,
+  conversationId: string,
+  sids: number[],
+  origin: string,
+): Promise<void> {
+  if (!env.SENSEMAKING_QUEUE || sids.length === 0) return;
+  for (const sid of sids) {
+    if (!Number.isInteger(sid) || sid <= 0) continue;
+    try {
+      await env.SENSEMAKING_QUEUE.send({
+        kind: "translate_statement",
+        conversationId,
+        sid,
+        origin,
+      });
+    } catch (err) {
+      // Queue 無法使用時絕不中斷意見送出；參與與結果頁仍會透過 /translate 即時翻譯並邊緣快取
+      console.warn("translate queue enqueue skipped:", err);
+    }
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

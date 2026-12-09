@@ -78,13 +78,27 @@ export function formatVotesCsvRows(rows: VoteExportRow[]): string {
   );
 }
 
+const FORMULA_TRIGGER_RE = /^(?:[=+\-@\t\r]|[\u0020\u00a0\s]+[=+\-@])/;
+const CSV_STRIP_CONTROL_BIDI_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+
+/**
+ * Strip C0/C1/bidi controls and neutralize spreadsheet formula triggers (=, +, -, @, tab, CR)
+ * before CSV quoting/escaping so Excel/Google Sheets/Calc never evaluate user text as formulas.
+ */
+export function csvNeutralizeText(text: string): string {
+  const cleaned = text.replace(CSV_STRIP_CONTROL_BIDI_RE, "");
+  return FORMULA_TRIGGER_RE.test(cleaned) ? `'${cleaned}` : cleaned;
+}
+
 /** 一律加引號（pol.is comment-body 的寫法） */
 export function csvQuote(text: string): string {
-  return `"${text.replaceAll('"', '""')}"`;
+  const safe = csvNeutralizeText(text);
+  return `"${safe.replaceAll('"', '""')}"`;
 }
 
 /** 有需要才加引號（既有 statements.csv 的寫法） */
 export function csvEscape(text: string): string {
-  if (/[",\n\r]/.test(text)) return csvQuote(text);
-  return text;
+  const safe = csvNeutralizeText(text);
+  if (/[",\n\r]/.test(safe)) return `"${safe.replaceAll('"', '""')}"`;
+  return safe;
 }

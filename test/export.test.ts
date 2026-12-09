@@ -83,4 +83,16 @@ describe("polis comments.csv", () => {
         "p1,3,-1,2026-12-10T15:00:05.000Z\n",
     );
   });
+
+  it("neutralizes spreadsheet formula triggers and strips control/bidi bytes in CSV cells", () => {
+    expect(csvQuote('=HYPERLINK("https://evil.example","Click")')).toBe(
+      '"\'=HYPERLINK(""https://evil.example"",""Click"")"',
+    );
+    expect(csvEscape("+1+1")).toBe("'+1+1");
+    expect(csvEscape("-2+3")).toBe("'-2+3");
+    expect(csvEscape("@SUM(A1:A5)")).toBe("'@SUM(A1:A5)");
+    expect(csvEscape("  =1+1")).toBe("'  =1+1");
+    expect(csvEscape("\t=cmd")).toBe("'\t=cmd");
+    expect(csvQuote("Safe\u0000\u0007 text \u202Eesrever")).toBe('"Safe text esrever"');
+  });
 });

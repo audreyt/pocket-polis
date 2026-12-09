@@ -1025,7 +1025,9 @@ function renderGroups(result) {
 }
 
 function buildStatementTextNode(stat, fallbackText, className = "") {
-  const bodyNode = el("div", className ? { class: className, text: stat ? stat.text : fallbackText } : { text: stat ? stat.text : fallbackText });
+  const text = stat ? stat.text : fallbackText;
+  const attrs = className ? { class: className, dir: "auto", text } : { dir: "auto", text };
+  const bodyNode = el("div", attrs);
   if (!stat || stat.translated !== true || !stat.originalText) {
     return [bodyNode, null];
   }

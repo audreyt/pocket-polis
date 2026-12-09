@@ -2,7 +2,9 @@ import { NEURON_COORDINATOR_INSTANCE, neuronsForPrompts } from "./ai-budget";
 import {
   CANONICAL_LOCALES,
   canonicalizeLocale,
+  clampUtf16Clean,
   LOCALE_ENGLISH_NAMES,
+  sanitizeStatementInput,
   type CanonicalLocale,
 } from "./cache";
 import { SENSEMAKING_MODEL } from "./sensemaking";
@@ -614,14 +616,35 @@ export function extractGatewayResponseText(raw: unknown): string {
   return "";
 }
 
-function cleanTranslatedText(rawText: string): string {
-  return rawText
-    .replace(/[\u0000-\u001f\u007f]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/^["'「『«„“]|["'」』»”]+$/g, "")
-    .trim()
-    .slice(0, MAX_STATEMENT_LENGTH);
+const OUTER_QUOTE_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ['"', '"'],
+  ["'", "'"],
+  ["「", "」"],
+  ["『", "』"],
+  ["«", "»"],
+  ["„", "“"],
+  ["“", "”"],
+];
+
+function stripMatchingOuterQuotes(text: string): string {
+  let out = text.trim();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [open, close] of OUTER_QUOTE_PAIRS) {
+      if (out.length >= open.length + close.length && out.startsWith(open) && out.endsWith(close)) {
+        out = out.slice(open.length, out.length - close.length).trim();
+        changed = true;
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+export function cleanTranslatedText(rawText: string): string {
+  const normalized = sanitizeStatementInput(rawText);
+  return clampUtf16Clean(stripMatchingOuterQuotes(normalized), MAX_STATEMENT_LENGTH);
 }
 
 function parseBatchTranslationsJson(

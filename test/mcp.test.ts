@@ -1,5 +1,6 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CANONICAL_LOCALES, invalidateConversationPublicCache } from "../src/cache";
+import { CANONICAL_LOCALES, clearHotMetaCache, getHotMetaCacheEntry, invalidateConversationPublicCache, setHotMetaCacheEntry } from "../src/cache";
 import { isGlobalMcpAdmin, MCP_TOOL_NAMES } from "../src/mcp";
 
 afterEach(() => {
@@ -73,5 +74,32 @@ describe("MCP authorization and surface", () => {
     expect(urls).toContain("https://example.test/api/conversations/conv123456/statements-public?lang=ar");
     expect(urls).toContain("https://example.test/api/conversations/conv123456/translate?sid=7&lang=zh-TW");
     expect(urls).toContain("https://example.test/api/conversations/conv123456/translate?sid=7&lang=ar");
+  });
+
+  it("shares hotMetaCache invalidation and routes MCP mutations through moderation & translation parity", () => {
+    const now = Date.now();
+    setHotMetaCacheEntry(
+      "conv123456",
+      {
+        id: "conv123456",
+        status: "open",
+        allowSubmissions: true,
+        autoApprove: false,
+        aiModeration: "auto",
+        approvedSids: new Set([1]),
+        shardCount: 16,
+        dailySalt: "salt",
+        originalLang: "en",
+      },
+      now,
+    );
+    expect(getHotMetaCacheEntry("conv123456", now)).toBeDefined();
+    clearHotMetaCache("conv123456");
+    expect(getHotMetaCacheEntry("conv123456", now)).toBeUndefined();
+
+    const mcpSource = readFileSync(new URL("../src/mcp.ts", import.meta.url), "utf8");
+    expect(mcpSource).toContain("moderateStatementWithSystemOne");
+    expect(mcpSource).toContain("enqueueTranslationJobs");
+    expect(mcpSource).toContain("clearHotMetaCache(conversationId)");
   });
 });

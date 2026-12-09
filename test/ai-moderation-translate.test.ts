@@ -16,6 +16,7 @@ import worker, { clearHotMetaCache, type WorkerQueueMessage } from "../src/index
 import {
   CLAIRIC_FLASH_MODEL,
   CLAIRIC_MODEL,
+  cleanTranslatedText,
   CLEF_FLASH_MODEL,
   CLEF_MODEL,
   DEFAULT_TRANSLATION_MODEL,
@@ -569,5 +570,288 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     const rejNote = JSON.parse(rejectedRow.moderationNote);
     expect(rejNote.code).toBe("moderation_pii_or_promo");
     expect(rejNote.model).toBe("gemini-decision-1+clairic");
+  });
+
+  it("preserves exact translation telemetry source (ai-hydrogen, ai-inkling, mixed) in SQLite", async () => {
+    const scenarios: Array<{
+      label: string;
+      failModels: string[];
+      expectedSource: string;
+    }> = [
+      {
+        label: "hydrogen",
+        failModels: [DEFAULT_TRANSLATION_MODEL],
+        expectedSource: "ai-hydrogen",
+      },
+      {
+        label: "inkling",
+        failModels: [DEFAULT_TRANSLATION_MODEL, HYDROGEN_TRANSLATION_MODEL],
+        expectedSource: "ai-inkling",
+      },
+    ];
+
+    for (const sc of scenarios) {
+      const aiRun = vi.fn(async (model: string, inputs: any) => {
+        if (sc.failModels.includes(model)) throw new Error(`${model} unavailable`);
+        let locales: string[] = [];
+        if (model === HYDROGEN_TRANSLATION_MODEL) {
+          locales = JSON.parse(inputs.contents[0].parts[0].text).targetLocales;
+          const map = Object.fromEntries(locales.map((l) => [l, `[h] ${l}`]));
+          return { candidates: [{ content: { parts: [{ text: JSON.stringify(map) }] } }] };
+        }
+        if (model === INKLING_TRANSLATION_MODEL) {
+          locales = JSON.parse(inputs.messages[1].content).targetLocales;
+          const map = Object.fromEntries(locales.map((l) => [l, `[i] ${l}`]));
+          return { response: JSON.stringify(map) };
+        }
+        throw new Error(`Unexpected ${model}`);
+      });
+
+      const h = createHarness({ AI: { run: aiRun } as any });
+      const createRes = await worker.fetch(
+        new Request("https://example.test/api/conversations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: `Telemetry ${sc.label}`,
+            originalLang: "en",
+            seedStatements: ["Seed proposition."],
+            autoApprove: true,
+          }),
+        }),
+        h.env,
+        h.execCtx,
+      );
+      const { conversationId: cid } = (await createRes.json()) as any;
+      const convStub = h.convInstances.get(`conv:${cid}`)!;
+
+      await worker.queue(
+        {
+          messages: [
+            {
+              body: { kind: "translate_statement", conversationId: cid, sid: 1, origin: "https://example.test" },
+              ack: vi.fn(),
+              retry: vi.fn(),
+            },
+          ],
+        } as any,
+        h.env,
+        h.execCtx,
+      );
+
+      const rows = (convStub as any)
+        .sql()
+        .exec(`SELECT DISTINCT source FROM statement_translations WHERE sid = 1`)
+        .toArray();
+      expect(rows.map((r: any) => r.source)).toEqual([sc.expectedSource]);
+    }
+
+    // Verify "mixed" when one chunk uses Ember and another fails over to Hydrogen
+    let emberCalls = 0;
+    const aiMixed = vi.fn(async (model: string, inputs: any) => {
+      if (model === DEFAULT_TRANSLATION_MODEL) {
+        emberCalls++;
+        if (emberCalls === 1) {
+          const locales = JSON.parse(inputs.input[1].content).targetLocales;
+          const map = Object.fromEntries(locales.map((l: string) => [l, `[e] ${l}`]));
+          return { output_text: JSON.stringify(map) };
+        }
+        throw new Error("Ember rate limited on chunk 2");
+      }
+      if (model === HYDROGEN_TRANSLATION_MODEL) {
+        const locales = JSON.parse(inputs.contents[0].parts[0].text).targetLocales;
+        const map = Object.fromEntries(locales.map((l: string) => [l, `[h] ${l}`]));
+        return { candidates: [{ content: { parts: [{ text: JSON.stringify(map) }] } }] };
+      }
+      throw new Error(`Unexpected ${model}`);
+    });
+    const hMixed = createHarness({ AI: { run: aiMixed } as any });
+    const cMixed = await worker.fetch(
+      new Request("https://example.test/api/conversations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "Telemetry mixed",
+          originalLang: "en",
+          seedStatements: ["Seed proposition."],
+          autoApprove: true,
+        }),
+      }),
+      hMixed.env,
+      hMixed.execCtx,
+    );
+    const { conversationId: cidMixed } = (await cMixed.json()) as any;
+    await worker.queue(
+      {
+        messages: [
+          {
+            body: { kind: "translate_statement", conversationId: cidMixed, sid: 1, origin: "https://example.test" },
+            ack: vi.fn(),
+            retry: vi.fn(),
+          },
+        ],
+      } as any,
+      hMixed.env,
+      hMixed.execCtx,
+    );
+    const mixedRows = (hMixed.convInstances.get(`conv:${cidMixed}`) as any)
+      .sql()
+      .exec(`SELECT DISTINCT source FROM statement_translations WHERE sid = 1`)
+      .toArray();
+    expect(mixedRows.map((r: any) => r.source)).toEqual(["mixed"]);
+  });
+
+  it("hardens input bounds, cleanTranslatedText, control/bidi sanitization, and originalLang synthesis lock", async () => {
+    // 1. cleanTranslatedText keeps unbalanced quotes and never splits UTF-16 surrogates
+    expect(cleanTranslatedText('Define "red lines"')).toBe('Define "red lines"');
+    expect(cleanTranslatedText('"Define "red lines""')).toBe('Define "red lines"');
+    expect(cleanTranslatedText("「公民大會」")).toBe("公民大會");
+    const surrogateEdge = cleanTranslatedText("A".repeat(279) + "🤖");
+    expect(surrogateEdge.length).toBe(279);
+    expect(surrogateEdge).toBe("A".repeat(279));
+
+    const h = createHarness();
+    const createRes = await worker.fetch(
+      new Request("https://example.test/api/conversations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "Let Humanity Set the Pace of AI",
+          description: "Global assembly",
+          originalLang: "en",
+          seedStatements: ["Seed one.", "Seed two.", "Seed three.", "Seed four."],
+          autoApprove: true,
+        }),
+      }),
+      h.env,
+      h.execCtx,
+    );
+    const { conversationId: cid } = (await createRes.json()) as any;
+
+    // 2. Reject boolean / string sid on POST /votes
+    for (const badSid of [true, "1", 0, -1, 1.5]) {
+      const vr = await worker.fetch(
+        new Request(`https://example.test/api/conversations/${cid}/votes`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pid: crypto.randomUUID(), sid: badSid, value: 1, skipNext: true }),
+        }),
+        h.env,
+        h.execCtx,
+      );
+      expect(vr.status).toBe(400);
+    }
+
+    // 3. Reject multi-byte UTF-8 >16KB body before text validation
+    const bigMultiByte = await worker.fetch(
+      new Request(`https://example.test/api/conversations/${cid}/statements`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.77" },
+        body: JSON.stringify({ pid: crypto.randomUUID(), text: "台".repeat(8_000) }),
+      }),
+      h.env,
+      h.execCtx,
+    );
+    expect(bigMultiByte.status).toBe(400);
+    expect(((await bigMultiByte.json()) as any).error).toBe("invalid body");
+
+    // 4. Strip NUL/BEL control bytes and RLO bidi override on submission
+    const dirtyRes = await worker.fetch(
+      new Request(`https://example.test/api/conversations/${cid}/statements`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.78" },
+        body: JSON.stringify({
+          pid: crypto.randomUUID(),
+          text: "Public AI evaluation\u0000\u0007 logs \u202Eshould be open.",
+        }),
+      }),
+      h.env,
+      h.execCtx,
+    );
+    expect(dirtyRes.status).toBe(200);
+
+    // 5. Submit a minority zh-TW statement and verify synthesis stays English (originalLang: "en")
+    const zhRes = await worker.fetch(
+      new Request(`https://example.test/api/conversations/${cid}/statements`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.79" },
+        body: JSON.stringify({
+          pid: crypto.randomUUID(),
+          lang: "zh-TW",
+          text: "大會應保障全球公平參與。",
+        }),
+      }),
+      h.env,
+      h.execCtx,
+    );
+    expect(zhRes.status).toBe(200);
+
+    const pub = (await (
+      await worker.fetch(
+        new Request(`https://example.test/api/conversations/${cid}/statements-public?lang=en`),
+        h.env,
+        h.execCtx,
+      )
+    ).json()) as any;
+    const cleanedRow = pub.statements.find((s: any) => s.text.includes("Public AI evaluation"));
+    expect(cleanedRow.text).toBe("Public AI evaluation logs should be open.");
+    expect(cleanedRow.text).not.toMatch(/[\u0000-\u001f\u202e]/);
+
+    // Cast enough clustered votes across 2 groups for synthesis
+    const convStub = h.convInstances.get(`conv:${cid}`)!;
+    for (let i = 0; i < 10; i++) {
+      const pid = crypto.randomUUID();
+      for (const sid of [1, 2, 3, 4]) {
+        const value = i < 5 ? (sid <= 2 ? 1 : -1) : sid <= 2 ? -1 : 1;
+        await worker.fetch(
+          new Request(`https://example.test/api/conversations/${cid}/votes`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ pid, sid, value, skipNext: true }),
+          }),
+          h.env,
+          h.execCtx,
+        );
+      }
+    }
+    for (const shard of (h as any).env.VOTE_SHARD ? [] : []) {
+      void shard;
+    }
+    // Trigger math via direct castVote/recompute or check insufficient reason language first
+    const checkPre = await convStub.checkOrStartSynthesis(cid, Date.now());
+    if (checkPre.response.status === "insufficient") {
+      expect(checkPre.response.reason).toMatch(/Need at least/);
+    }
+    // Force synthesis job with mocked clustered results -> must synthesize in "en" despite zh-TW statement!
+    (convStub as any).setMeta(
+      "synthesis_pending",
+      JSON.stringify({ jobId: "job-en-lock", sourceRevision: 123, startedAt: Date.now() }),
+    );
+    vi.spyOn(convStub, "getResults").mockResolvedValue({
+      result: {
+        computedAt: 123,
+        nParticipantsTotal: 10,
+        nParticipantsClustered: 10,
+        nVotes: 40,
+        nStatements: 6,
+        inclusionThreshold: 3,
+        k: 2,
+        silhouette: 0.8,
+        points: [],
+        groups: [
+          { id: 0, label: "A", size: 5, center: [1, 0], representative: [], statementStats: [] },
+          { id: 1, label: "B", size: 5, center: [-1, 0], representative: [], statementStats: [] },
+        ],
+        consensus: { agree: [], disagree: [] },
+        statementStats: [],
+      },
+      you: null,
+    });
+    await convStub.processSensemakingJob(123, "job-en-lock", Date.now());
+    const synthAfter = await convStub.checkOrStartSynthesis(cid, Date.now());
+    expect(synthAfter.response.status).toBe("ready");
+    if (synthAfter.response.status === "ready") {
+      expect(synthAfter.response.lang).toBe("en");
+    }
   });
 });

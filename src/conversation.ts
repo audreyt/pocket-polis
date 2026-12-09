@@ -10,7 +10,12 @@ import {
   resolveVoteShardCount,
   SYNTHESIS_AI_CLAIM_KEY,
 } from "./ai-budget";
-import { canonicalizeLocale, type CanonicalLocale } from "./cache";
+import {
+  canonicalizeLocale,
+  clampUtf16Clean,
+  sanitizeStatementInput,
+  type CanonicalLocale,
+} from "./cache";
 import {
   normalizeAiModerationMode,
   translateSingleLocale,
@@ -427,6 +432,24 @@ export class Conversation extends DurableObject<Env> {
     }
   }
 
+  private getSynthesisLanguage(
+    settings: ConversationSettings,
+    statements: ReadonlyArray<{ text: string }> = [],
+  ): "zh" | "en" {
+    const stored = canonicalizeLocale(this.getMeta("originalLang"));
+    if (stored) {
+      return stored === "zh-TW" || stored === "zh-CN" ? "zh" : "en";
+    }
+    if (inferSourceLanguage(settings.title, settings.description, []) === "zh") {
+      return "zh";
+    }
+    if ((settings.title + settings.description).trim().length > 0) {
+      return "en";
+    }
+    const zhCount = statements.filter((s) => inferSourceLanguage("", "", [s]) === "zh").length;
+    return zhCount > statements.length / 2 ? "zh" : "en";
+  }
+
   private getOriginalLang(settings?: ConversationSettings | null): CanonicalLocale {
     const stored = canonicalizeLocale(this.getMeta("originalLang"));
     if (stored) return stored;
@@ -582,7 +605,7 @@ export class Conversation extends DurableObject<Env> {
 
       const seedLangs = Object.entries(translations?.seedTranslations ?? {});
       for (let i = 0; i < seedStatements.length; i++) {
-        const trimmed = seedStatements[i]!.trim().slice(0, MAX_STATEMENT_LENGTH);
+        const trimmed = clampUtf16Clean(sanitizeStatementInput(seedStatements[i]!), MAX_STATEMENT_LENGTH);
         if (!trimmed) continue;
         const inserted = this.sql()
           .exec(
@@ -596,7 +619,10 @@ export class Conversation extends DurableObject<Env> {
         const sid = Number(inserted.sid);
         for (const [lang, arr] of seedLangs) {
           const loc = canonicalizeLocale(lang);
-          const translatedText = loc && typeof arr[i] === "string" ? arr[i]!.trim().slice(0, MAX_STATEMENT_LENGTH) : "";
+          const translatedText =
+            loc && typeof arr[i] === "string"
+              ? clampUtf16Clean(sanitizeStatementInput(arr[i]!), MAX_STATEMENT_LENGTH)
+              : "";
           if (!loc || !translatedText) continue;
           this.sql().exec(
             `INSERT INTO statement_translations (sid, lang, text, source, updated_at)
@@ -951,7 +977,7 @@ export class Conversation extends DurableObject<Env> {
     if (!settings.allowSubmissions) {
       return { ok: false, error: "submissions disabled", code: "submissions_disabled", status: 400 };
     }
-    const trimmed = text.trim();
+    const trimmed = sanitizeStatementInput(text);
     if (!trimmed) return { ok: false, error: "empty statement", status: 400 };
     if (trimmed.length > MAX_STATEMENT_LENGTH) {
       return { ok: false, error: `statement too long (max ${MAX_STATEMENT_LENGTH})`, status: 400 };
@@ -1496,7 +1522,7 @@ export class Conversation extends DurableObject<Env> {
         response: {
           status: "insufficient",
           reason:
-            inferSourceLanguage(settings.title, settings.description, statements) === "en"
+            this.getSynthesisLanguage(settings, statements) === "en"
               ? "Need at least 4 clustered participants across 2+ opinion groups to generate a multi-perspective synthesis."
               : "需要至少 4 位完成足夠投票的參與者形成 2 個以上意見群體，才能生成多方審議綜整。",
           counts: {
@@ -1519,7 +1545,7 @@ export class Conversation extends DurableObject<Env> {
           // 舊版快取（含 overview/commonGround/任意主題描述等小群衍生 prose）若 mathRevision 仍匹配會無限期留存：
           // 以 isSynthesisPrivacyCurrent 判定，非當前版本直接以當前隱私安全版結果的確定性摘要取代
           if (!isSynthesisPrivacyCurrent(cached)) {
-            const lang = inferSourceLanguage(settings.title, settings.description, statements);
+            const lang = this.getSynthesisLanguage(settings, statements);
             const det = this.persistDeterministicReady(
               lang,
               settings.title,
@@ -1643,7 +1669,7 @@ export class Conversation extends DurableObject<Env> {
       if (cached && cached.status === "ready") {
         return { response: { ...cached, isStale: cached.mathRevision !== currentRevision } };
       }
-      const lang = inferSourceLanguage(settings.title, settings.description, statements);
+      const lang = this.getSynthesisLanguage(settings, statements);
       const det = this.persistDeterministicReady(
         lang,
         settings.title,
@@ -1661,7 +1687,7 @@ export class Conversation extends DurableObject<Env> {
       if (cached && cached.status === "ready" && cached.mathRevision === currentRevision) {
         return { response: cached };
       }
-      const lang = inferSourceLanguage(settings.title, settings.description, statements);
+      const lang = this.getSynthesisLanguage(settings, statements);
       const det = this.persistDeterministicReady(
         lang,
         settings.title,
@@ -1776,7 +1802,7 @@ export class Conversation extends DurableObject<Env> {
       return { ok: true };
     }
 
-    const inferredLang = inferSourceLanguage(settings.title, settings.description, statements);
+    const inferredLang = this.getSynthesisLanguage(settings, statements);
     const currentRev = math.result.computedAt;
     // 長時間 await 期間 updateSettings / 新 enqueue 可能清除或覆蓋 synthesis_pending：
     // 每一條持久化路徑前都重讀比對 jobId 與 sourceRevision，被取代的任務一律丟棄、不寫任何狀態。
@@ -1894,7 +1920,7 @@ export class Conversation extends DurableObject<Env> {
       .toArray()
       .map((r) => ({
         sid: Number(r.sid),
-        text: String(r.text),
+        text: sanitizeStatementInput(String(r.text)),
         status: String(r.status),
         isSeed: Number(r.is_seed) === 1,
         agrees: Number(r.agrees),
@@ -1937,10 +1963,11 @@ export class Conversation extends DurableObject<Env> {
 
     const statements: PublicStatementItem[] = rows.map((r) => {
       const sid = Number(r.sid);
-      const originalText = String(r.text);
+      const originalText = sanitizeStatementInput(String(r.text));
       const stmtOriginalLang =
         canonicalizeLocale(typeof r.original_lang === "string" ? r.original_lang : null) ?? originalLang;
-      const translatedText = resolvedLang !== stmtOriginalLang ? transMap.get(sid) : undefined;
+      const rawTranslated = resolvedLang !== stmtOriginalLang ? transMap.get(sid) : undefined;
+      const translatedText = rawTranslated ? sanitizeStatementInput(rawTranslated) : undefined;
       const agrees = Number(r.agrees ?? 0);
       const disagrees = Number(r.disagrees ?? 0);
       const passes = Number(r.passes ?? 0);
@@ -1985,7 +2012,7 @@ export class Conversation extends DurableObject<Env> {
       return { ok: false, error: "statement not found", status: 404 };
     }
 
-    const originalText = String(row.text);
+    const originalText = sanitizeStatementInput(String(row.text));
     const originalLang =
       canonicalizeLocale(typeof row.original_lang === "string" ? row.original_lang : null) ??
       (inferSourceLanguage(originalText, "", [{ text: originalText }]) === "zh"
@@ -2010,7 +2037,8 @@ export class Conversation extends DurableObject<Env> {
     const cachedRow = this.sql()
       .exec(`SELECT text FROM statement_translations WHERE sid = ? AND lang = ?`, sid, lang)
       .toArray()[0] as { text?: unknown } | undefined;
-    const cachedText = typeof cachedRow?.text === "string" ? cachedRow.text.trim() : "";
+    const cachedText =
+      typeof cachedRow?.text === "string" ? sanitizeStatementInput(cachedRow.text) : "";
     if (cachedText) {
       return {
         ok: true,
@@ -2107,7 +2135,7 @@ export class Conversation extends DurableObject<Env> {
       .toArray()[0] as { text?: unknown; original_lang?: unknown; status?: unknown } | undefined;
     if (!row || String(row.status) !== "approved") return null;
 
-    const text = String(row.text);
+    const text = sanitizeStatementInput(String(row.text));
     const originalLang =
       canonicalizeLocale(typeof row.original_lang === "string" ? row.original_lang : null) ??
       (inferSourceLanguage(text, "", [{ text }]) === "zh" ? "zh-TW" : this.getOriginalLang(settings));
@@ -2143,7 +2171,10 @@ export class Conversation extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       for (const [rawLang, rawText] of Object.entries(translations)) {
         const loc = canonicalizeLocale(rawLang);
-        const trimmed = typeof rawText === "string" ? rawText.trim().slice(0, MAX_STATEMENT_LENGTH) : "";
+        const trimmed =
+          typeof rawText === "string"
+            ? clampUtf16Clean(sanitizeStatementInput(rawText), MAX_STATEMENT_LENGTH)
+            : "";
         if (!loc || !trimmed) continue;
         this.sql().exec(
           `INSERT INTO statement_translations (sid, lang, text, source, updated_at)
@@ -2222,7 +2253,7 @@ export class Conversation extends DurableObject<Env> {
       const upsertStmt = (sid: number, rawLang: string, rawText: string) => {
         if (!validSids.has(sid)) return;
         const loc = canonicalizeLocale(rawLang);
-        const trimmed = rawText.trim().slice(0, MAX_STATEMENT_LENGTH);
+        const trimmed = clampUtf16Clean(sanitizeStatementInput(rawText), MAX_STATEMENT_LENGTH);
         if (!loc || !trimmed) return;
         this.sql().exec(
           `INSERT INTO statement_translations (sid, lang, text, source, updated_at)
@@ -2453,7 +2484,7 @@ export class Conversation extends DurableObject<Env> {
     if (!trusted && !(await this.verifyAdmin(token))) return { ok: false, error: "unauthorized" };
     const settings = this.settings();
     if (!settings) return { ok: false, error: "not found" };
-    const trimmed = text.trim();
+    const trimmed = sanitizeStatementInput(text);
     if (!trimmed || trimmed.length > MAX_STATEMENT_LENGTH) {
       return { ok: false, error: "invalid statement" };
     }

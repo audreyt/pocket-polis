@@ -1,4 +1,74 @@
+import type { HotConversationMeta } from "./conversation";
+
 const PUBLIC_CONVERSATION_CACHE_SUFFIXES = ["synthesis", "results", "statements-public"] as const;
+const HOT_META_TTL_MS = 5_000;
+const HOT_META_MAX_ENTRIES = 500;
+
+export interface CachedHotMetaEntry {
+  expiresAt: number;
+  meta: (Omit<HotConversationMeta, "approvedSids"> & { approvedSids: Set<number> }) | null;
+}
+
+const hotMetaCache = new Map<string, CachedHotMetaEntry>();
+
+export function clearHotMetaCache(conversationId?: string): void {
+  if (conversationId) {
+    hotMetaCache.delete(conversationId);
+  } else {
+    hotMetaCache.clear();
+  }
+}
+
+export function getHotMetaCacheEntry(conversationId: string, now: number): CachedHotMetaEntry | undefined {
+  const cached = hotMetaCache.get(conversationId);
+  if (cached && now < cached.expiresAt) {
+    return cached;
+  }
+  return undefined;
+}
+
+export function setHotMetaCacheEntry(
+  conversationId: string,
+  meta: CachedHotMetaEntry["meta"],
+  now: number,
+): void {
+  if (hotMetaCache.size >= HOT_META_MAX_ENTRIES) {
+    const firstKey = hotMetaCache.keys().next().value;
+    if (firstKey !== undefined) hotMetaCache.delete(firstKey);
+  }
+  hotMetaCache.set(conversationId, {
+    expiresAt: now + HOT_META_TTL_MS,
+    meta,
+  });
+}
+
+/**
+ * Strip ASCII C0/C1 control characters and stateful Unicode bidirectional override/isolate
+ * formatting controls (preserving benign LRM/RLM/ALM marks and normalizing whitespace).
+ */
+export function sanitizeStatementInput(text: string): string {
+  return text
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Clamp a string to at most `maxLen` UTF-16 code units without splitting a trailing
+ * UTF-16 surrogate pair (preventing lone surrogate / U+FFFD corruption).
+ */
+export function clampUtf16Clean(text: string, maxLen: number): string {
+  const s = text.trim();
+  if (maxLen <= 0) return "";
+  if (s.length <= maxLen) return s;
+  let cut = s.slice(0, maxLen);
+  const last = cut.charCodeAt(cut.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) {
+    cut = cut.slice(0, -1);
+  }
+  return cut.trim();
+}
 
 export const LTR_LOCALES = [
   "en",

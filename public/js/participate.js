@@ -300,7 +300,7 @@ async function refreshStatements(options = {}) {
   applyConversationState(info);
   const progress = getProgress();
   renderProgress(progress);
-  if (!current && convOpen) {
+  if (convOpen && (!current || !statements.some((s) => s.sid === current.sid))) {
     showNext(pickNextStatement(), progress);
   }
   return data;

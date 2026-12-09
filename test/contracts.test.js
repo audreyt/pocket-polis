@@ -290,11 +290,14 @@ describe("雙語頁面", () => {
 
     const participateHtml = read("public/participate.html");
     expect(participateHtml).toContain('id="submissions-paused-note"');
+    expect(participateHtml).toContain('id="statement-text" dir="auto"');
     expect(participateJs).toContain("submissions_disabled");
+    expect(participateJs).toContain("!statements.some((s) => s.sid === current.sid)");
 
     const reportHtmlFull = read("public/report.html");
     expect(reportHtmlFull).toContain('id="present-mode-toggle"');
     expect(reportJs).toContain("present-mode");
+    expect(reportJs).toContain('dir: "auto"');
 
     expect(formatNumber(1500, "en")).toContain("1");
     expect(formatTime(1700000000000, "en").length).toBeGreaterThan(0);

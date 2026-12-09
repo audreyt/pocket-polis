@@ -1,4 +1,4 @@
-import type { Conversation, ConversationSettings, HotConversationMeta } from "./conversation";
+import type { Conversation, ConversationSettings } from "./conversation";
 import type { VoteValue } from "./math/types";
 import { createMcpHandler } from "agents/mcp/server";
 import {
@@ -7,34 +7,39 @@ import {
   type ModerationDecisionResult,
 } from "./ai-moderation-translate";
 import { resolveVoteShardCount } from "./ai-budget";
-import { CANONICAL_LOCALES, canonicalizeLocale, invalidateConversationPublicCache } from "./cache";
+import {
+  CANONICAL_LOCALES,
+  canonicalizeLocale,
+  clearHotMetaCache,
+  getHotMetaCacheEntry,
+  invalidateConversationPublicCache,
+  sanitizeStatementInput,
+  setHotMetaCacheEntry,
+  type CachedHotMetaEntry,
+} from "./cache";
 import { formatVotesCsvRows, POLIS_VOTES_HEADER } from "./export";
 import { createPocketPolisMcpServer, isGlobalMcpAdmin } from "./mcp";
-import { createConversationFromInput, randomId, sha256Hex } from "./service";
+import { createConversationFromInput, enqueueTranslationJobs, randomId, sha256Hex } from "./service";
 import { shardIndexForPid, voteShardName } from "./vote-shard";
 
 export { Conversation } from "./conversation";
 export { NeuronCoordinator } from "./neuron-coordinator";
 export { VoteShard } from "./vote-shard";
+export { clearHotMetaCache };
 
 const CONVERSATION_ID_PATTERN = /^[a-z0-9]{10}$/;
 const PID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_BODY_BYTES = 16 * 1024;
 const MAX_LARGE_BODY_BYTES = 1024 * 1024;
-const HOT_META_TTL_MS = 5_000;
-const HOT_META_MAX_ENTRIES = 500;
 const EXPORT_STREAM_PAGE_SIZE = 2_000;
-
-interface CachedHotMetaEntry {
-  expiresAt: number;
-  meta: (Omit<HotConversationMeta, "approvedSids"> & { approvedSids: Set<number> }) | null;
-}
-
-const hotMetaCache = new Map<string, CachedHotMetaEntry>();
-
-export function clearHotMetaCache(): void {
-  hotMetaCache.clear();
-}
+const ALLOWED_TRANSLATION_SOURCES = new Set<string>([
+  "ai-ember",
+  "ai-hydrogen",
+  "ai-inkling",
+  "ai-gemma",
+  "mixed",
+]);
+const utf8Encoder = new TextEncoder();
 
 export interface SensemakingQueueMessage {
   kind?: "sensemaking";
@@ -99,10 +104,12 @@ export default {
           );
           if (entries.length > 0) {
             const payloadMap = Object.fromEntries(entries);
+            const translationSource =
+              res.source && ALLOWED_TRANSLATION_SOURCES.has(res.source) ? res.source : "ai-gemma";
             const saved = await stub.saveAiStatementTranslations(
               sid,
               payloadMap,
-              res.source === "ai-ember" ? "ai-ember" : "ai-gemma",
+              translationSource,
               Date.now(),
             );
             if (body.origin) {
@@ -377,8 +384,8 @@ async function getHotMetadataCached(
   conversationId: string,
   now: number,
 ): Promise<CachedHotMetaEntry["meta"]> {
-  const cached = hotMetaCache.get(conversationId);
-  if (cached && now < cached.expiresAt) {
+  const cached = getHotMetaCacheEntry(conversationId, now);
+  if (cached) {
     return cached.meta;
   }
   const raw = await stub.getHotMetadata(now);
@@ -388,14 +395,7 @@ async function getHotMetadataCached(
         approvedSids: new Set<number>(raw.approvedSids),
       }
     : null;
-  if (hotMetaCache.size >= HOT_META_MAX_ENTRIES) {
-    const firstKey = hotMetaCache.keys().next().value;
-    if (firstKey !== undefined) hotMetaCache.delete(firstKey);
-  }
-  hotMetaCache.set(conversationId, {
-    expiresAt: now + HOT_META_TTL_MS,
-    meta,
-  });
+  setHotMetaCacheEntry(conversationId, meta, now);
   return meta;
 }
 
@@ -445,8 +445,10 @@ async function handleConversationApi(
     if (!isRecord(body)) return jsonError("invalid body", 400);
     const pid = requirePid(body.pid);
     if (!pid) return jsonError("valid pid required", 400);
-    const sid = Number(body.sid);
-    if (!Number.isInteger(sid) || sid <= 0) return jsonError("valid sid required", 400);
+    if (typeof body.sid !== "number" || !Number.isInteger(body.sid) || body.sid <= 0) {
+      return jsonError("valid sid required", 400);
+    }
+    const sid = body.sid;
     if (body.value !== 1 && body.value !== -1 && body.value !== 0) {
       return jsonError("value must be 1 (agree), -1 (disagree) or 0 (pass)", 400);
     }
@@ -525,7 +527,7 @@ async function handleConversationApi(
           env.AI,
           precheck.aiModeration,
           {
-            text: body.text.trim(),
+            text: sanitizeStatementInput(body.text),
             topic: precheck.topic,
             description: precheck.description,
             existingApprovedTexts: precheck.approvedTexts,
@@ -545,7 +547,7 @@ async function handleConversationApi(
       );
     }
     if (result.status === "approved") {
-      hotMetaCache.delete(conversationId);
+      clearHotMetaCache(conversationId);
       await invalidateConversationPublicCache(url.origin, conversationId);
       await enqueueTranslationJobs(env, conversationId, [result.sid], url.origin);
     }
@@ -661,7 +663,7 @@ async function handleConversationApi(
       body.actions as Array<{ sid: number; action: "approve" | "reject" }>,
     );
     if (result.ok) {
-      hotMetaCache.delete(conversationId);
+      clearHotMetaCache(conversationId);
       await invalidateConversationPublicCache(url.origin, conversationId, { langs: result.langs });
       if (Array.isArray(result.approvedSids) && result.approvedSids.length > 0) {
         await enqueueTranslationJobs(env, conversationId, result.approvedSids, url.origin);
@@ -683,7 +685,7 @@ async function handleConversationApi(
     const sid = Number(moderate[1]);
     const result = await stub.moderateStatement(token, sid, body.action);
     if (result.ok) {
-      hotMetaCache.delete(conversationId);
+      clearHotMetaCache(conversationId);
       // 審核變更會使舊綜整引用已被撤銷的陳述；除了 DO 內已清除 synthesis 外，
       // 亦需清除 Workers Cache 中殘留的 /synthesis（300s）與關聯公開資料，避免 stale 持續公開
       await invalidateConversationPublicCache(url.origin, conversationId, {
@@ -706,7 +708,7 @@ async function handleConversationApi(
     if (!isRecord(body) || typeof body.text !== "string") return jsonError("text required", 400);
     const result = await stub.addSeedStatement(token, body.text, now);
     if (result.ok) {
-      hotMetaCache.delete(conversationId);
+      clearHotMetaCache(conversationId);
       await invalidateConversationPublicCache(url.origin, conversationId, { langs: result.langs });
       if (typeof result.sid === "number" && result.sid > 0) {
         await enqueueTranslationJobs(env, conversationId, [result.sid], url.origin);
@@ -724,7 +726,7 @@ async function handleConversationApi(
     if (!isRecord(body)) return jsonError("invalid body", 400);
     const result = await stub.updateSettings(token, body as Partial<ConversationSettings>);
     if (result.ok) {
-      hotMetaCache.delete(conversationId);
+      clearHotMetaCache(conversationId);
       await invalidateConversationPublicCache(url.origin, conversationId);
     }
     return result.ok
@@ -889,29 +891,6 @@ function streamVotesCsvResponse(
   });
 }
 
-async function enqueueTranslationJobs(
-  env: Env,
-  conversationId: string,
-  sids: number[],
-  origin: string,
-): Promise<void> {
-  if (!env.SENSEMAKING_QUEUE || sids.length === 0) return;
-  for (const sid of sids) {
-    if (!Number.isInteger(sid) || sid <= 0) continue;
-    try {
-      await env.SENSEMAKING_QUEUE.send({
-        kind: "translate_statement",
-        conversationId,
-        sid,
-        origin,
-      });
-    } catch (err) {
-      // Queue 無法使用時絕不中斷意見送出；參與與結果頁仍會透過 /translate 即時翻譯並邊緣快取
-      console.warn("translate queue enqueue skipped:", err);
-    }
-  }
-}
-
 async function handleSynthesisEnqueue(
   env: Env,
   stub: DurableObjectStub<Conversation>,
@@ -968,8 +947,13 @@ function bearerToken(request: Request, url: URL): string | null {
 }
 
 async function readJson(request: Request, maxBytes = MAX_BODY_BYTES): Promise<unknown> {
+  const contentLen = request.headers.get("Content-Length");
+  if (contentLen !== null) {
+    const parsedLen = Number(contentLen);
+    if (Number.isFinite(parsedLen) && parsedLen > maxBytes) return null;
+  }
   const text = await request.text();
-  if (text.length > maxBytes) return null;
+  if (utf8Encoder.encode(text).length > maxBytes) return null;
   try {
     return JSON.parse(text);
   } catch {
