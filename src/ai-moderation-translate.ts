@@ -994,7 +994,6 @@ function buildGatewayTranslationPayload(
           { role: "user", content: userPrompt },
         ],
         reasoning: { effort },
-        max_output_tokens: maxOutputTokens,
       },
     };
   }
@@ -1489,7 +1488,7 @@ function buildGatewaySynthesisTranslationPayload(
   effort: string,
 ): { payload: Record<string, unknown>; maxOutputTokens: number } {
   if (model.startsWith("meta/muse-")) {
-    const maxOutputTokens = 6144;
+    const maxOutputTokens = 16384;
     return {
       maxOutputTokens,
       payload: {
@@ -1498,7 +1497,6 @@ function buildGatewaySynthesisTranslationPayload(
           { role: "user", content: userPrompt },
         ],
         reasoning: { effort },
-        max_output_tokens: maxOutputTokens,
       },
     };
   }
@@ -1631,7 +1629,8 @@ export async function translateSynthesisPayload(
         SYNTHESIS_TRANSLATION_TIMEOUT_MS,
         `synthesis-translation:${model}`,
       );
-      const parsed = parseJsonObjectSafe(extractGatewayResponseText(raw));
+      const rawText = extractGatewayResponseText(raw);
+      const parsed = parseJsonObjectSafe(rawText);
       if (parsed) {
         const source = sourceLabelForGatewayModel(model);
         const translated = overlayTranslatedSynthesis(synthesis, parsed, targetLang, source);
@@ -1643,6 +1642,8 @@ export async function translateSynthesisPayload(
         model,
         targetLang,
         conversationId: input.conversationId,
+        reason: parsed ? "overlay_rejected" : "json_parse_failed",
+        outputChars: rawText.length,
       });
     } catch (err) {
       logEvent("warn", "synthesis_translation.gateway_error", {
@@ -1777,7 +1778,6 @@ function buildGatewayMetaTranslationPayload(
           { role: "user", content: userPrompt },
         ],
         reasoning: { effort },
-        max_output_tokens: maxOutputTokens,
       },
     };
   }

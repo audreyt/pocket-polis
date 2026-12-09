@@ -1372,6 +1372,7 @@ describe("4-tier Sensemaking Cascade (Muse Ember 1.1 Max -> Gemini 4 Hydrogen ->
       expect(model).toBe(SENSEMAKING_PRIMARY_MODEL);
       expect(opts?.gateway?.id).toBe("default");
       expect(payload.reasoning).toEqual({ effort: "max" });
+      expect(payload).not.toHaveProperty("max_output_tokens");
       const jsonText = phaseJsonResponse(promptFromPayload(payload));
       return {
         output: [
@@ -1472,6 +1473,9 @@ describe("4-tier Sensemaking Cascade (Muse Ember 1.1 Max -> Gemini 4 Hydrogen ->
     const calledModels: string[] = [];
     const aiFailDiscover = vi.fn(async (model: string, payload: Record<string, unknown>) => {
       calledModels.push(model);
+      if (model === SENSEMAKING_PRIMARY_MODEL) {
+        expect(payload).not.toHaveProperty("max_output_tokens");
+      }
       if (model !== SENSEMAKING_MODEL) throw new Error(`${model} failed`);
       return { response: phaseJsonResponse(promptFromPayload(payload)) };
     });

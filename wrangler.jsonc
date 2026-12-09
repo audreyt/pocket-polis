@@ -82,8 +82,8 @@
       "vars": {
         "CANONICAL_HOST": "polis.tw",
         "TURNSTILE_SITE_KEY": "0x4AAAAAAGnsb4ftY8ZqZmb5",
-        "DAILY_NEURON_CEILING": "2000000",
-        "PER_POLL_DAILY_NEURON_CEILING": "1000000",
+        "DAILY_NEURON_CEILING": "10000000",
+        "PER_POLL_DAILY_NEURON_CEILING": "8000000",
         "SYNTHESIS_COOLDOWN_MS": "120000",
         "VOTE_SHARD_COUNT": "16",
         "AI_GATEWAY_ID": "default",

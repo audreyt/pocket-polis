@@ -864,8 +864,8 @@ describe("即時互動意見地圖與本地投影（#live-map-section / opinion-
     expect(wrangler.env.production.vars.TRANSLATION_REASONING_EFFORT).toBe("low");
     expect(wrangler.env.production.vars.SENSEMAKING_REASONING_EFFORT).toBe("max");
     expect(wrangler.env.production.vars.SYNTHESIS_COOLDOWN_MS).toBe("120000");
-    expect(wrangler.env.production.vars.DAILY_NEURON_CEILING).toBe("2000000");
-    expect(wrangler.env.production.vars.PER_POLL_DAILY_NEURON_CEILING).toBe("1000000");
+    expect(wrangler.env.production.vars.DAILY_NEURON_CEILING).toBe("10000000");
+    expect(wrangler.env.production.vars.PER_POLL_DAILY_NEURON_CEILING).toBe("8000000");
     expect(STRINGS["r.aiStaleNotice"][0]).not.toMatch(/24/);
     expect(STRINGS["r.aiStaleNotice"][1]).not.toMatch(/24/);
 

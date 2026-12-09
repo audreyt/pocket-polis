@@ -2014,7 +2014,6 @@ function buildGatewaySensemakingPayload(
           { role: "user", content: userPrompt },
         ],
         reasoning: { effort },
-        max_output_tokens: maxOutputTokens,
       },
     };
   }

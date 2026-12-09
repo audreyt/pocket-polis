@@ -572,6 +572,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     const aiRunHydrogen = vi.fn(async (model: string, inputs: any, options?: any) => {
       if (model === DEFAULT_TRANSLATION_MODEL) {
         expect(options?.gateway?.id).toBe("default");
+        expect(inputs).not.toHaveProperty("max_output_tokens");
         throw new Error("HTTP 402: Insufficient unified billing credits");
       }
       if (model === HYDROGEN_TRANSLATION_MODEL) {
@@ -1266,6 +1267,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       };
       if (model === DEFAULT_TRANSLATION_MODEL) {
         expect(inputs.reasoning).toEqual({ effort: "max" });
+        expect(inputs).not.toHaveProperty("max_output_tokens");
         return { output_text: JSON.stringify(translated) };
       }
       if (model === HYDROGEN_TRANSLATION_MODEL) {
@@ -1790,11 +1792,135 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       { AI: { run: aiSynth }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR },
       { synthesis: baseSynthesis, targetLang: "zh-TW" },
     );
-    expect(aiSynth.mock.calls[0]?.[1]).toMatchObject({ max_output_tokens: 6144 });
+    expect(aiSynth.mock.calls[0]?.[1]).not.toHaveProperty("max_output_tokens");
     expect(translatedSynth?.source).toBe("ai-hydrogen");
     expect(translatedSynth?.synthesis.tensions[0]!.bridgingQuestion).toBe(
       "是否可先針對高風險系統實施年度稽核？",
     );
+  });
+
+  it("omits max_output_tokens on all meta/muse-* translation payloads while reserving conservative neurons and logging gateway_invalid diagnostics", async () => {
+    const reserved: number[] = [];
+    const coord = {
+      getByName: () => ({
+        reserve: vi.fn(async (neurons: number) => {
+          reserved.push(neurons);
+          return true;
+        }),
+      }),
+    } as unknown as Env["NEURON_COORDINATOR"];
+
+    // 1. Statement batch & single-locale translation omit max_output_tokens
+    const stmtPayloads: Record<string, unknown>[] = [];
+    const aiStmt = vi.fn(async (model: string, payload: Record<string, unknown>) => {
+      if (model === DEFAULT_TRANSLATION_MODEL) {
+        stmtPayloads.push(payload);
+        return { output_text: JSON.stringify({ fr: "Les audits publics comptent." }) };
+      }
+      throw new Error(`Unexpected ${model}`);
+    });
+    const stmtRes = await translateStatementBatch(
+      { AI: { run: aiStmt }, NEURON_COORDINATOR: coord },
+      { text: "Public audits matter.", originalLang: "en", targetLocales: ["fr"] },
+    );
+    expect(stmtRes.source).toBe("ai-ember");
+    expect(stmtPayloads[0]).not.toHaveProperty("max_output_tokens");
+    expect(reserved[0]).toBeGreaterThan(100);
+
+    // 2. Synthesis translation omits max_output_tokens, reserves >= 16384-output conservative neurons,
+    //    and logs reason + outputChars on json_parse_failed vs overlay_rejected
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const minimalSynth: any = {
+        version: "v1",
+        privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+        status: "ready",
+        generationMode: "ai",
+        model: DEFAULT_TRANSLATION_MODEL,
+        generatedAt: 2000,
+        mathRevision: 1,
+        provenance: {
+          generatedAt: 2000,
+          mathRevision: 1,
+          participantCount: 20,
+          clusteredCount: 20,
+          statementCount: 3,
+          voteCount: 60,
+          groupCount: 2,
+        },
+        lang: "en",
+        overview: { summary: "Participants converged on safety audits.", participantContext: "20 voters.", citedStatementIds: [1] },
+        themes: [],
+        commonGround: { summary: "Broad agreement.", keyPoints: [] },
+        groupPortraits: [],
+        tensions: [],
+      };
+
+      const synthPayloads: Record<string, unknown>[] = [];
+      let synthCall = 0;
+      const aiSynthInvalid = vi.fn(async (model: string, payload: Record<string, unknown>) => {
+        if (model === DEFAULT_TRANSLATION_MODEL) {
+          synthPayloads.push(payload);
+          synthCall++;
+          if (synthCall === 1) {
+            return { output_text: '{"overview": {"summary": "truncated' };
+          }
+          return {
+            output_text: JSON.stringify({
+              overview: { summary: "Visit https://evil.example now", participantContext: "20 位參與者。" },
+              themes: [],
+              commonGround: { summary: "廣泛共識。", keyPoints: [] },
+              groupPortraits: [],
+              tensions: [],
+            }),
+          };
+        }
+        throw new Error(`Skip backup ${model}`);
+      });
+
+      const beforeSynthReserveIdx = reserved.length;
+      await translateSynthesisPayload(
+        { AI: { run: aiSynthInvalid }, NEURON_COORDINATOR: coord },
+        { synthesis: minimalSynth, targetLang: "zh-TW", conversationId: "testconv01" },
+      );
+      await translateSynthesisPayload(
+        { AI: { run: aiSynthInvalid }, NEURON_COORDINATOR: coord },
+        { synthesis: minimalSynth, targetLang: "zh-TW", conversationId: "testconv01" },
+      );
+
+      expect(synthPayloads).toHaveLength(2);
+      expect(synthPayloads[0]).not.toHaveProperty("max_output_tokens");
+      expect(synthPayloads[1]).not.toHaveProperty("max_output_tokens");
+      // 16384 output tokens * 31,819 / 1e6 ≈ 522 neurons + prompt input neurons
+      expect(reserved[beforeSynthReserveIdx]).toBeGreaterThanOrEqual(520);
+
+      const invalidLogs = warnSpy.mock.calls
+        .map((args) => {
+          try {
+            return JSON.parse(String(args[0]));
+          } catch {
+            return null;
+          }
+        })
+        .filter((entry) => entry?.event === "synthesis_translation.gateway_invalid");
+      expect(invalidLogs).toHaveLength(2);
+      expect(invalidLogs[0]).toMatchObject({
+        model: DEFAULT_TRANSLATION_MODEL,
+        targetLang: "zh-TW",
+        conversationId: "testconv01",
+        reason: "json_parse_failed",
+        outputChars: '{"overview": {"summary": "truncated'.length,
+      });
+      expect(invalidLogs[1]).toMatchObject({
+        model: DEFAULT_TRANSLATION_MODEL,
+        targetLang: "zh-TW",
+        conversationId: "testconv01",
+        reason: "overlay_rejected",
+      });
+      expect(invalidLogs[1].outputChars).toBeGreaterThan(50);
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
   it("translateConversationMeta meters NeuronCoordinator, preserves long descriptions (>280 chars), and rejects unsafe outputs", async () => {
@@ -1865,6 +1991,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       },
     );
     expect(ok).not.toBeNull();
+    expect(aiChain.mock.calls[0]?.[1]).not.toHaveProperty("max_output_tokens");
     expect(ok?.source).toBe("ai-hydrogen");
     expect(ok?.title).toBe("[Simulation] Special Defense Procurement Budget Referendum");
     expect(ok?.description).toBe(longEnDesc);
