@@ -1,3 +1,4 @@
+import { bridgingRank } from "./bridging";
 import { buildMatrix, inclusionThreshold } from "./matrix";
 import { chooseGroups } from "./kmeans";
 import { powerPCA, projectParticipants } from "./pca";
@@ -61,6 +62,7 @@ export function computeMath(input: PipelineInput): PipelineOutput {
     statementStats,
     pointsTotal: 0,
     pointsDownsampled: false,
+    bridging: null,
   };
 
   if (matrix.pids.length === 0 || statementIds.length === 0) {
@@ -178,6 +180,7 @@ export function computeMath(input: PipelineInput): PipelineOutput {
     comp2: Array.from(comps[1]),
     groupCenters,
   };
+  const bridging = bridgingRank(matrix, mulberry32(hashSeed(`${input.conversationId}:bridging:${votes.length}`)));
 
   const pidPoints: Record<string, OpinionPoint> = {};
   if (input.includePidPoints !== false) {
@@ -203,6 +206,7 @@ export function computeMath(input: PipelineInput): PipelineOutput {
       pcaModel,
       pointsTotal,
       pointsDownsampled,
+      bridging,
     },
     pidPoints,
   };
@@ -422,6 +426,7 @@ export function privacySafeMathResult(result: MathResult, k = MIN_GROUP_STATS_SI
 
   return {
     ...result,
+    pcaModel: result.nParticipantsClustered >= k ? result.pcaModel : undefined,
     groups: result.groups.map((g) => {
       if (g.size < k) {
         const { statementStats: _omit, ...rest } = g;

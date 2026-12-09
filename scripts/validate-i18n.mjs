@@ -17,14 +17,28 @@ export const EXPECTED_RTL = new Set(["ar", "fa", "he", "ur"]);
 
 // Valid single-word cognates that are legitimately spelled identically in a target language and English.
 const COGNATE_ALLOWLIST = {
-  fr: new Set(["app.sourceLink", "r.participants", "a.statsParticipants", "r.votes", "a.statsVotes"]),
-  sv: new Set(["a.statsShards"]),
-  id: new Set(["r.aiModelTag"]),
-  ms: new Set(["r.aiModelTag"]),
-  nl: new Set(["r.aiModelTag", "r.exportComments", "a.exportStatements"]),
-  pl: new Set(["r.aiModelTag"]),
+  de: new Set(["x.filterLabel"]),
+  fr: new Set(["app.sourceLink", "r.participants", "a.statsParticipants", "r.votes", "a.statsVotes", "x.total"]),
+  sv: new Set(["a.statsShards", "x.filterLabel"]),
+  id: new Set(["r.aiModelTag", "x.filterLabel"]),
+  ms: new Set(["r.aiModelTag", "x.filterLabel"]),
+  nl: new Set([
+    "r.aiModelTag",
+    "r.exportComments",
+    "r.exportTttc",
+    "r.exportStatements",
+    "r.exportVotes",
+    "a.exportStatements",
+    "x.filterLabel",
+    "x.filterOpen",
+    "x.statusOpen",
+  ]),
+  pl: new Set(["r.aiModelTag", "x.filterLabel"]),
+  "pt-BR": new Set(["x.filterLabel"]),
   tr: new Set(["r.aiModelTag"]),
 };
+
+const PROPER_NOUN_KEYS = new Set(["r.exportTttcLink"]);
 
 const NON_LATIN_LOCALES = new Set([
   "zh-CN", "ja", "ko", "th", "hi", "bn", "ta", "ur", "ar", "fa", "he", "uk", "ru", "am",
@@ -210,7 +224,7 @@ export function validateI18n() {
       }
 
       // English leak detection
-      const allowedCognate = COGNATE_ALLOWLIST[code]?.has(key);
+      const allowedCognate = COGNATE_ALLOWLIST[code]?.has(key) || PROPER_NOUN_KEYS.has(key);
       if (!allowedCognate && val.trim() === en.trim()) {
         errors.push(`[${code}] Untranslated English leak on ${key}: "${val}"`);
       }

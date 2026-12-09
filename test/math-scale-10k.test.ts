@@ -118,6 +118,12 @@ describe("10k+ scale benchmark & mathematical fidelity", () => {
     expect(safeResult.points.length).toBe(MAX_DISPLAY_POINTS);
     expect(safeResult.pcaModel).toBeDefined();
     expect(safeResult.pcaModel!.groupCenters).toEqual(safeResult.groups.map((g) => g.center));
+    expect(safeResult.bridging).not.toBeNull();
+    expect(safeResult.bridging!.statements).toHaveLength(30);
+    for (const entry of safeResult.bridging!.statements) {
+      expect(Number.isFinite(entry.score)).toBe(true);
+      expect(Number.isFinite(entry.polarity)).toBe(true);
+    }
 
     // 驗證完整版比對：分群恢復率 > 99%、每個群凸包不變、單點投影完全吻合
     const full = computeMath({

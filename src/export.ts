@@ -78,6 +78,22 @@ export function formatVotesCsvRows(rows: VoteExportRow[]): string {
   );
 }
 
+export const TTTC_HEADER = "id,interview,comment";
+
+export type TttcRow = { sid: number; text: string; isSeed: boolean; authorId: number };
+
+/**
+ * Talk to the City（tttc-light-js）的匯入格式：id,interview,comment。
+ * 只含已核准意見；interview 用來標記來源：種子意見為 host，參與者投稿沿用 votes.csv 的 pN 匿名代號，
+ * 讓 TTTC 的歸因與投票資料對得起來。comment 一律加引號並中和試算表公式字元。
+ */
+export function formatTttcCsv(rows: TttcRow[]): string {
+  const lines = rows.map((r) =>
+    [`statement-${r.sid}`, r.isSeed || r.authorId === 0 ? "host" : `p${r.authorId}`, csvQuote(r.text)].join(","),
+  );
+  return [TTTC_HEADER, ...lines].join("\n") + "\n";
+}
+
 const FORMULA_TRIGGER_RE = /^(?:[=+\-@\t\r]|[\u0020\u00a0\s]+[=+\-@])/;
 const CSV_STRIP_CONTROL_BIDI_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
 

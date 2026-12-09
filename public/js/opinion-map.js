@@ -1,10 +1,11 @@
-import { accessibleTextColor, el, formatNumber, groupColor, show } from "./common.js";
+import { el, formatNumber, groupColor, show } from "./common.js";
 import { lang, t } from "./i18n.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const CANVAS_THRESHOLD = 400;
-const MAP_WIDTH = 520;
-const MAP_HEIGHT = 340;
+const W = 860;
+const H = 520;
+const MAP_PAD = 56;
 const EMPTY_MAP = new Map();
 
 function tf(key, fallbackZh, fallbackEn, vars = {}) {
@@ -106,7 +107,7 @@ function convexHull(points) {
   return lower.concat(upper);
 }
 
-/** Outward-padded smooth closed path for clickable group contours. */
+/** Outward-padded smooth closed path for clickable group clouds. */
 function hullPath(points, padding) {
   if (points.length < 3) return null;
   const hull = convexHull(points);
@@ -158,9 +159,9 @@ function drawCanvasDots(canvas, points, toScreen, w, h) {
   const surfaceColor =
     getComputedStyle(document.documentElement).getPropertyValue("--surface").trim() || "#ffffff";
   const groupColors = new Map();
-  const radius = points.length > 900 ? 3.4 : 4.0;
+  const radius = points.length > 900 ? 4.2 : 5.0;
 
-  ctx.lineWidth = 1.0;
+  ctx.lineWidth = 1.2;
   ctx.strokeStyle = surfaceColor;
 
   for (let i = 0; i < points.length; i++) {
@@ -176,19 +177,19 @@ function drawCanvasDots(canvas, points, toScreen, w, h) {
     ctx.globalAlpha = 0.85;
     ctx.fillStyle = color;
     ctx.fill();
-    ctx.globalAlpha = 0.9;
+    ctx.globalAlpha = 0.92;
     ctx.stroke();
   }
 }
 
 function clampYouScreen(pos, w, h) {
   return {
-    x: Math.max(22, Math.min(w - 22, pos.x)),
-    y: Math.max(28, Math.min(h - 22, pos.y)),
+    x: Math.max(24, Math.min(w - 24, pos.x)),
+    y: Math.max(36, Math.min(h - 24, pos.y)),
   };
 }
 
-function computeViewport(points, w, h) {
+function computeViewport(points, w, h, pad) {
   let minX = Infinity;
   let maxX = -Infinity;
   let minY = Infinity;
@@ -200,21 +201,14 @@ function computeViewport(points, w, h) {
     if (p.y < minY) minY = p.y;
     if (p.y > maxY) maxY = p.y;
   }
-  const spanX = Math.max(maxX - minX, 0.5);
-  const spanY = Math.max(maxY - minY, 0.5);
-  const padX = spanX * 0.2;
-  const padY = spanY * 0.2;
-  const scaleX = (w - 40) / (spanX + padX * 2);
-  const scaleY = (h - 40) / (spanY + padY * 2);
-  const scale = Math.min(scaleX, scaleY);
-  const cxWorld = (minX + maxX) / 2;
-  const cyWorld = (minY + maxY) / 2;
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
   return {
     w,
     h,
     toScreen: (p) => ({
-      x: w / 2 + (p.x - cxWorld) * scale,
-      y: h / 2 - (p.y - cyWorld) * scale,
+      x: spanX > 0 ? pad + ((p.x - minX) / spanX) * (w - 2 * pad) : w / 2,
+      y: spanY > 0 ? h - pad - ((p.y - minY) / spanY) * (h - 2 * pad) : h / 2,
     }),
   };
 }
@@ -296,21 +290,21 @@ export function createOpinionMapController(options) {
 
   function buildYouMarker() {
     const g = svgEl("g", { class: "you-marker hidden", "aria-hidden": "true" });
-    const pulse = svgEl("circle", { cx: "0", cy: "0", r: "13", class: "you-pulse" });
-    const dot = svgEl("circle", { cx: "0", cy: "0", r: "6.2", class: "you-dot" });
+    const pulse = svgEl("circle", { cx: "0", cy: "0", r: "14", class: "you-pulse" });
+    const dot = svgEl("circle", { cx: "0", cy: "0", r: "6.5", class: "you-dot" });
     const labelText = t("r.you");
-    const pillW = Math.max(26, labelText.length * 7.5 + 12);
+    const pillW = Math.max(30, labelText.length * 9 + 18);
     const labelBg = svgEl("rect", {
       x: (-pillW / 2).toFixed(1),
-      y: "-25",
+      y: "-32",
       width: pillW.toFixed(1),
-      height: "15",
-      rx: "7.5",
+      height: "21",
+      rx: "10.5",
       class: "you-label-bg",
     });
     const text = svgEl("text", {
       x: "0",
-      y: "-14",
+      y: "-17.5",
       "text-anchor": "middle",
       class: "you-label-text",
     });
@@ -474,9 +468,7 @@ export function createOpinionMapController(options) {
         ...agrees.map((c) => ({ ...c, cls: "agree", label: t("r.mostlyAgree") })),
         ...disagrees.map((c) => ({ ...c, cls: "disagree", label: t("r.mostlyDisagree") })),
       ].slice(0, 5);
-      if (entries.length === 0) {
-        bodyNodes.push(el("p", { class: "muted", text: t("r.consensusEmpty") }));
-      } else {
+      if (entries.length > 0) {
         const list = el("div", { class: "inspector-points-list" });
         for (const entry of entries) {
           const st = stmtMap.get(entry.sid);
@@ -494,6 +486,31 @@ export function createOpinionMapController(options) {
           );
         }
         bodyNodes.push(list);
+      } else {
+        const bridges = Array.isArray(mathResult?.bridging?.statements)
+          ? mathResult.bridging.statements.filter((s) => s.score > 0).slice(0, 4)
+          : [];
+        if (bridges.length > 0) {
+          const list = el("div", { class: "inspector-points-list" });
+          for (const b of bridges) {
+            const st = stmtMap.get(b.sid);
+            const score = (b.score >= 0 ? "+" : "") + b.score.toFixed(2);
+            list.append(
+              el("div", { class: "inspector-point-item" }, [
+                el("div", { class: "inspector-stmt-line" }, [
+                  el("span", { dir: "auto", text: st ? st.text : `#${b.sid}` }),
+                ]),
+                el("div", { class: "statement-meta-row" }, [
+                  el("span", { class: "tag agree", text: t("r.bridgingScore", { score }) }),
+                  onCitationClick ? makeCitationChip(b.sid) : null,
+                ]),
+              ]),
+            );
+          }
+          bodyNodes.push(list);
+        } else {
+          bodyNodes.push(el("p", { class: "muted", text: t("r.consensusEmpty") }));
+        }
       }
     }
 
@@ -627,9 +644,9 @@ export function createOpinionMapController(options) {
       return;
     }
 
-    const w = MAP_WIDTH;
-    const h = MAP_HEIGHT;
-    viewport = computeViewport(mathResult.points, w, h);
+    const w = W;
+    const h = H;
+    viewport = computeViewport(mathResult.points, w, h, MAP_PAD);
     const useCanvas = mathResult.points.length > CANVAS_THRESHOLD;
 
     const svg = svgEl("svg", {
@@ -639,6 +656,17 @@ export function createOpinionMapController(options) {
       "aria-label": t("r.mapTitle"),
     });
     svgNode = svg;
+
+    const title = svgEl("title", {});
+    title.textContent = t("r.mapTitle");
+    svg.append(title);
+
+    // 柔和色雲濾鏡與十字基準線
+    const defs = svgEl("defs", {});
+    const blur = svgEl("filter", { id: "hull-blur", x: "-30%", y: "-30%", width: "160%", height: "160%" });
+    blur.append(svgEl("feGaussianBlur", { stdDeviation: 12 }));
+    defs.append(blur);
+    svg.append(defs);
 
     // Layer 0: clickable backdrop -> click outside any cluster shows Uncommon Ground
     const backdrop = svgEl("rect", {
@@ -652,10 +680,17 @@ export function createOpinionMapController(options) {
     backdrop.addEventListener("click", () => selectGroup(null));
     svg.append(backdrop);
 
-    // Layer 1: clickable cluster contours
+    const axisColor = "color-mix(in srgb, currentColor 8%, transparent)";
+    svg.append(svgEl("line", { x1: w / 2, y1: 16, x2: w / 2, y2: h - 16, stroke: axisColor, "stroke-width": 1, class: "map-axis" }));
+    svg.append(svgEl("line", { x1: 16, y1: h / 2, x2: w - 16, y2: h / 2, stroke: axisColor, "stroke-width": 1, class: "map-axis" }));
+
+    // Layer 1: clickable cluster soft clouds
     const groups = Array.isArray(mathResult.groups) ? mathResult.groups : [];
+    const groupScreenPts = new Map();
     for (const g of groups) {
       const gPoints = mathResult.points.filter((p) => p.group === g.id).map(viewport.toScreen);
+      groupScreenPts.set(g.id, gPoints);
+      if (groups.length < 2 && (mathResult.k ?? groups.length) < 2) continue;
       const color = groupColor(g.id);
       const clusterGroup = svgEl("g", {
         class: "map-cluster",
@@ -665,18 +700,25 @@ export function createOpinionMapController(options) {
         "aria-pressed": String(selectedGroupId === g.id),
         "aria-label": t("r.groupLabel", { label: g.label, size: formatNumber(g.size, lang) }),
       });
-      const d = hullPath(gPoints, 18);
+      const d = hullPath(gPoints, 26);
       if (d) {
-        const path = svgEl("path", { d, fill: color, stroke: color, class: "cluster-hull" });
+        const path = svgEl("path", {
+          d,
+          fill: color,
+          stroke: color,
+          filter: "url(#hull-blur)",
+          class: "cluster-hull",
+        });
         clusterGroup.append(path);
       } else if (Array.isArray(g.center)) {
         const c = viewport.toScreen({ x: g.center[0], y: g.center[1] });
         const halo = svgEl("circle", {
           cx: c.x.toFixed(1),
           cy: c.y.toFixed(1),
-          r: "28",
+          r: "34",
           fill: color,
           stroke: color,
+          filter: "url(#hull-blur)",
           class: "cluster-hull",
         });
         clusterGroup.append(halo);
@@ -707,50 +749,72 @@ export function createOpinionMapController(options) {
         const circle = svgEl("circle", {
           cx: pt.x.toFixed(1),
           cy: pt.y.toFixed(1),
-          r: "4.8",
+          r: "5.5",
           fill: color,
-          "fill-opacity": "0.88",
+          "fill-opacity": "0.85",
           stroke: "var(--surface)",
-          "stroke-width": "1.2",
+          "stroke-width": "1.4",
           class: "dot",
         });
-        circle.style.animationDelay = `${Math.min(idx * 12, 400)}ms`;
+        circle.style.animationDelay = `${Math.min(idx * 8, 600)}ms`;
         svg.append(circle);
       }
     }
 
-    // Layer 3: clickable cluster badges
-    for (const g of groups) {
-      const center = viewport.toScreen({ x: g.center[0], y: g.center[1] });
-      const color = groupColor(g.id);
-      const badgeGroup = svgEl("g", {
-        class: "map-cluster-badge",
-        "data-group-id": String(g.id),
-      });
-      const labelCircle = svgEl("circle", {
-        cx: center.x.toFixed(1),
-        cy: center.y.toFixed(1),
-        r: "13",
-        fill: color,
-        stroke: "var(--surface)",
-        "stroke-width": "2",
-      });
-      const textColor = accessibleTextColor(color);
-      const labelText = svgEl("text", {
-        x: center.x.toFixed(1),
-        y: (center.y + 4.5).toFixed(1),
-        "text-anchor": "middle",
-        fill: textColor,
-        "font-size": "11",
-        "font-weight": "700",
-      });
-      labelText.textContent = g.label;
-      badgeGroup.append(labelCircle, labelText);
-      badgeGroup.addEventListener("click", (event) => {
-        event.stopPropagation();
-        selectGroup(selectedGroupId === g.id ? null : g.id);
-      });
-      svg.append(badgeGroup);
+    // Layer 3: clickable translucent chip badges (non-occluding over data dots)
+    if (groups.length >= 2 || (mathResult.k ?? 0) >= 2) {
+      for (const g of groups) {
+        const gPoints = groupScreenPts.get(g.id) || [];
+        let centerX = w / 2;
+        let topY = h / 2;
+        if (gPoints.length > 0) {
+          let sumX = 0;
+          topY = Infinity;
+          for (let i = 0; i < gPoints.length; i++) {
+            sumX += gPoints[i].x;
+            if (gPoints[i].y < topY) topY = gPoints[i].y;
+          }
+          centerX = sumX / gPoints.length;
+        } else if (Array.isArray(g.center)) {
+          const c = viewport.toScreen({ x: g.center[0], y: g.center[1] });
+          centerX = c.x;
+          topY = c.y;
+        }
+        const color = groupColor(g.id);
+        const label = t("r.groupChip", { label: g.label, size: formatNumber(g.size, lang) });
+        const chipWidth = Math.max(82, label.length * 8.2 + 26);
+        const chipX = Math.max(chipWidth / 2 + 8, Math.min(w - chipWidth / 2 - 8, centerX));
+        const chipY = Math.max(topY - 46, 8);
+        const badgeGroup = svgEl("g", {
+          class: "map-cluster-badge",
+          "data-group-id": String(g.id),
+        });
+        const labelRect = svgEl("rect", {
+          x: (chipX - chipWidth / 2).toFixed(1),
+          y: chipY.toFixed(1),
+          width: chipWidth.toFixed(1),
+          height: "26",
+          rx: "13",
+          fill: color,
+          stroke: color,
+          class: "cluster-chip-bg",
+        });
+        const labelText = svgEl("text", {
+          x: chipX.toFixed(1),
+          y: (chipY + 17.5).toFixed(1),
+          "text-anchor": "middle",
+          "font-size": "12.5",
+          "font-weight": "700",
+          fill: color,
+        });
+        labelText.textContent = label;
+        badgeGroup.append(labelRect, labelText);
+        badgeGroup.addEventListener("click", (event) => {
+          event.stopPropagation();
+          selectGroup(selectedGroupId === g.id ? null : g.id);
+        });
+        svg.append(badgeGroup);
+      }
     }
 
     // Layer 4: smooth "You" marker

@@ -358,6 +358,8 @@ async function refresh() {
   document.getElementById("participate-url").textContent = participateUrl;
   document.getElementById("report-url").textContent = `${origin}/r/${convId}`;
   document.getElementById("admin-url").textContent = `${origin}/a/${convId}#token=${token}`;
+  const mcpUrlEl = document.getElementById("mcp-url");
+  if (mcpUrlEl) mcpUrlEl.textContent = `${origin}/mcp`;
   renderShareQr(participateUrl);
 
   document.getElementById("setting-status").checked = settings.status === "open";

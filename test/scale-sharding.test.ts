@@ -252,7 +252,7 @@ describe("Sharding, zero-coordinator hot votes, idempotent alarms, & SQLITE_TOOB
 
     const metaRow = (convStub as any).sql().exec(`SELECT value FROM meta WHERE key = 'mathCache'`).one();
     const savedCache = JSON.parse(metaRow.value);
-    expect(savedCache.schemaVersion).toBe(4);
+    expect(savedCache.schemaVersion).toBe(5);
     expect(savedCache.pidPoints).toBeUndefined();
     expect(savedCache.publicResult.nVotes).toBe(40);
     expect(savedCache.publicResult.nParticipantsTotal).toBe(10);
@@ -342,7 +342,7 @@ describe("Sharding, zero-coordinator hot votes, idempotent alarms, & SQLITE_TOOB
     (convStub as any).setMeta(
       "mathCache",
       JSON.stringify({
-        schemaVersion: 4,
+        schemaVersion: 5,
         revision: (convStub as any).revision(),
         publicResult: {
           computedAt: Date.now(),

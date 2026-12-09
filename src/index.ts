@@ -19,7 +19,15 @@ import {
 } from "./cache";
 import { formatVotesCsvRows, POLIS_VOTES_HEADER } from "./export";
 import { createPocketPolisMcpServer, isGlobalMcpAdmin } from "./mcp";
-import { createConversationFromInput, enqueueTranslationJobs, randomId, sha256Hex } from "./service";
+import {
+  createConversationFromInput,
+  directoryCacheKeySuffix,
+  enqueueTranslationJobs,
+  listPublicConversations,
+  parseDirectoryQuery,
+  randomId,
+  sha256Hex,
+} from "./service";
 import { shardIndexForPid, voteShardName } from "./vote-shard";
 
 export { Conversation } from "./conversation";
@@ -148,35 +156,6 @@ export default {
 
 // ---- Workers Cache Wrapper ----
 
-function buildPublicCacheRequest(url: URL): Request {
-  if (/^\/api\/conversations\/[a-z0-9]{10}(\/statements-public)?$/.test(url.pathname)) {
-    const lang = canonicalizeLocale(url.searchParams.get("lang"));
-    const target = lang
-      ? `${url.origin}${url.pathname}?lang=${encodeURIComponent(lang)}`
-      : `${url.origin}${url.pathname}`;
-    return new Request(target, { method: "GET" });
-  }
-  if (/^\/api\/conversations\/[a-z0-9]{10}\/synthesis\/translate$/.test(url.pathname)) {
-    const lang = canonicalizeLocale(url.searchParams.get("lang")) ?? "";
-    const rev = url.searchParams.get("rev") ?? "";
-    const revPart = /^\d+$/.test(rev) ? `&rev=${rev}` : "";
-    return new Request(
-      `${url.origin}${url.pathname}?lang=${encodeURIComponent(lang)}${revPart}`,
-      { method: "GET" },
-    );
-  }
-  if (/^\/api\/conversations\/[a-z0-9]{10}\/translate$/.test(url.pathname)) {
-    const sid = url.searchParams.get("sid") ?? "";
-    const lang = canonicalizeLocale(url.searchParams.get("lang")) ?? "";
-    return new Request(
-      `${url.origin}${url.pathname}?sid=${encodeURIComponent(sid)}&lang=${encodeURIComponent(lang)}`,
-      { method: "GET" },
-    );
-  }
-  // 正則化快取鍵值：其餘公開路徑（如 /synthesis、/results、頁面）均不依賴 query 參數，移除全部查詢字串
-  return new Request(url.origin + url.pathname, { method: "GET" });
-}
-
 async function handleFetchWithCache(
   request: Request,
   env: Env,
@@ -196,11 +175,14 @@ async function handleFetchWithCache(
   const reqCc = (request.headers.get("Cache-Control") || "").toLowerCase();
   const hasBypassHeader =
     reqCc.includes("no-cache") || reqCc.includes("no-store") || reqCc.includes("max-age=0");
-  const isCacheableCandidate =
-    isGet && !hasAuth && !hasPid && !hasBypassHeader && isPublicCacheablePath(url.pathname);
+  const cacheKeyUrl =
+    isGet && !hasAuth && !hasPid && !hasBypassHeader ? publicCacheKeyUrl(url) : null;
+  const isCacheableCandidate = cacheKeyUrl !== null;
 
   const cache = typeof caches !== "undefined" && caches.default ? caches.default : null;
-  const cacheKey = buildPublicCacheRequest(url);
+
+  // 正則化快取鍵值：多數公開路徑不依賴 query 參數；議題列表與多語端點僅保留白名單參數，防止邊緣快取分裂。
+  const cacheKey = new Request(cacheKeyUrl ?? url.origin + url.pathname, { method: "GET" });
 
   if (isCacheableCandidate && cache) {
     try {
@@ -262,6 +244,7 @@ async function handleRequest(
     }
 
     if (url.pathname === "/api/conversations") {
+      if (request.method === "GET") return listConversationDirectory(url, env);
       if (request.method !== "POST") return jsonError("method not allowed", 405);
       return createConversation(request, env);
     }
@@ -296,6 +279,7 @@ const PAGE_REWRITES: [RegExp, string][] = [
   [/^\/r\/[a-z0-9]{10}$/, "/report"],
   [/^\/a\/[a-z0-9]{10}$/, "/admin"],
   [/^\/en$/, "/en"],
+  [/^\/explore$/, "/explore"],
   [/^\/guide$/, "/guide"],
   [/^\/en\/guide$/, "/guide-en"],
 ];
@@ -376,7 +360,8 @@ function withSecurityHeaders(response: Response): Response {
       "style-src 'self'",
       "img-src 'self' data:",
       "connect-src 'self'",
-      "frame-ancestors 'none'",
+      // Delib is the first-party station shell; all other framing stays blocked.
+      "frame-ancestors https://delib.mashbean.net",
       "base-uri 'none'",
       "form-action 'self'",
     ].join("; "),
@@ -420,6 +405,16 @@ async function createConversation(request: Request, env: Env): Promise<Response>
   return result.ok
     ? json(result.value, 201, { "Cache-Control": "no-store" })
     : jsonError(result.error, result.status);
+}
+
+/**
+ * 公開議題列表。只有建立者勾選「公開資料」的討論會出現，依行為準則下架者一律排除。
+ * 60 秒邊緣快取：內容本來就是每 5 分鐘才回寫一次的快照，不需要更即時。
+ */
+async function listConversationDirectory(url: URL, env: Env): Promise<Response> {
+  const query = parseDirectoryQuery(url.searchParams);
+  const page = await listPublicConversations(env, query);
+  return json(page, 200, { "Cache-Control": "public, max-age=60, s-maxage=60" });
 }
 
 // ---- per-conversation API ----
@@ -667,6 +662,13 @@ async function handleConversationApi(
     const csv = await stub.exportVotesCsv(token);
     if (csv === null) return exportUnauthorizedOrNotFound(stub);
     return csvResponse(csv, "votes.csv");
+  }
+
+  // Talk to the City 匯入格式（id,interview,comment），與其他匯出同一套 open-data／管理金鑰把關
+  if (subPath === "/export/tttc.csv" && request.method === "GET") {
+    const csv = await stub.exportTttcCsv(bearerToken(request, url));
+    if (csv === null) return exportUnauthorizedOrNotFound(stub);
+    return csvResponse(csv, "tttc.csv");
   }
 
   // ---- admin ----
@@ -1039,25 +1041,49 @@ function csvResponse(csv: string, filename: string): Response {
   });
 }
 
-function isPublicCacheablePath(pathname: string): boolean {
+/** 可快取的公開請求回傳其正規化快取鍵值網址；不可快取則回傳 null。 */
+function publicCacheKeyUrl(url: URL): string | null {
+  const pathname = url.pathname;
+  // 議題列表是唯一依賴 query 的可快取端點：只保留白名單參數，並固定順序
+  if (pathname === "/api/conversations") {
+    return `${url.origin}${pathname}?${directoryCacheKeySuffix(parseDirectoryQuery(url.searchParams))}`;
+  }
   if (
     pathname === "/" ||
     pathname === "/en" ||
+    pathname === "/explore" ||
     pathname === "/guide" ||
     pathname === "/en/guide"
   ) {
-    return true;
+    return url.origin + pathname;
   }
   if (/^\/(c|r)\/[a-z0-9]{10}$/.test(pathname)) {
-    return true;
+    return url.origin + pathname;
   }
   if (pathname === "/api/health") {
-    return true;
+    return url.origin + pathname;
   }
-  if (/^\/api\/conversations\/[a-z0-9]{10}(\/(statements-public|results|synthesis|synthesis\/translate|translate))?$/.test(pathname)) {
-    return true;
+  if (/^\/api\/conversations\/[a-z0-9]{10}(\/statements-public)?$/.test(pathname)) {
+    const lang = canonicalizeLocale(url.searchParams.get("lang"));
+    return lang
+      ? `${url.origin}${pathname}?lang=${encodeURIComponent(lang)}`
+      : `${url.origin}${pathname}`;
   }
-  return false;
+  if (/^\/api\/conversations\/[a-z0-9]{10}\/synthesis\/translate$/.test(pathname)) {
+    const lang = canonicalizeLocale(url.searchParams.get("lang")) ?? "";
+    const rev = url.searchParams.get("rev") ?? "";
+    const revPart = /^\d+$/.test(rev) ? `&rev=${rev}` : "";
+    return `${url.origin}${pathname}?lang=${encodeURIComponent(lang)}${revPart}`;
+  }
+  if (/^\/api\/conversations\/[a-z0-9]{10}\/translate$/.test(pathname)) {
+    const sid = url.searchParams.get("sid") ?? "";
+    const lang = canonicalizeLocale(url.searchParams.get("lang")) ?? "";
+    return `${url.origin}${pathname}?sid=${encodeURIComponent(sid)}&lang=${encodeURIComponent(lang)}`;
+  }
+  if (/^\/api\/conversations\/[a-z0-9]{10}\/(results|synthesis)$/.test(pathname)) {
+    return url.origin + pathname;
+  }
+  return null;
 }
 
 export const _internal = { randomId, sha256Hex, clearHotMetaCache };

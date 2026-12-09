@@ -20,15 +20,23 @@ const pkg = JSON.parse(read("package.json"));
 const readme = read("README.md");
 
 describe("wrangler.jsonc", () => {
+  it("only allows the first-party Delib station to frame participant and host pages", () => {
+    const security = read("src/index.ts").match(/function withSecurityHeaders\(response: Response\)[\s\S]*?\n}/)?.[0];
+    expect(security).toBeDefined();
+    const framePolicy = security.match(/"frame-ancestors ([^"]+)"/)?.[1];
+    expect(framePolicy).toBe("https://delib.mashbean.net");
+  });
+
   it("worker 名稱與進入點", () => {
     expect(wrangler.name).toBe("polis-serverless");
+    expect(wrangler.env.production.name).toBe("polis-serverless-production");
     expect(wrangler.main).toBe("src/index.ts");
   });
 
   it("靜態資產 binding 與 run_worker_first 路徑", () => {
     expect(wrangler.assets.directory).toBe("./public");
     expect(wrangler.assets.binding).toBe("ASSETS");
-    for (const path of ["/", "/api/*", "/mcp", "/c/*", "/r/*", "/a/*", "/en", "/en/*", "/guide"]) {
+    for (const path of ["/", "/api/*", "/mcp", "/c/*", "/r/*", "/a/*", "/en", "/en/*", "/explore", "/guide"]) {
       expect(wrangler.assets.run_worker_first).toContain(path);
     }
   });
@@ -66,28 +74,6 @@ describe("wrangler.jsonc", () => {
     const conversation = read("src/conversation.ts");
     expect(conversation).toContain("CREATE TABLE conversation_registry");
     expect(conversation).toContain("registryVersion");
-  });
-
-  it("Workers AI 與 Queues binding 頂層與 production 均存在且相容日為 2026-09-01", () => {
-    expect(wrangler.compatibility_date).toBe("2026-09-01");
-    expect(wrangler.ai).toEqual({ binding: "AI" });
-    expect(wrangler.env.production.ai).toEqual({ binding: "AI" });
-    expect(wrangler.queues.producers[0].binding).toBe("SENSEMAKING_QUEUE");
-    expect(wrangler.queues.consumers[0].queue).toBe("pocket-polis-sensemaking");
-    expect(wrangler.queues.consumers[0].max_retries).toBe(1);
-    expect(wrangler.env.production.queues.producers[0].binding).toBe("SENSEMAKING_QUEUE");
-    // 每個環境各自的 Queue：一條 Queue 只能有一個作用中 consumer，共用會被後部署者搶走
-    expect(wrangler.env.production.queues.producers[0].queue).toBe("pocket-polis-sensemaking-production");
-    expect(wrangler.env.production.queues.consumers[0].queue).toBe("pocket-polis-sensemaking-production");
-    expect(wrangler.env.production.queues.consumers[0].queue).not.toBe(wrangler.queues.consumers[0].queue);
-    expect(wrangler.env.production.queues.consumers[0].max_retries).toBe(1);
-    // audreyt/pocket-polis 部署至 polis.tw；mashbean/pocket-polis 為 polis.mashbean.net
-    // 合併後保留各自品牌，僅驗證 routes 存在且為單一 custom_domain/zone
-    expect(Array.isArray(wrangler.env.production.routes)).toBe(true);
-    expect(wrangler.env.production.routes).toHaveLength(1);
-    expect(wrangler.env.production.routes[0].pattern).toMatch(/polis\.(tw|mashbean\.net)/);
-    const prodRoute = wrangler.env.production.routes[0];
-    expect(prodRoute.custom_domain === true || typeof prodRoute.zone_name === "string").toBe(true);
   });
 
   it("Workers AI 與 Queues binding 頂層與 production 均存在且相容日為 2026-09-01", () => {
@@ -154,6 +140,7 @@ describe("MCP", () => {
       "add_seed_statement",
       "update_conversation_settings",
       "register_conversation",
+      "set_conversation_listing",
       "backfill_conversation_registry",
     ]) {
       expect(source).toContain(`"${tool}"`);
@@ -204,6 +191,36 @@ describe("品牌與公開版要求", () => {
     expect(zh).not.toContain("deploy.workers.cloudflare.com/button");
   });
 
+  it("公開議題列表：入口、來源揭露與下架依據齊備", () => {
+    const zh = read("public/index.html");
+    const en = read("public/en.html");
+    // 兩個語系的首頁都要有進得去的入口
+    expect(zh).toContain('href="/explore"');
+    expect(en).toContain('href="/explore?lang=en"');
+    // 勾選公開資料就會被列出，這件事必須寫在核取方塊本身
+    expect(zh).toMatch(/id="open-data"[^]*?大家的議題/);
+    expect(en).toMatch(/id="open-data"[^]*?Community topics/);
+
+    const explore = read("public/explore.html");
+    expect(explore).toContain('data-i18n="x.disclaimerTitle"');
+    expect(explore).toContain("CODE_OF_CONDUCT.md");
+
+    // 揭露文案：非站方建立，且違規會被下架
+    expect(STRINGS["x.disclaimerTitle"][0]).toContain("站方");
+    expect(STRINGS["x.disclaimerTitle"][1]).toContain("site operator");
+    for (const langIndex of [0, 1]) {
+      expect(STRINGS["x.disclaimer"][langIndex]).toMatch(/背書|endorsed/);
+      expect(STRINGS["x.disclaimer"][langIndex]).toMatch(/下架|taken down/);
+    }
+
+    // 只列出 openData 且未下架者；扇出查詢會燒穿免費額度，公開列表讀 registry 快照
+    const service = read("src/service.ts");
+    expect(service).toContain("includePrivate: false");
+    expect(service).toContain("includeDelisted: false");
+    expect(read("src/conversation.ts")).toContain("delisted");
+    expect(read("CODE_OF_CONDUCT.md")).toContain("/explore");
+  });
+
   it("行為準則存在且含下架規範", () => {
     const coc = read("CODE_OF_CONDUCT.md");
     expect(coc).toContain("mashbean");
@@ -215,6 +232,74 @@ describe("品牌與公開版要求", () => {
     expect(zh).toContain("Pocket Polis");
     expect(zh).toContain("口袋審議");
     expect(zh).toContain("A pocket tool for deliberation, anytime");
+  });
+
+  it("發起頁以一句話揭露預設，進階審核與資料設定按需展開", () => {
+    for (const page of ["public/index.html", "public/en.html"]) {
+      const html = read(page);
+      expect(html).toContain('class="plain-box form-advanced"');
+      expect(html).toContain('id="auto-approve" checked');
+      expect(html).toContain('id="allow-submissions" checked');
+      expect(html).toContain('id="open-data"');
+    }
+    expect(read("public/index.html")).toContain("預設：參與者可新增意見並立即公開；匿名資料不開放下載。");
+    expect(read("public/en.html")).toContain("Default: participants can add statements and publish them immediately; anonymized data stays private.");
+  });
+
+  it("中英文常見問題提供 MCP 的零設定邊界、連線指令與權限說明", () => {
+    const zh = read("public/index.html");
+    const en = read("public/en.html");
+    for (const html of [zh, en]) {
+      expect(html).toContain("codex mcp add pocket-polis --url https://polis.tw/mcp");
+      expect(html).toContain("claude mcp add --transport http pocket-polis https://polis.tw/mcp");
+      expect(html).toContain("docs/mcp.md");
+    }
+    expect(zh).toContain("一般參與或主持討論不需要設定");
+    expect(zh).toContain("公開結果不需要金鑰");
+    expect(zh).toContain("Pocket Polis MCP 是什麼？要怎麼用？");
+    expect(zh.indexOf("Pocket Polis MCP 是什麼？要怎麼用？")).toBeGreaterThan(zh.indexOf("示範站有使用規範嗎？"));
+    expect(en).toContain("You do not need it to participate in or host an ordinary discussion");
+    expect(en).toContain("public results of a known conversation needs no token");
+    expect(en).toContain("What is Pocket Polis MCP, and how do I use it?");
+    expect(en.indexOf("What is Pocket Polis MCP, and how do I use it?")).toBeGreaterThan(en.indexOf("Does the demo site have rules?"));
+  });
+});
+
+describe("漸進揭露資訊架構", () => {
+  it("結果頁先呈現摘要與地圖，再按需展開深入分析、完整意見與資料工具", () => {
+    const html = read("public/report.html");
+    const positions = ["ai-section", "map-section", "deep-analysis", "all-statements-section", "export-section"]
+      .map((id) => html.indexOf(`id="${id}"`));
+    expect(positions.every((position) => position >= 0)).toBe(true);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+    expect(html).toMatch(/<details class="report-disclosure" id="deep-analysis">/);
+    expect(html).toMatch(/<details class="report-disclosure hidden" id="export-section">/);
+    expect(html).toContain('class="theme-filter-panel hidden" id="themes-section"');
+  });
+
+  it("結果頁收合摘要在桌面維持單列，只有展開後才保留內容底部間距", () => {
+    const css = read("public/style.css");
+    expect(css).toMatch(/details\.report-disclosure \{[\s\S]*?padding: 0 1\.25rem;/);
+    expect(css).toMatch(/details\.report-disclosure > summary \{[\s\S]*?padding: 0\.85rem 0 0\.85rem 1\.5rem;/);
+    expect(css).toMatch(/details\.report-disclosure > summary::before \{[\s\S]*?left: 0\.1rem;/);
+    expect(css).toMatch(/details\.report-disclosure > summary span,[\s\S]*?display: inline;/);
+    expect(css).toMatch(/details\.report-disclosure\[open\] \{\s*padding-bottom: 1\.1rem;/);
+    expect(css).toMatch(/@media \(max-width: 720px\)[\s\S]*?details\.report-disclosure > summary span,[\s\S]*?display: block;/);
+  });
+
+  it("管理頁把日常狀態與審核留在主流程，進階設定、完整清單與整合收合", () => {
+    const html = read("public/admin.html");
+    expect(html.indexOf('id="setting-status"')).toBeLessThan(html.indexOf('id="advanced-settings"'));
+    expect(html.indexOf('id="pending-heading"')).toBeLessThan(html.indexOf('id="data-integrations"'));
+    expect(html).toContain('id="mcp-url"');
+    expect(html).toContain("docs/mcp.md");
+  });
+
+  it("參與頁維持單一投票任務，不帶分析、匯出或 MCP 控制", () => {
+    const html = read("public/participate.html");
+    expect(html).not.toContain("deep-analysis");
+    expect(html).not.toContain("export-section");
+    expect(html).not.toContain("mcp-url");
   });
 });
 
@@ -497,6 +582,20 @@ describe("結果頁無障礙、樣式與 CSP 合約", () => {
     // report.js 中不應出現 el(..., { ... style: ... }) 傳入 style 屬性（因為會被 setAttribute 擋下）
     const styleAttrInEl = /el\(\s*["'][a-z0-9]+["']\s*,\s*\{[^}]*\bstyle\s*:/i.test(js);
     expect(styleAttrInEl).toBe(false);
+  });
+
+  it("意見地圖沿用寬版柔和色雲，群體卡片在地圖下方自適應排列", () => {
+    const css = read("public/style.css");
+    const js = read("public/js/opinion-map.js");
+    const reportJs = read("public/js/report.js");
+
+    expect(js).toContain("const W = 860;");
+    expect(js).toContain("const H = 520;");
+    expect(js).toContain('id: "hull-blur"');
+    expect(js).toContain('svgEl("feGaussianBlur", { stdDeviation: 12 })');
+    expect(reportJs).toContain("createOpinionMapController");
+    expect(css).toMatch(/\.map-and-groups\s*\{[^}]*display:\s*block/);
+    expect(css).toMatch(/\.group-summary #groups-container\s*\{[^}]*grid-template-columns:\s*repeat\(auto-fit/);
   });
 
   it("prefers-reduced-motion 覆寫必須位於所有 animation 宣告之後且加 !important，才能贏得同特異性層疊", () => {

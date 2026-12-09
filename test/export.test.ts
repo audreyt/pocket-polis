@@ -8,7 +8,37 @@ import {
   POLIS_COMMENTS_HEADER,
   POLIS_VOTES_HEADER,
   polisDatetime,
+  formatTttcCsv,
+  TTTC_HEADER,
 } from "../src/export";
+
+describe("Talk to the City tttc.csv", () => {
+  it("uses the tttc-light-js three-column contract and marks sources as host or pN", () => {
+    expect(TTTC_HEADER).toBe("id,interview,comment");
+    expect(formatTttcCsv([])).toBe("id,interview,comment\n");
+    const csv = formatTttcCsv([
+      { sid: 1, text: "種子意見", isSeed: true, authorId: 0 },
+      { sid: 5, text: '他說 "好"，然後走了', isSeed: false, authorId: 3 },
+    ]);
+    expect(csv).toBe('id,interview,comment\nstatement-1,host,"種子意見"\nstatement-5,p3,"他說 ""好""，然後走了"\n');
+  });
+
+  it("neutralizes spreadsheet formula triggers and strips control/bidi characters in comment cells", () => {
+    const csv = formatTttcCsv([
+      { sid: 2, text: '=HYPERLINK("https://evil.example","Click")', isSeed: false, authorId: 1 },
+      { sid: 3, text: "+1+1", isSeed: false, authorId: 2 },
+      { sid: 4, text: "-2+3", isSeed: true, authorId: 0 },
+      { sid: 6, text: "@SUM(A1:A5)\u0007\u202E", isSeed: false, authorId: 4 },
+    ]);
+    expect(csv).toBe(
+      "id,interview,comment\n" +
+        'statement-2,p1,"\'=HYPERLINK(""https://evil.example"",""Click"")"\n' +
+        'statement-3,p2,"\'+1+1"\n' +
+        'statement-4,host,"\'-2+3"\n' +
+        'statement-6,p4,"\'@SUM(A1:A5)"\n',
+    );
+  });
+});
 
 // pol.is 相容的 comments.csv（issue #1）。黃金樣本取自 issue 的偽資料，
 // 但引號規則以 pol.is 報告頁實際匯出的檔案為準：datetime 不加引號、comment-body 一律加引號。
