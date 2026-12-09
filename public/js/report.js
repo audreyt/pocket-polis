@@ -356,9 +356,9 @@ function renderAiOverview(synthesis, mathResult) {
       ]);
       container.append(card);
       renderThemes(synthesis.themes);
-      renderCommonGroundSynthesis(synthesis.commonGround);
+      renderCommonGroundSynthesis(synthesis.commonGround, synthesis);
       renderTensions(synthesis.tensions);
-      renderGroupPortraits(synthesis.groupPortraits);
+      renderGroupPortraits(synthesis.groupPortraits, synthesis);
     } else {
       clearSynthesisDom();
       setModelBadge(null);
@@ -443,9 +443,9 @@ function renderAiOverview(synthesis, mathResult) {
   container.append(card);
 
   renderThemes(synthesis.themes);
-  renderCommonGroundSynthesis(synthesis.commonGround);
+  renderCommonGroundSynthesis(synthesis.commonGround, synthesis);
   renderTensions(synthesis.tensions);
-  renderGroupPortraits(synthesis.groupPortraits);
+  renderGroupPortraits(synthesis.groupPortraits, synthesis);
 }
 
 function renderThemes(themes) {
@@ -513,7 +513,7 @@ function renderThemes(themes) {
   container.append(filters);
 }
 
-function renderCommonGroundSynthesis(cg) {
+function renderCommonGroundSynthesis(cg, synthesis = currentSynthesis) {
   const container = document.getElementById("common-ground-container");
   container.replaceChildren();
   if (!cg) return;
@@ -529,8 +529,20 @@ function renderCommonGroundSynthesis(cg) {
       const dir = kp.direction || "agree";
       const tagText = dir === "disagree" ? t("r.mostlyDisagree") : t("r.mostlyAgree");
       const dirTag = el("span", { class: `tag ${dir}`, text: tagText });
+      const primarySid =
+        Array.isArray(kp.citedStatementIds) && kp.citedStatementIds.length === 1
+          ? kp.citedStatementIds[0]
+          : null;
+      const primaryStmt = primarySid ? statementIndex.get(primarySid) : null;
+      const useFullPrimaryTitle =
+        Boolean(primaryStmt?.text) &&
+        (synthesis?.generationMode === "deterministic" ||
+          (Boolean(kp.title) &&
+            primaryStmt.text.length > kp.title.length &&
+            primaryStmt.text.startsWith(kp.title)));
+      const pointTitle = useFullPrimaryTitle ? primaryStmt.text : kp.title;
       const header = el("div", { class: "cg-point-header" }, [
-        el("h4", { text: kp.title }),
+        el("h4", { dir: "auto", text: pointTitle }),
         dirTag,
       ]);
       const item = el("div", { class: "cg-point-item" }, [
@@ -729,7 +741,7 @@ function renderTensionCitations(tn) {
   ]);
 }
 
-function renderGroupPortraits(portraits) {
+function renderGroupPortraits(portraits, synthesis = currentSynthesis) {
   const container = document.getElementById("group-portraits-container");
   container.replaceChildren();
 
@@ -754,13 +766,21 @@ function renderGroupPortraits(portraits) {
     if (p.keyStances && p.keyStances.length > 0) {
       const stancesList = el("div", { class: "portrait-stances" });
       for (const st of p.keyStances) {
+        const stmt = statementIndex.get(st.sid);
+        const useFullStanceText =
+          Boolean(stmt?.text) &&
+          (synthesis?.generationMode === "deterministic" ||
+            (Boolean(st.summary) &&
+              stmt.text.length > st.summary.length &&
+              stmt.text.startsWith(st.summary)));
+        const stanceSummary = useFullStanceText ? stmt.text : st.summary;
         const row = el("div", { class: "stance-item" }, [
           citationButton(st.sid),
           el("span", {
             class: `tag ${st.stance}`,
             text: st.stance === "agree" ? t("r.agreeWord") : t("r.disagreeWord"),
           }),
-          st.summary ? el("span", { class: "stance-desc", text: st.summary }) : null,
+          stanceSummary ? el("span", { class: "stance-desc", dir: "auto", text: stanceSummary }) : null,
         ]);
         stancesList.append(row);
       }
@@ -1022,6 +1042,10 @@ async function fillMissingStatementTranslations() {
       renderBridging(currentMathResult);
       renderGroups(currentMathResult);
       renderStatements(currentMathResult);
+      if (currentSynthesis && currentSynthesis.status === "ready") {
+        renderCommonGroundSynthesis(currentSynthesis.commonGround, currentSynthesis);
+        renderGroupPortraits(currentSynthesis.groupPortraits, currentSynthesis);
+      }
       if (spotlightSid !== null) {
         renderSpotlight();
       }

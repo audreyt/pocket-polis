@@ -316,15 +316,15 @@ describe("Sharding, zero-coordinator hot votes, idempotent alarms, & SQLITE_TOOB
     expect(legacyBody.progress).toEqual({ voted: 1, total: 4 });
     expect(legacyBody.next).toBeDefined();
 
-    // Anonymous /results carries SWR edge cache headers
+    // Anonymous /results carries browser-fresh (max-age=0) + edge-cached (s-maxage=15) headers without SWR
     const resultsRes = await worker.fetch(
       new Request(`https://example.test/api/conversations/${cid}/results`),
       h.env,
       h.execCtx,
     );
     expect(resultsRes.status).toBe(200);
-    expect(resultsRes.headers.get("Cache-Control")).toContain("stale-while-revalidate=60");
-    expect(resultsRes.headers.get("Cache-Control")).toContain("s-maxage=15");
+    expect(resultsRes.headers.get("Cache-Control")).toBe("public, max-age=0, s-maxage=15");
+    expect(resultsRes.headers.get("Cache-Control")).not.toContain("stale-while-revalidate");
   });
 
   it("projects single participant for ?pid= from VoteShard via PcaModel without storing pidPoints", async () => {

@@ -1172,7 +1172,7 @@ async function handleConversationApi(
     if (!info) return jsonError("conversation not found", 404);
     const turnstileSiteKey = asEdgeEnv(env).TURNSTILE_SITE_KEY?.trim() || null;
     return json({ ...info, turnstileSiteKey }, 200, {
-      "Cache-Control": "public, max-age=10, s-maxage=10, stale-while-revalidate=60",
+      "Cache-Control": "public, max-age=0, s-maxage=10",
     });
   }
 
@@ -1263,7 +1263,7 @@ async function handleConversationApi(
     const data = await stub.publicStatements(requestedLang);
     if (!data) return jsonError("conversation not found", 404);
     return json(data, 200, {
-      "Cache-Control": "public, max-age=30, s-maxage=30, stale-while-revalidate=60",
+      "Cache-Control": "public, max-age=0, s-maxage=30",
     });
   }
 
@@ -1325,10 +1325,10 @@ async function handleConversationApi(
     const results = await stub.getResults(pid, now);
     if (!results) return jsonError("not found", 404);
 
-    // 有 pid（個人化坐標）一律 no-store；匿名統計則給予 15s + SWR 60s 邊緣快取
+    // 有 pid（個人化坐標）一律 no-store；匿名統計瀏覽器不快取（max-age=0），由邊緣快取吸收 15s
     const cacheControl = pid
       ? "no-store, no-cache, must-revalidate"
-      : "public, max-age=15, s-maxage=15, stale-while-revalidate=60";
+      : "public, max-age=0, s-maxage=15";
     return json(results, 200, { "Cache-Control": cacheControl });
   }
 
@@ -1351,12 +1351,12 @@ async function handleConversationApi(
       }
       const isRefreshing = "refreshPending" in response && response.refreshPending === true;
       cacheControl = isRefreshing
-        ? "public, max-age=3, s-maxage=3"
-        : "public, max-age=300, s-maxage=300";
+        ? "public, max-age=0, s-maxage=3"
+        : "public, max-age=0, s-maxage=300";
     } else if (response.status === "pending") {
-      cacheControl = "public, max-age=3, s-maxage=3";
+      cacheControl = "public, max-age=0, s-maxage=3";
     } else if (response.status === "insufficient") {
-      cacheControl = "public, max-age=60, s-maxage=60";
+      cacheControl = "public, max-age=0, s-maxage=60";
     }
 
     return json(response, 200, { "Cache-Control": cacheControl });

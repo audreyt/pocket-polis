@@ -522,8 +522,16 @@ export function createOpinionMapController(options) {
           ? kp.citedStatementIds[0]
           : null;
         const primaryStmt = primarySid ? stmtMap.get(primarySid) : null;
+        const useFullPrimaryTitle =
+          kp.citedStatementIds?.length === 1 &&
+          Boolean(primaryStmt?.text) &&
+          (synthesis?.generationMode === "deterministic" ||
+            (Boolean(kp.title) &&
+              primaryStmt.text.length > kp.title.length &&
+              primaryStmt.text.startsWith(kp.title)));
+        const pointTitle = useFullPrimaryTitle ? primaryStmt.text : kp.title;
         const bodyDesc =
-          isPresent && kp.citedStatementIds?.length === 1 && primaryStmt?.text
+          isPresent && kp.citedStatementIds?.length === 1 && primaryStmt?.text && !useFullPrimaryTitle
             ? primaryStmt.text
             : kp.description;
         const cites =
@@ -537,7 +545,7 @@ export function createOpinionMapController(options) {
               : null;
         const item = el("div", { class: "inspector-point-item" }, [
           el("div", { class: "cg-point-header" }, [
-            el("strong", { text: kp.title }),
+            el("strong", { dir: "auto", text: pointTitle }),
             el("span", { class: `tag ${dir}`, text: tagText }),
           ]),
           bodyDesc ? el("p", { class: "muted", dir: "auto", text: bodyDesc }) : null,

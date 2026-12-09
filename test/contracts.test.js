@@ -863,5 +863,17 @@ describe("即時互動意見地圖與本地投影（#live-map-section / opinion-
     // 翻譯改用 low reasoning 加速延遲，審議綜整保留 max 品質
     expect(wrangler.env.production.vars.TRANSLATION_REASONING_EFFORT).toBe("low");
     expect(wrangler.env.production.vars.SENSEMAKING_REASONING_EFFORT).toBe("max");
+
+    // 參與頁強制刷新傳遞 cache: "no-store" 至即時地圖 /results 與 /synthesis
+    expect(participateJs).toContain("refreshLiveMap({ force: options.force })");
+    expect(participateJs).toMatch(/function refreshLiveMap\(options = \{\}\)[\s\S]*?cache:\s*"no-store"/);
+
+    // 罕見共識卡片癒合舊快取之 50 字截斷標題（deterministic 或前綴截斷改顯示完整陳述）
+    const opinionMapJs = read("public/js/opinion-map.js");
+    expect(opinionMapJs).toContain('synthesis?.generationMode === "deterministic"');
+    expect(opinionMapJs).toContain("primaryStmt.text.startsWith(kp.title)");
+    expect(opinionMapJs).not.toContain("innerHTML");
+    expect(reportJs).toContain('synthesis?.generationMode === "deterministic"');
+    expect(reportJs).toContain("primaryStmt.text.startsWith(kp.title)");
   });
 });

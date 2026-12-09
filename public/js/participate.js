@@ -690,12 +690,13 @@ async function fillLiveMapStatementTranslations(result) {
   );
 }
 
-async function refreshLiveMap() {
+async function refreshLiveMap(options = {}) {
   if (!convId || !liveMapSection) return;
   lastLiveMapFetchAt = Date.now();
+  const fetchOptions = { retries: 1, ...(options.force ? { cache: "no-store" } : {}) };
   const [resultsRes, synthesisRes] = await Promise.allSettled([
-    api(`/api/conversations/${convId}/results`, { retries: 1 }),
-    api(`/api/conversations/${convId}/synthesis?lang=${encodeURIComponent(lang)}`, { retries: 1 }),
+    api(`/api/conversations/${convId}/results`, fetchOptions),
+    api(`/api/conversations/${convId}/synthesis?lang=${encodeURIComponent(lang)}`, fetchOptions),
   ]);
   if (resultsRes.status === "fulfilled" && resultsRes.value?.result) {
     const { result, you: serverYou } = resultsRes.value;
@@ -782,7 +783,7 @@ async function refreshStatements(options = {}) {
     showNext(pickNextStatement(), progress);
   }
   liveMap.updateYou(localVotes);
-  refreshLiveMap().catch(() => {});
+  refreshLiveMap({ force: options.force }).catch(() => {});
   return data;
 }
 

@@ -1546,10 +1546,10 @@ describe("Workers Cache 策略與標頭排除矩陣", () => {
 
     const ctx = { waitUntil: (p: Promise<unknown>) => p } as any;
 
-    // 1. 公開 Info -> 觸發快取 match & put
+    // 1. 公開 Info -> 觸發快取 match & put（瀏覽器 max-age=0，邊緣 s-maxage=10）
     const infoReq = new Request("https://example.com/api/conversations/testconv01");
     const infoRes = await worker.fetch(infoReq, envMock, ctx);
-    expect(infoRes.headers.get("Cache-Control")).toContain("max-age=10");
+    expect(infoRes.headers.get("Cache-Control")).toBe("public, max-age=0, s-maxage=10");
     expect(cacheMatchSpy).toHaveBeenCalled();
     expect(cachePutSpy).toHaveBeenCalled();
 
@@ -1559,7 +1559,7 @@ describe("Workers Cache 策略與標頭排除矩陣", () => {
     // 2. /synthesis 帶有任意 query 參數 (例如 ?lang=en&ref=share) -> 快取 key 移除所有 query
     const synthReq = new Request("https://example.com/api/conversations/testconv01/synthesis?lang=en&ref=share");
     const synthRes = await worker.fetch(synthReq, envMock, ctx);
-    expect(synthRes.headers.get("Cache-Control")).toContain("max-age=300");
+    expect(synthRes.headers.get("Cache-Control")).toBe("public, max-age=0, s-maxage=300");
 
     const matchedReq = cacheMatchSpy.mock.calls[0][0] as Request;
     expect(matchedReq.url).toBe("https://example.com/api/conversations/testconv01/synthesis");
@@ -1779,5 +1779,66 @@ describe("Workers Cache 策略與標頭排除矩陣", () => {
       "https://example.com/api/conversations/testconv01/translate?sid=1&lang=es",
     );
     expect(stubMock.translateStatement).toHaveBeenCalledWith(1, "es", expect.any(Number));
+  });
+
+  it("即時審議公開 JSON 端點回傳 max-age=0 + s-maxage=N（無 SWR）並仍寫入邊緣快取", async () => {
+    let synthPayload: Record<string, unknown> = { status: "ready", isStale: false, generatedAt: 1000 };
+    const stubMock = {
+      publicInfo: vi.fn().mockResolvedValue({ id: "testconv01", title: "Title" }),
+      publicStatements: vi.fn().mockResolvedValue({ statements: [] }),
+      getResults: vi.fn().mockResolvedValue({ result: { nParticipantsClustered: 5 } }),
+      checkOrStartSynthesis: vi.fn().mockImplementation(async () => ({ response: synthPayload })),
+    };
+    const envMock = {
+      CONVERSATION: { getByName: vi.fn().mockReturnValue(stubMock) },
+    } as any;
+    const ctx = { waitUntil: (p: Promise<unknown>) => p } as any;
+
+    const checks: Array<{ path: string; expected: string; setup?: () => void }> = [
+      { path: "/api/conversations/testconv01", expected: "public, max-age=0, s-maxage=10" },
+      { path: "/api/conversations/testconv01/statements-public", expected: "public, max-age=0, s-maxage=30" },
+      { path: "/api/conversations/testconv01/results", expected: "public, max-age=0, s-maxage=15" },
+      {
+        path: "/api/conversations/testconv01/synthesis",
+        expected: "public, max-age=0, s-maxage=300",
+        setup: () => {
+          synthPayload = { status: "ready", isStale: false, generatedAt: 1000 };
+        },
+      },
+      {
+        path: "/api/conversations/testconv01/synthesis",
+        expected: "public, max-age=0, s-maxage=3",
+        setup: () => {
+          synthPayload = { status: "ready", isStale: true, refreshPending: true, generatedAt: 1000 };
+        },
+      },
+      {
+        path: "/api/conversations/testconv01/synthesis",
+        expected: "public, max-age=0, s-maxage=3",
+        setup: () => {
+          synthPayload = { status: "pending" };
+        },
+      },
+      {
+        path: "/api/conversations/testconv01/synthesis",
+        expected: "public, max-age=0, s-maxage=60",
+        setup: () => {
+          synthPayload = { status: "insufficient", reason: "Not enough votes" };
+        },
+      },
+    ];
+
+    for (const c of checks) {
+      c.setup?.();
+      cacheMatchSpy.mockClear();
+      cachePutSpy.mockClear();
+      const res = await worker.fetch(new Request(`https://example.com${c.path}`), envMock, ctx);
+      expect(res.status).toBe(200);
+      const cc = res.headers.get("Cache-Control");
+      expect(cc).toBe(c.expected);
+      expect(cc).not.toContain("stale-while-revalidate");
+      expect(cacheMatchSpy).toHaveBeenCalledTimes(1);
+      expect(cachePutSpy).toHaveBeenCalledTimes(1);
+    }
   });
 });

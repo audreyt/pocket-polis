@@ -1020,6 +1020,80 @@ describe("generateSensemaking 多階段生成與嚴格引用驗證", () => {
     const covered = new Set(res.themes.flatMap((t) => t.statementIds));
     expect([...covered].sort((a, b) => a - b)).toEqual([1, 2, 3]);
   });
+
+  it("確定性綜整與備援共識點保留完整陳述全文（最高 280 字），不於 50/120 字處斷詞截斷", async () => {
+    const { mathResult } = createMockMathResult();
+    const longConsensus =
+      "The Assembly should address its recommendations directly to national governments, international treaty bodies, and frontier AI laboratories with concrete accountability milestones.";
+    const longRep =
+      "Local community deliberations on real-world AI impacts should be funded independently and reported openly before deployment in public services, schools, and municipal infrastructure.";
+    expect(longConsensus.length).toBeGreaterThan(120);
+    expect(longRep.length).toBeGreaterThan(120);
+
+    const longStatements = [
+      { sid: 1, text: longRep },
+      { sid: 2, text: "Statement two for group contrast." },
+      { sid: 3, text: "Statement three for group contrast." },
+      { sid: 4, text: "Statement four for group contrast." },
+      { sid: 5, text: longRep },
+      { sid: 9, text: longConsensus },
+    ];
+
+    // 1. 確定性路徑（AI 不可用）
+    const detRes = await generateSensemaking({
+      ai: { run: vi.fn().mockRejectedValue(new Error("429")) } as unknown as Ai,
+      reserveGlobal: async () => true,
+      lang: "en",
+      title: "Global AI Deliberation",
+      description: "Desc",
+      mathResult,
+      statements: longStatements,
+      mathRevision: 1,
+      now: 1000,
+    });
+    expect(detRes.status).toBe("ready");
+    if (detRes.status !== "ready") return;
+    expect(detRes.generationMode).toBe("deterministic");
+    expect(detRes.commonGround.keyPoints[0]!.title).toBe(longConsensus);
+    expect(detRes.groupPortraits[0]!.keyStances[0]!.summary).toBe(longRep);
+
+    // 2. AI 模式但 commonGround.keyPoints 與 groupPortraits 觸發確定性備援
+    const aiRun = vi
+      .fn()
+      .mockResolvedValueOnce({
+        response: JSON.stringify({
+          topics: [{ id: "t1", title: "Governance", description: "AI governance" }],
+        }),
+      })
+      .mockResolvedValueOnce({
+        response: JSON.stringify({
+          assignments: longStatements.map((s) => ({ sid: s.sid, primary: "t1", secondary: [] })),
+        }),
+      })
+      .mockResolvedValueOnce({
+        response: JSON.stringify({
+          overview: { summary: "Overview of deliberation.", citedStatementIds: [9] },
+          commonGround: { keyPoints: [] },
+          groupPortraits: [],
+          tensions: [],
+        }),
+      });
+    const fallbackRes = await generateSensemaking({
+      ai: { run: aiRun } as unknown as Ai,
+      reserveGlobal: async () => true,
+      lang: "en",
+      title: "Global AI Deliberation",
+      description: "Desc",
+      mathResult,
+      statements: longStatements,
+      mathRevision: 1,
+      now: 1000,
+    });
+    expect(fallbackRes.status).toBe("ready");
+    if (fallbackRes.status !== "ready") return;
+    expect(fallbackRes.commonGround.keyPoints[0]!.title).toBe(longConsensus);
+    expect(fallbackRes.groupPortraits[0]!.keyStances[0]!.summary).toBe(longRep);
+  });
 });
 
 // ---- 可報告群（k-匿名）與張力配對證據 ----

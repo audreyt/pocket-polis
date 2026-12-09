@@ -1465,7 +1465,7 @@ ${groupPortraitsPrompt}`;
       const isDisagree = consensusDisagreeSids.has(sid);
       const pct = Math.round(((isDisagree ? stat.disagrees : stat.agrees) / stat.seen) * 100);
       commonGroundPoints.push({
-        title: sanitizeText(text, 50),
+        title: sanitizeText(text, 280),
         description:
           lang === "en"
             ? `Cross-group consensus: broadly ${isDisagree ? "disagreed with" : "agreed with"} (${pct}% ${isDisagree ? "disagree" : "agree"}).`
@@ -1588,7 +1588,7 @@ ${groupPortraitsPrompt}`;
         stances.push({
           sid: rep.sid,
           stance: rep.direction === "disagree" ? "disagree" : "agree",
-          summary: text ? sanitizeText(text, 120) : "",
+          summary: text ? sanitizeText(text, 280) : "",
         });
       }
     }
@@ -1803,7 +1803,7 @@ export function buildDeterministicSynthesis(
     const isDisagree = consensusDisagreeSids.has(sid);
     const pct = Math.round(((isDisagree ? stat.disagrees : stat.agrees) / stat.seen) * 100);
     keyPoints.push({
-      title: sanitizeText(text, 50),
+      title: sanitizeText(text, 280),
       description:
         lang === "en"
           ? `Cross-group consensus: broadly ${isDisagree ? "disagreed with" : "agreed with"} (${pct}% ${isDisagree ? "disagree" : "agree"}).`
@@ -1821,7 +1821,7 @@ export function buildDeterministicSynthesis(
       .map((rep) => ({
         sid: rep.sid,
         stance: (rep.direction === "disagree" ? "disagree" : "agree") as "agree" | "disagree",
-        summary: sanitizeText(statementMap.get(rep.sid) || "", 120),
+        summary: sanitizeText(statementMap.get(rep.sid) || "", 280),
       }));
     return {
       groupId: g.id,

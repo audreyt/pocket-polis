@@ -1405,7 +1405,7 @@ function overlayTranslatedSynthesis(
       const match = pointByIdx.get(idx) ?? rawPoints[idx];
       return {
         ...kp,
-        title: pickField(match?.title, 120, kp.title),
+        title: pickField(match?.title, 400, kp.title),
         description: pickField(match?.description, 400, kp.description),
         citedStatementIds: [...kp.citedStatementIds],
       };
@@ -1436,7 +1436,7 @@ function overlayTranslatedSynthesis(
         const stMatch = stanceBySid.get(ks.sid);
         return {
           ...ks,
-          summary: pickField(stMatch?.summary, 240, ks.summary),
+          summary: pickField(stMatch?.summary, 400, ks.summary),
         };
       }),
       citedStatementIds: [...gp.citedStatementIds],
