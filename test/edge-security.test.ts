@@ -1,0 +1,1514 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("cloudflare:workers", () => ({
+  DurableObject: class MockDurableObject {
+    ctx: any;
+    env: any;
+    constructor(ctx: any, env: any) {
+      this.ctx = ctx;
+      this.env = env;
+    }
+  },
+}));
+
+import worker, { _internal } from "../src/index";
+import {
+  CANONICAL_LOCALES,
+  getHotMetaCacheEntry,
+  invalidateConversationPublicCache,
+  sanitizeStatementInput,
+  setHotMetaCacheEntry,
+} from "../src/cache";
+import { createConversationFromInput } from "../src/service";
+
+const VALID_CID = "abc1234567";
+const VALID_PID = "11111111-2222-3333-4444-555555555555";
+const OTHER_PID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+const VALID_ADMIN_TOKEN = "0123456789abcdef0123456789abcdef";
+
+function makeExecCtx(): ExecutionContext {
+  return {
+    waitUntil: (p: Promise<unknown>) => {
+      void p;
+    },
+    passThroughOnException: () => {},
+  } as unknown as ExecutionContext;
+}
+
+function makeBaseHotMeta(overrides: Record<string, unknown> = {}) {
+  return {
+    id: VALID_CID,
+    status: "open" as const,
+    allowSubmissions: true,
+    autoApprove: true,
+    aiModeration: "off" as const,
+    approvedSids: [1, 2, 3],
+    shardCount: 4,
+    dailySalt: "salt-day-1",
+    originalLang: "en",
+    admissionSecret: "conv-secret-256-bit-hex-0123456789abcdef",
+    closeGeneration: 1,
+    ...overrides,
+  };
+}
+
+describe("Edge HTTP Security Hardening", () => {
+  beforeEach(() => {
+    _internal.resetEdgeSecurityState();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  // ---- 1. M-01 / H1: Admission, Turnstile, Vote Gate & Burst Limit ----
+  describe("M-01 / H1: Admission token, Turnstile, vote gate, and burst rate limit", () => {
+    it("exposes turnstileSiteKey on GET /conversations/:id without leaking secrets", async () => {
+      const stub = {
+        publicInfo: vi.fn().mockResolvedValue({
+          id: VALID_CID,
+          title: "Topic",
+          description: "Desc",
+          status: "open",
+          allowSubmissions: true,
+          autoApprove: true,
+          openData: false,
+          altUrl: "",
+          counts: { statements: 1, participants: 0, votes: 0 },
+          createdAt: 1000,
+        }),
+      };
+      const env = {
+        CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) },
+        TURNSTILE_SITE_KEY: "0x4AAAAAAA_site_key",
+        TURNSTILE_SECRET_KEY: "0x4AAAAAAA_super_secret",
+        ADMISSION_SECRET: "global-hmac-secret",
+      } as any;
+
+      const res = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}`),
+        env,
+        makeExecCtx(),
+      );
+      expect(res.status).toBe(200);
+      const bodyText = await res.text();
+      const body = JSON.parse(bodyText);
+      expect(body.turnstileSiteKey).toBe("0x4AAAAAAA_site_key");
+      expect(bodyText).not.toContain("super_secret");
+      expect(bodyText).not.toContain("global-hmac-secret");
+      expect(body.admissionSecret).toBeUndefined();
+
+      // When TURNSTILE_SITE_KEY is absent, returns null
+      const envNoKey = { CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) } } as any;
+      const res2 = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}`),
+        envNoKey,
+        makeExecCtx(),
+      );
+      expect(((await res2.json()) as any).turnstileSiteKey).toBeNull();
+    });
+
+    it("POST /admit generates UUID if omitted, validates UUID if supplied, and delegates salted ipHash to stub.issueAdmissionToken", async () => {
+      const issueAdmissionToken = vi.fn().mockImplementation(async (pid: string, _ipHash: string | null, now: number) => ({
+        ok: true,
+        pid,
+        admissionToken: `v1.${VALID_CID}.${pid}.${Math.floor(now / 1000) + 86400}.sig`,
+        expiresAt: now + 86400_000,
+      }));
+      const stub = {
+        getHotMetadata: vi.fn().mockResolvedValue(makeBaseHotMeta()),
+        issueAdmissionToken,
+      };
+      const env = { CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) } } as any;
+
+      // Invalid UUID rejected 400
+      const badRes = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/admit`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pid: "not-a-uuid" }),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(badRes.status).toBe(400);
+
+      // Omitted pid generates valid UUID and hashes CF-Connecting-IP with dailySalt
+      const okRes = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/admit`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.42" },
+          body: JSON.stringify({}),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(okRes.status).toBe(200);
+      const data = (await okRes.json()) as any;
+      expect(data.pid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+      expect(data.turnstileRequired).toBe(false);
+      expect(issueAdmissionToken).toHaveBeenCalledTimes(1);
+      const passedIpHash = issueAdmissionToken.mock.calls[0]![1] as string;
+      expect(passedIpHash).toHaveLength(32);
+      expect(passedIpHash).not.toContain("198.51.100.42");
+    });
+
+    it("POST /admit verifies Turnstile fail-closed when TURNSTILE_SECRET_KEY is configured", async () => {
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+
+      const issueAdmissionToken = vi.fn().mockResolvedValue({
+        ok: true,
+        pid: VALID_PID,
+        admissionToken: "v1.tok",
+        expiresAt: Date.now() + 86400_000,
+      });
+      const stub = {
+        getHotMetadata: vi.fn().mockResolvedValue(makeBaseHotMeta()),
+        issueAdmissionToken,
+      };
+      const env = {
+        CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) },
+        TURNSTILE_SECRET_KEY: "ts-secret-key",
+      } as any;
+
+      // Missing turnstileToken -> 403 fail-closed
+      const missingRes = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/admit`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pid: VALID_PID }),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(missingRes.status).toBe(403);
+      expect(((await missingRes.json()) as any).code).toBe("turnstile_required");
+      expect(issueAdmissionToken).not.toHaveBeenCalled();
+
+      // Failed Turnstile siteverify -> 403 fail-closed
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: false, "error-codes": ["invalid-input-response"] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+      const failRes = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/admit`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.5" },
+          body: JSON.stringify({ pid: VALID_PID, turnstileToken: "bad-token" }),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(failRes.status).toBe(403);
+      expect(((await failRes.json()) as any).code).toBe("turnstile_failed");
+      expect(issueAdmissionToken).not.toHaveBeenCalled();
+
+      // Successful Turnstile siteverify -> 200 with turnstileRequired: true & remoteip sent
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+      const okRes = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/admit`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.5" },
+          body: JSON.stringify({ pid: VALID_PID, turnstileToken: "good-token" }),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(okRes.status).toBe(200);
+      expect(((await okRes.json()) as any).turnstileRequired).toBe(true);
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+        expect.objectContaining({
+          method: "POST",
+          body: expect.stringContaining("remoteip=203.0.113.5"),
+        }),
+      );
+      expect(issueAdmissionToken).toHaveBeenCalledWith(
+        VALID_PID,
+        expect.any(String),
+        expect.any(Number),
+        expect.objectContaining({ turnstileVerified: true }),
+      );
+    });
+
+    it("POST /votes fails closed 403 on missing/forged/wrong-pid/wrong-conv/expired admission token and accepts valid HMAC token", async () => {
+      const hotMeta = makeBaseHotMeta();
+      const stub = {
+        getHotMetadata: vi.fn().mockResolvedValue(hotMeta),
+      };
+      const shardCastVote = vi.fn().mockResolvedValue({ ok: true, sharded: true });
+      const env = {
+        CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) },
+        VOTE_SHARD: { getByName: vi.fn().mockReturnValue({ castVote: shardCastVote }) },
+        ADMISSION_SECRET: "env-secret-mix",
+      } as any;
+
+      const voteReq = (pid: string, headers: Record<string, string> = {}, extraBody: Record<string, unknown> = {}) =>
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/votes`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...headers },
+          body: JSON.stringify({ pid, sid: 1, value: 1, skipNext: true, ...extraBody }),
+        });
+
+      // 1. Missing token -> 403 admission_required with 0 DO calls
+      const rMissing = await worker.fetch(voteReq(VALID_PID), env, makeExecCtx());
+      expect(rMissing.status).toBe(403);
+      expect(await rMissing.json()).toEqual({ error: "admission required", code: "admission_required" });
+      expect(stub.getHotMetadata).not.toHaveBeenCalled();
+
+      // 2. Forged signature -> 403
+      const expSec = Math.floor(Date.now() / 1000) + 3600;
+      const forged = await _internal.signAdmissionToken(
+        VALID_CID,
+        VALID_PID,
+        expSec,
+        "wrong-secret",
+        "env-secret-mix",
+      );
+      const rForged = await worker.fetch(
+        voteReq(VALID_PID, { "X-Polis-Admission": forged }),
+        env,
+        makeExecCtx(),
+      );
+      expect(rForged.status).toBe(403);
+
+      // 3. Valid token signed for VALID_PID rejected when used by OTHER_PID -> 403
+      const validToken = await _internal.signAdmissionToken(
+        VALID_CID,
+        VALID_PID,
+        expSec,
+        hotMeta.admissionSecret,
+        "env-secret-mix",
+      );
+      const rWrongPid = await worker.fetch(
+        voteReq(OTHER_PID, { "X-Polis-Admission": validToken }),
+        env,
+        makeExecCtx(),
+      );
+      expect(rWrongPid.status).toBe(403);
+
+      // 4. Expired token -> 403
+      const expiredToken = await _internal.signAdmissionToken(
+        VALID_CID,
+        VALID_PID,
+        Math.floor(Date.now() / 1000) - 60,
+        hotMeta.admissionSecret,
+        "env-secret-mix",
+      );
+      const rExpired = await worker.fetch(
+        voteReq(VALID_PID, { "X-Polis-Admission": expiredToken }),
+        env,
+        makeExecCtx(),
+      );
+      expect(rExpired.status).toBe(403);
+
+      // 5. Valid token in X-Polis-Admission header -> 200 and passes expectedCloseGeneration to VoteShard
+      const rOkHeader = await worker.fetch(
+        voteReq(VALID_PID, { "X-Polis-Admission": validToken }),
+        env,
+        makeExecCtx(),
+      );
+      expect(rOkHeader.status).toBe(200);
+      expect(shardCastVote).toHaveBeenCalledWith(
+        expect.objectContaining({
+          pid: VALID_PID,
+          sid: 1,
+          value: 1,
+          expectedCloseGeneration: 1,
+        }),
+      );
+
+      // 6. Valid token in body.admissionToken -> 200
+      const rOkBody = await worker.fetch(
+        voteReq(VALID_PID, {}, { admissionToken: validToken }),
+        env,
+        makeExecCtx(),
+      );
+      expect(rOkBody.status).toBe(200);
+    });
+
+    it("enforces isolate per-IP vote burst rate limit on POST /votes", async () => {
+      const hotMeta = makeBaseHotMeta();
+      const stub = { getHotMetadata: vi.fn().mockResolvedValue(hotMeta) };
+      const shardCastVote = vi.fn().mockResolvedValue({ ok: true, sharded: true });
+      const env = {
+        CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) },
+        VOTE_SHARD: { getByName: vi.fn().mockReturnValue({ castVote: shardCastVote }) },
+        VOTE_BURST_LIMIT_PER_IP: "2",
+        VOTE_BURST_WINDOW_MS: "60000",
+      } as any;
+
+      const token = await _internal.signAdmissionToken(
+        VALID_CID,
+        VALID_PID,
+        Math.floor(Date.now() / 1000) + 3600,
+        hotMeta.admissionSecret,
+        "",
+      );
+      const sendVote = () =>
+        worker.fetch(
+          new Request(`https://polis.tw/api/conversations/${VALID_CID}/votes`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "CF-Connecting-IP": "198.51.100.77",
+              "X-Polis-Admission": token,
+            },
+            body: JSON.stringify({ pid: VALID_PID, sid: 1, value: 1, skipNext: true }),
+          }),
+          env,
+          makeExecCtx(),
+        );
+
+      expect((await sendVote()).status).toBe(200);
+      expect((await sendVote()).status).toBe(200);
+      const third = await sendVote();
+      expect(third.status).toBe(429);
+      expect(third.headers.get("Retry-After")).toBeTruthy();
+      expect(((await third.json()) as any).code).toBe("rate_limited");
+    });
+
+    it("fallback /admit -> /votes round-trip works when DO lacks issueAdmissionToken", async () => {
+      const hotMeta = makeBaseHotMeta({ admissionSecret: undefined });
+      const stub = { getHotMetadata: vi.fn().mockResolvedValue(hotMeta) };
+      const shardCastVote = vi.fn().mockResolvedValue({ ok: true, sharded: true });
+      const env = {
+        CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) },
+        VOTE_SHARD: { getByName: vi.fn().mockReturnValue({ castVote: shardCastVote }) },
+      } as any;
+
+      const admitRes = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/admit`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "CF-Connecting-IP": "192.0.2.10" },
+          body: JSON.stringify({ pid: VALID_PID }),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(admitRes.status).toBe(200);
+      const { admissionToken } = (await admitRes.json()) as any;
+
+      const voteRes = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/votes`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "CF-Connecting-IP": "192.0.2.10",
+            "X-Polis-Admission": admissionToken,
+          },
+          body: JSON.stringify({ pid: VALID_PID, sid: 1, value: 1, skipNext: true }),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(voteRes.status).toBe(200);
+    });
+  });
+
+  // ---- 2. M-02 / H2 + M-34 + M-58 ----
+  describe("M-02 / H2 + M-34 + M-58: Statement moderation budget, missing AI fail-closed, settingsRevision", () => {
+    it("holds pending instead of falling back to autoApprove when env.AI is missing and aiModeration !== 'off' (M-34)", async () => {
+      const submitStatement = vi.fn().mockResolvedValue({ ok: true, status: "pending", sid: 5 });
+      const stub = {
+        getHotMetadata: vi.fn().mockResolvedValue(makeBaseHotMeta({ aiModeration: "auto" })),
+        precheckStatementSubmission: vi.fn().mockResolvedValue({
+          ok: true,
+          aiModeration: "auto",
+          topic: "Topic",
+          description: "Desc",
+          originalLang: "en",
+          approvedTexts: [],
+          settingsRevision: 7,
+          slotClaimed: true,
+        }),
+        submitStatement,
+      };
+      const env = {
+        CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) },
+        // env.AI deliberately omitted!
+      } as any;
+
+      const res = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/statements`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.1" },
+          body: JSON.stringify({ pid: VALID_PID, text: "Candidate statement" }),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(res.status).toBe(200);
+      expect(submitStatement).toHaveBeenCalledTimes(1);
+      const aiDecision = submitStatement.mock.calls[0]![5];
+      const submitOpts = submitStatement.mock.calls[0]![6];
+      expect(aiDecision).toMatchObject({ decision: "pending", code: "moderation_unavailable" });
+      expect(submitOpts).toEqual({ slotClaimed: true, expectedSettingsRev: 7 });
+    });
+
+    it("fails closed to pending when NEURON_COORDINATOR is absent during AI moderation (M-02)", async () => {
+      const aiRun = vi.fn();
+      const submitStatement = vi.fn().mockResolvedValue({ ok: true, status: "pending", sid: 6 });
+      const stub = {
+        getHotMetadata: vi.fn().mockResolvedValue(makeBaseHotMeta({ aiModeration: "auto" })),
+        precheckStatementSubmission: vi.fn().mockResolvedValue({
+          ok: true,
+          aiModeration: "auto",
+          topic: "Topic",
+          description: "Desc",
+          originalLang: "en",
+          approvedTexts: [],
+          settingsRevision: 3,
+          slotClaimed: true,
+        }),
+        submitStatement,
+      };
+      const env = {
+        CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) },
+        AI: { run: aiRun },
+        // NEURON_COORDINATOR deliberately omitted!
+      } as any;
+
+      const res = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/statements`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pid: VALID_PID, text: "Candidate statement" }),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(res.status).toBe(200);
+      expect(aiRun).not.toHaveBeenCalled();
+      expect(submitStatement.mock.calls[0]![5]).toMatchObject({
+        decision: "pending",
+        code: "moderation_budget_exhausted",
+      });
+    });
+
+    it("createModerationBudget calls NeuronCoordinator.reserve with global neurons, conv:<id> scope, and per-poll ceiling (M-02)", async () => {
+      const reserve = vi.fn().mockResolvedValue(true);
+      const getByName = vi.fn().mockReturnValue({ reserve });
+      const env = {
+        NEURON_COORDINATOR: { getByName },
+        DAILY_NEURON_CEILING: "10000",
+        PER_POLL_DAILY_NEURON_CEILING: "1500",
+      } as any;
+
+      const budget = _internal.createModerationBudget(env, VALID_CID);
+      expect(await budget.reserve(42)).toBe(true);
+      expect(getByName).toHaveBeenCalledWith("app");
+      expect(reserve).toHaveBeenCalledWith(42, `conv:${VALID_CID}`, 1500);
+
+      // Fail closed on missing coordinator or invalid neuron value
+      expect(await budget.reserve(-1)).toBe(false);
+      expect(await _internal.createModerationBudget({} as any, VALID_CID).reserve(10)).toBe(false);
+    });
+  });
+
+  // ---- 3. M-03: Canonical Host Guard ----
+  describe("M-03: Canonical host guard", () => {
+    it("redirects non-canonical GET page requests 301 and rejects /api/* & /mcp with 421 when CANONICAL_HOST is set", async () => {
+      const env = {
+        CANONICAL_HOST: "polis.tw",
+        ASSETS: { fetch: vi.fn().mockResolvedValue(new Response("<html></html>", { status: 200 })) },
+      } as any;
+
+      // 1. workers.dev HTML page -> 301 to https://polis.tw/...
+      const pageRes = await worker.fetch(
+        new Request("https://polis-serverless.foo.workers.dev/c/abc1234567?lang=en"),
+        env,
+        makeExecCtx(),
+      );
+      expect(pageRes.status).toBe(301);
+      expect(pageRes.headers.get("Location")).toBe("https://polis.tw/c/abc1234567?lang=en");
+
+      // 2. workers.dev /api/* -> 421 Misdirected Request
+      const apiRes = await worker.fetch(
+        new Request("https://polis-serverless.foo.workers.dev/api/health"),
+        env,
+        makeExecCtx(),
+      );
+      expect(apiRes.status).toBe(421);
+
+      // 3. workers.dev /mcp -> 421 Misdirected Request
+      const mcpRes = await worker.fetch(
+        new Request("https://polis-serverless.foo.workers.dev/mcp", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(mcpRes.status).toBe(421);
+
+      // 4. Spoofed Host header on canonical URL -> 421
+      const spoofedHost = await worker.fetch(
+        new Request("https://polis.tw/api/health", {
+          headers: { Host: "evil.workers.dev" },
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(spoofedHost.status).toBe(421);
+
+      // 5. Canonical host -> 200
+      const okRes = await worker.fetch(
+        new Request("https://polis.tw/api/health"),
+        env,
+        makeExecCtx(),
+      );
+      expect(okRes.status).toBe(200);
+    });
+
+    it("allows any host when CANONICAL_HOST is unset", async () => {
+      const res = await worker.fetch(
+        new Request("https://dev-clone.workers.dev/api/health"),
+        {} as any,
+        makeExecCtx(),
+      );
+      expect(res.status).toBe(200);
+    });
+  });
+
+  // ---- 4. M-04 + M-65: /mcp ingress caps & host/origin/CORS hardening ----
+  describe("M-04 + M-65: /mcp body cap, batch cap, and canonical host/origin/CORS enforcement", () => {
+    it("rejects POST /mcp > 256 KiB with 413 and JSON-RPC batch > 10 with 400", async () => {
+      const env = {} as any;
+
+      // > 256 KiB streaming body (no Content-Length) -> 413
+      const bigBody = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping", params: { pad: "x".repeat(270_000) } });
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const bytes = new TextEncoder().encode(bigBody);
+          for (let i = 0; i < bytes.length; i += 16_384) {
+            controller.enqueue(bytes.slice(i, i + 16_384));
+          }
+          controller.close();
+        },
+      });
+      const bigRes = await worker.fetch(
+        new Request("https://example.test/mcp", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: stream,
+          // @ts-expect-error duplex required by Node undici for ReadableStream request body
+          duplex: "half",
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(bigRes.status).toBe(413);
+
+      // 11-item JSON-RPC batch -> 400
+      const batch11 = Array.from({ length: 11 }, (_, i) => ({
+        jsonrpc: "2.0",
+        id: i + 1,
+        method: "tools/list",
+      }));
+      const batchRes = await worker.fetch(
+        new Request("https://example.test/mcp", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(batch11),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(batchRes.status).toBe(400);
+
+      // Non-JSON Content-Type -> 415
+      const ctRes = await worker.fetch(
+        new Request("https://example.test/mcp", {
+          method: "POST",
+          headers: { "Content-Type": "text/plain" },
+          body: "{}",
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(ctRes.status).toBe(415);
+    });
+
+    it("enforces allowedOriginHostnames and disables wildcard CORS on /mcp when CANONICAL_HOST is set (M-65)", async () => {
+      const env = { CANONICAL_HOST: "polis.tw" } as any;
+      const initPayload = JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "test", version: "1.0" },
+        },
+      });
+
+      // Evil Origin -> rejected 403
+      const evilRes = await worker.fetch(
+        new Request("https://polis.tw/mcp", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json, text/event-stream",
+            Origin: "https://evil.example",
+          },
+          body: initPayload,
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(evilRes.status).toBe(403);
+      expect(evilRes.headers.get("Access-Control-Allow-Origin")).toBeNull();
+
+      // Same-origin polis.tw with canonical Host header -> succeeds without wildcard ACAO
+      const okRes = await worker.fetch(
+        new Request("https://polis.tw/mcp", {
+          method: "POST",
+          headers: {
+            Host: "polis.tw",
+            "Content-Type": "application/json",
+            Accept: "application/json, text/event-stream",
+            Origin: "https://polis.tw",
+          },
+          body: initPayload,
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(okRes.status).toBe(200);
+      expect(okRes.headers.get("Access-Control-Allow-Origin")).toBeNull();
+      expect(okRes.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    });
+
+    it("passes CF-Connecting-IP as clientIp in PocketPolisMcpAccess (M-06)", async () => {
+      const req = new Request("https://polis.tw/mcp", {
+        method: "POST",
+        headers: {
+          "CF-Connecting-IP": "198.51.100.55",
+          Authorization: "Bearer mcp-secret-1234",
+        },
+      });
+      const access = await _internal.buildMcpAccess(
+        req,
+        { MCP_ADMIN_TOKEN: "mcp-secret-1234" } as any,
+        new URL(req.url),
+      );
+      expect(access).toEqual({
+        globalAdmin: true,
+        origin: "https://polis.tw",
+        clientIp: "198.51.100.55",
+      });
+    });
+  });
+
+  // ---- 5. M-05: Creation limiter options + salted IP hash ----
+  describe("M-05: createConversationFromInput passes ipHash/trusted options to creation-limiter", () => {
+    it("forwards options to reserveCreation and hashes CF-Connecting-IP on POST /api/conversations", async () => {
+      const reserveCreation = vi.fn().mockResolvedValue({ ok: true });
+      const initConversation = vi.fn().mockResolvedValue({ ok: true });
+      const env = {
+        CONVERSATION: {
+          getByName: vi.fn((name: string) =>
+            name === "creation-limiter" ? { reserveCreation } : { initConversation },
+          ),
+        },
+      } as any;
+
+      const direct = await createConversationFromInput(
+        env,
+        { title: "Direct test" },
+        { ipHash: "abcd1234", trusted: true },
+      );
+      expect(direct.ok).toBe(true);
+      expect(reserveCreation).toHaveBeenCalledWith(expect.any(Number), {
+        ipHash: "abcd1234",
+        trusted: true,
+      });
+
+      reserveCreation.mockClear();
+      const httpRes = await worker.fetch(
+        new Request("https://polis.tw/api/conversations", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "CF-Connecting-IP": "198.51.100.9",
+          },
+          body: JSON.stringify({ title: "HTTP Poll" }),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(httpRes.status).toBe(201);
+      expect(reserveCreation).toHaveBeenCalledWith(expect.any(Number), {
+        ipHash: expect.stringMatching(/^[0-9a-f]{32}$/),
+        trusted: false,
+      });
+      expect(reserveCreation.mock.calls[0]![1].ipHash).not.toContain("198.51.100.9");
+    });
+  });
+
+  // ---- 6. M-09: Complete cache purge & shortened translation s-maxage ----
+  describe("M-09: Cache purge rev/original-lang/bulk pairs & shortened translation TTLs", () => {
+    it("purges /synthesis/translate?lang=X&rev=N, original-lang /translate, and bulk translatedPairs", async () => {
+      const deleteSpy = vi.fn().mockResolvedValue(true);
+      vi.stubGlobal("caches", { default: { delete: deleteSpy, match: vi.fn(), put: vi.fn() } });
+
+      await invalidateConversationPublicCache("https://polis.tw", VALID_CID, {
+        langs: ["zh-TW", "ja"],
+        sids: [7],
+        originalLang: "fr",
+        translatedPairs: [{ sid: 7, lang: "de" }],
+        synthesisRev: 1700000123,
+      });
+
+      const deletedUrls = deleteSpy.mock.calls.map(([req]) => (req as Request).url);
+      expect(deletedUrls).toContain(
+        `https://polis.tw/api/conversations/${VALID_CID}/synthesis/translate?lang=zh-TW&rev=1700000123`,
+      );
+      expect(deletedUrls).toContain(
+        `https://polis.tw/api/conversations/${VALID_CID}/synthesis/translate?lang=en&rev=1700000123`,
+      );
+      expect(deletedUrls).toContain(
+        `https://polis.tw/api/conversations/${VALID_CID}/translate?sid=7&lang=fr`,
+      );
+      expect(deletedUrls).toContain(
+        `https://polis.tw/api/conversations/${VALID_CID}/translate?sid=7&lang=de`,
+      );
+    });
+
+    it("uses 300s (not 86400s) Cache-Control on /translate and /synthesis/translate", async () => {
+      const stub = {
+        translateStatement: vi.fn().mockResolvedValue({
+          ok: true,
+          result: { sid: 1, lang: "ja", text: "訳", originalText: "Orig", originalLang: "en", translated: true, cached: true },
+        }),
+        translateSynthesis: vi.fn().mockResolvedValue({
+          ok: true,
+          result: { status: "ready", generatedAt: 55555, overview: { summary: "S" }, cached: true },
+        }),
+      };
+      const env = { CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) } } as any;
+
+      const tRes = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/translate?sid=1&lang=ja`),
+        env,
+        makeExecCtx(),
+      );
+      expect(tRes.headers.get("Cache-Control")).toBe("public, max-age=300, s-maxage=300");
+
+      const sRes = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/synthesis/translate?lang=ja&rev=55555`),
+        env,
+        makeExecCtx(),
+      );
+      expect(sRes.headers.get("Cache-Control")).toBe("public, max-age=300, s-maxage=300");
+    });
+  });
+
+  // ---- 7. M-10 + M-22 + C-F4: Streaming byte-capped readJson & shrunk caps ----
+  describe("M-10 + M-22 + C-F4: Streaming body cap abort, shrunk create/translations caps, and refresh input validation", () => {
+    it("aborts chunked stream immediately once maxBytes exceeded without buffering entire upload (M-22)", async () => {
+      let pulls = 0;
+      let cancelled = false;
+      const chunk = new Uint8Array(8_192).fill(65); // 8 KiB each
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulls++;
+          if (pulls <= 100) {
+            controller.enqueue(chunk);
+          } else {
+            controller.close();
+          }
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+
+      const env = { CONVERSATION: { getByName: vi.fn() } } as any;
+      const res = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/statements`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: stream,
+          // @ts-expect-error duplex required by Node undici
+          duplex: "half",
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(res.status).toBe(413);
+      expect(cancelled).toBe(true);
+      // 16 KiB limit -> aborted on the 3rd 8 KiB chunk (never pulled 100 chunks)
+      expect(pulls).toBeLessThanOrEqual(4);
+    });
+
+    it("caps POST /api/conversations at 128 KiB and POST /admin/translations at 256 KiB (M-10)", async () => {
+      const env = { CONVERSATION: { getByName: vi.fn() } } as any;
+
+      const overCreate = await worker.fetch(
+        new Request("https://polis.tw/api/conversations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: "T", description: "x".repeat(140 * 1024) }),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(overCreate.status).toBe(413);
+
+      const overTrans = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/admin/translations`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${VALID_ADMIN_TOKEN}`,
+          },
+          body: JSON.stringify({ descriptionTranslations: { en: "x".repeat(270 * 1024) } }),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(overTrans.status).toBe(413);
+    });
+
+    it("rejects invalid JSON or empty sids array on POST /admin/translations/refresh instead of falling back to full refresh (C-F4)", async () => {
+      const listSids = vi.fn().mockResolvedValue({ ok: true, sids: [1, 2] });
+      const env = {
+        CONVERSATION: { getByName: vi.fn().mockReturnValue({ listSidsForTranslationRefresh: listSids }) },
+      } as any;
+
+      // Invalid JSON -> 400 (DO never called)
+      const badJson = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/admin/translations/refresh`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${VALID_ADMIN_TOKEN}`,
+          },
+          body: "{broken",
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(badJson.status).toBe(400);
+      expect(listSids).not.toHaveBeenCalled();
+
+      // Empty sids array -> 400 (DO never called)
+      const emptySids = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/admin/translations/refresh`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${VALID_ADMIN_TOKEN}`,
+          },
+          body: JSON.stringify({ sids: [] }),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(emptySids.status).toBe(400);
+      expect(listSids).not.toHaveBeenCalled();
+
+      // Deliberately empty body -> allowed (200)
+      const okEmpty = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/admin/translations/refresh`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${VALID_ADMIN_TOKEN}` },
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(okEmpty.status).toBe(200);
+      expect(listSids).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // ---- 8. M-19 + M-26 + M-54: Directory cache/rate-limit, strict sid, negative translation cache ----
+  describe("M-19 + M-26 + M-54: Directory keys/LRU/TTL, strict sid canonicalization, negative translation cache", () => {
+    it("drops q/cursor from edge cache keys, uses isolate LRU + per-IP rate limit, and sets 15s directory TTL", async () => {
+      const matchSpy = vi.fn().mockResolvedValue(null);
+      const putSpy = vi.fn().mockResolvedValue(undefined);
+      const deleteSpy = vi.fn().mockResolvedValue(true);
+      vi.stubGlobal("caches", { default: { match: matchSpy, put: putSpy, delete: deleteSpy } });
+
+      const listRegisteredConversations = vi.fn().mockResolvedValue({
+        conversations: [],
+        total: 0,
+        nextCursor: null,
+      });
+      const bootstrapKnownConversations = vi.fn().mockResolvedValue(undefined);
+      const env = {
+        CONVERSATION: {
+          getByName: vi.fn().mockReturnValue({
+            listRegisteredConversations,
+            bootstrapKnownConversations,
+          }),
+        },
+        DIRECTORY_SEARCH_RATE_LIMIT: "2",
+      } as any;
+
+      // Canonical default browse view IS edge-cached with 15s TTL
+      const defRes = await worker.fetch(
+        new Request("https://polis.tw/api/conversations?status=open"),
+        env,
+        makeExecCtx(),
+      );
+      expect(defRes.status).toBe(200);
+      expect(defRes.headers.get("Cache-Control")).toBe("public, max-age=15, s-maxage=15");
+      expect(matchSpy).toHaveBeenCalledTimes(1);
+      expect(putSpy).toHaveBeenCalledTimes(1);
+
+      // Query with ?q= is NOT edge-cached, hits isolate LRU on repeat, and rate-limits distinct queries
+      matchSpy.mockClear();
+      putSpy.mockClear();
+      listRegisteredConversations.mockClear();
+
+      const q1 = await worker.fetch(
+        new Request("https://polis.tw/api/conversations?q=alpha", {
+          headers: { "CF-Connecting-IP": "198.51.100.3" },
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(q1.status).toBe(200);
+      expect(matchSpy).not.toHaveBeenCalled();
+      expect(putSpy).not.toHaveBeenCalled();
+      expect(listRegisteredConversations).toHaveBeenCalledTimes(1);
+
+      // Repeat ?q=alpha served from isolate LRU without hitting registry DO again
+      const q1Repeat = await worker.fetch(
+        new Request("https://polis.tw/api/conversations?q=alpha", {
+          headers: { "CF-Connecting-IP": "198.51.100.3" },
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(q1Repeat.status).toBe(200);
+      expect(listRegisteredConversations).toHaveBeenCalledTimes(1);
+
+      // Second unique query succeeds, third unique query trips per-IP rate limit (429)
+      const q2 = await worker.fetch(
+        new Request("https://polis.tw/api/conversations?q=beta", {
+          headers: { "CF-Connecting-IP": "198.51.100.3" },
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(q2.status).toBe(200);
+      const q3 = await worker.fetch(
+        new Request("https://polis.tw/api/conversations?q=gamma", {
+          headers: { "CF-Connecting-IP": "198.51.100.3" },
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(q3.status).toBe(429);
+    });
+
+    it("rejects non-canonical sid variants on /translate (03, 3.0, +3) and negatively caches failed translation misses (M-26)", async () => {
+      const matchSpy = vi.fn().mockResolvedValue(null);
+      const putSpy = vi.fn().mockResolvedValue(undefined);
+      vi.stubGlobal("caches", { default: { match: matchSpy, put: putSpy } });
+
+      const translateStatement = vi.fn().mockResolvedValue({
+        ok: true,
+        fallback: true,
+        result: { sid: 3, lang: "ja", text: "Orig", originalText: "Orig", originalLang: "en", translated: false, cached: false },
+      });
+      const env = { CONVERSATION: { getByName: vi.fn().mockReturnValue({ translateStatement }) } } as any;
+
+      for (const badSid of ["03", "3.0", "+3", "0", "-1", "1e2"]) {
+        const res = await worker.fetch(
+          new Request(`https://polis.tw/api/conversations/${VALID_CID}/translate?sid=${encodeURIComponent(badSid)}&lang=ja`),
+          env,
+          makeExecCtx(),
+        );
+        expect(res.status).toBe(400);
+      }
+      expect(matchSpy).not.toHaveBeenCalled();
+      expect(translateStatement).not.toHaveBeenCalled();
+
+      // First valid miss hits DO once; second hit within 30s served from isolate negative cache (0 extra DO calls)
+      const r1 = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/translate?sid=3&lang=ja`),
+        env,
+        makeExecCtx(),
+      );
+      expect(r1.status).toBe(200);
+      expect(translateStatement).toHaveBeenCalledTimes(1);
+
+      const r2 = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/translate?sid=3&lang=ja`),
+        env,
+        makeExecCtx(),
+      );
+      expect(r2.status).toBe(200);
+      expect(translateStatement).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // ---- 9. M-20: X-Participant-Id header & M-21: Remove ?token= ----
+  describe("M-20 & M-21: X-Participant-Id header support and ?token= query removal", () => {
+    it("accepts X-Participant-Id on GET /next and GET /results and excludes it from edge cache", async () => {
+      const matchSpy = vi.fn().mockResolvedValue(null);
+      const putSpy = vi.fn().mockResolvedValue(undefined);
+      vi.stubGlobal("caches", { default: { match: matchSpy, put: putSpy } });
+
+      const stub = {
+        nextStatement: vi.fn().mockResolvedValue({ statement: { sid: 1, text: "A" }, progress: { voted: 0, total: 1 } }),
+        getResults: vi.fn().mockResolvedValue({ result: {}, you: { x: 1, y: 0, group: 0 } }),
+      };
+      const env = { CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) } } as any;
+
+      const nextRes = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/next`, {
+          headers: { "X-Participant-Id": VALID_PID },
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(nextRes.status).toBe(200);
+      expect(stub.nextStatement).toHaveBeenCalledWith(VALID_PID, expect.any(Number));
+
+      // Header takes precedence over ?pid=
+      const resultsRes = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results?pid=${OTHER_PID}`, {
+          headers: { "X-Participant-Id": VALID_PID },
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(resultsRes.status).toBe(200);
+      expect(resultsRes.headers.get("Cache-Control")).toContain("no-store");
+      expect(stub.getResults).toHaveBeenCalledWith(VALID_PID, expect.any(Number));
+      expect(matchSpy).not.toHaveBeenCalled();
+      expect(putSpy).not.toHaveBeenCalled();
+    });
+
+    it("rejects ?token= query parameter fallback on admin and export routes (M-21)", async () => {
+      const adminOverview = vi.fn().mockResolvedValue({ settings: {}, statements: [], stats: {} });
+      const exportCommentsCsv = vi.fn().mockImplementation((token: string | null) =>
+        token === VALID_ADMIN_TOKEN ? "comment-id\n" : null,
+      );
+      const stub = {
+        adminOverview,
+        exportCommentsCsv,
+        publicInfo: vi.fn().mockResolvedValue({ id: VALID_CID }),
+      };
+      const env = { CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) } } as any;
+
+      // Query ?token= must be ignored -> 401 on /admin
+      const qAdmin = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/admin?token=${VALID_ADMIN_TOKEN}`),
+        env,
+        makeExecCtx(),
+      );
+      expect(qAdmin.status).toBe(401);
+      expect(adminOverview).not.toHaveBeenCalled();
+
+      // Query ?token= must be ignored -> 403 on private CSV export
+      const qCsv = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/export/comments.csv?token=${VALID_ADMIN_TOKEN}`),
+        env,
+        makeExecCtx(),
+      );
+      expect(qCsv.status).toBe(403);
+      expect(exportCommentsCsv).toHaveBeenCalledWith(null);
+
+      // Authorization: Bearer works -> 200
+      const hCsv = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/export/comments.csv`, {
+          headers: { Authorization: `Bearer ${VALID_ADMIN_TOKEN}` },
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(hCsv.status).toBe(200);
+      expect(hCsv.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(hCsv.headers.get("Referrer-Policy")).toBe("no-referrer");
+    });
+  });
+
+  // ---- 10. M-23: Short HOT_META_TTL_MS & cache clear even on error ----
+  describe("M-23: Short 1500ms hotMetaCache TTL and forced clear on close/settings error", () => {
+    it("expires hotMetaCache after 1500ms and clears cache even if updateSettings throws", async () => {
+      const baseTime = 1_000_000;
+      const meta = { ...makeBaseHotMeta(), approvedSids: new Set([1]) };
+      setHotMetaCacheEntry(VALID_CID, meta, baseTime);
+      expect(getHotMetaCacheEntry(VALID_CID, baseTime + 1499)).toBeDefined();
+      expect(getHotMetaCacheEntry(VALID_CID, baseTime + 1500)).toBeUndefined();
+
+      setHotMetaCacheEntry(VALID_CID, meta, Date.now());
+      const stub = {
+        updateSettings: vi.fn().mockRejectedValue(new Error("registry sync failure")),
+      };
+      const env = { CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) } } as any;
+
+      const res = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/admin/settings`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${VALID_ADMIN_TOKEN}`,
+          },
+          body: JSON.stringify({ status: "closed" }),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(res.status).toBe(500);
+      expect(getHotMetaCacheEntry(VALID_CID, Date.now())).toBeUndefined();
+    });
+  });
+
+  // ---- 11. M-25: Content-Type + Origin / Sec-Fetch-Site ----
+  describe("M-25: Content-Type: application/json and Origin / Sec-Fetch-Site checks", () => {
+    it("blocks text/plain POSTs with 415, foreign Origin/cross-site with 403, and restricts Delib origin to participant routes", async () => {
+      const stub = {
+        getHotMetadata: vi.fn().mockResolvedValue(makeBaseHotMeta()),
+        updateSettings: vi.fn().mockResolvedValue({ ok: true, settings: {} }),
+        precheckStatementSubmission: vi.fn().mockResolvedValue({ ok: true, aiModeration: "off", topic: "T", description: "", originalLang: "en", approvedTexts: [] }),
+        submitStatement: vi.fn().mockResolvedValue({ ok: true, status: "pending", sid: 2 }),
+      };
+      const env = { CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) } } as any;
+
+      // text/plain -> 415
+      const textPlain = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/statements`, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain" },
+          body: JSON.stringify({ pid: VALID_PID, text: "Hello" }),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(textPlain.status).toBe(415);
+
+      // Foreign Origin -> 403
+      const foreignOrigin = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/statements`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Origin: "https://evil.example" },
+          body: JSON.stringify({ pid: VALID_PID, text: "Hello" }),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(foreignOrigin.status).toBe(403);
+
+      // Sec-Fetch-Site: cross-site without allowed Origin -> 403
+      const crossSite = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/statements`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "cross-site" },
+          body: JSON.stringify({ pid: VALID_PID, text: "Hello" }),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(crossSite.status).toBe(403);
+
+      // Delib Origin allowed on participant /statements
+      const delibStmt = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/statements`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "https://delib.mashbean.net",
+            "Sec-Fetch-Site": "cross-site",
+          },
+          body: JSON.stringify({ pid: VALID_PID, text: "From Delib" }),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(delibStmt.status).toBe(200);
+
+      // Delib Origin BLOCKED on /admin/settings -> 403
+      const delibAdmin = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/admin/settings`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${VALID_ADMIN_TOKEN}`,
+            Origin: "https://delib.mashbean.net",
+          },
+          body: JSON.stringify({ status: "closed" }),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(delibAdmin.status).toBe(403);
+    });
+  });
+
+  // ---- 12. M-29: GET /next isolate statement cache & rate limit ----
+  describe("M-29: GET /next isolate statement cache and per-IP rate limit", () => {
+    it("caches approved statements in isolate for 2s and enforces per-IP rate limit", async () => {
+      const publicStatements = vi.fn().mockResolvedValue({
+        statements: [
+          { sid: 1, text: "S1", originalText: "S1", originalLang: "en", translated: false, voteCount: 1 },
+          { sid: 2, text: "S2", originalText: "S2", originalLang: "en", translated: false, voteCount: 0 },
+        ],
+      });
+      const stub = {
+        getHotMetadata: vi.fn().mockResolvedValue(makeBaseHotMeta()),
+        publicStatements,
+      };
+      const getParticipantVotes = vi.fn().mockResolvedValue([{ sid: 1, value: 1 }]);
+      const env = {
+        CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) },
+        VOTE_SHARD: { getByName: vi.fn().mockReturnValue({ getParticipantVotes }) },
+        NEXT_RATE_LIMIT_PER_IP: "2",
+      } as any;
+
+      const req = () =>
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/next`, {
+          headers: { "X-Participant-Id": VALID_PID, "CF-Connecting-IP": "203.0.113.88" },
+        });
+
+      const r1 = await worker.fetch(req(), env, makeExecCtx());
+      expect(r1.status).toBe(200);
+      expect(await r1.json()).toEqual({
+        statement: { sid: 2, text: "S2" },
+        progress: { voted: 1, total: 2 },
+      });
+
+      const r2 = await worker.fetch(req(), env, makeExecCtx());
+      expect(r2.status).toBe(200);
+      // Only 1 coordinator publicStatements call served both /next requests
+      expect(publicStatements).toHaveBeenCalledTimes(1);
+
+      // 3rd request hits isolate rate limit -> 429
+      const r3 = await worker.fetch(req(), env, makeExecCtx());
+      expect(r3.status).toBe(429);
+    });
+  });
+
+  // ---- 13. M-41 + M-49: Per-route CSP framing, Turnstile CSP, localized /c/* & /r/* cache keys ----
+  describe("M-41 + M-49: Per-route CSP frame-ancestors, X-Frame-Options, Turnstile CSP, and localized page cache keys", () => {
+    it("allows Delib framing only on /c/* and /r/* and enforces 'none' + DENY on /a/*, /, /en, /explore, /guide", async () => {
+      const env = {
+        ASSETS: { fetch: vi.fn().mockImplementation(async () => new Response("<html></html>", { status: 200 })) },
+        CONVERSATION: { getByName: vi.fn().mockReturnValue({ publicInfo: vi.fn().mockResolvedValue(null) }) },
+        TURNSTILE_SITE_KEY: "0x4AAAAAAA_key",
+      } as any;
+
+      // /c/* -> Delib framing + Turnstile script/frame allowed when TURNSTILE_SITE_KEY set
+      const cRes = await worker.fetch(new Request(`https://polis.tw/c/${VALID_CID}`), env, makeExecCtx());
+      expect(cRes.headers.get("Content-Security-Policy")).toContain("frame-ancestors https://delib.mashbean.net");
+      expect(cRes.headers.get("Content-Security-Policy")).toContain("script-src 'self' https://challenges.cloudflare.com");
+      expect(cRes.headers.get("Content-Security-Policy")).toContain("frame-src https://challenges.cloudflare.com");
+      expect(cRes.headers.get("X-Frame-Options")).toBeNull();
+
+      // /r/* -> Delib framing, NO Turnstile script
+      const rRes = await worker.fetch(new Request(`https://polis.tw/r/${VALID_CID}`), env, makeExecCtx());
+      expect(rRes.headers.get("Content-Security-Policy")).toContain("frame-ancestors https://delib.mashbean.net");
+      expect(rRes.headers.get("Content-Security-Policy")).not.toContain("challenges.cloudflare.com");
+      expect(rRes.headers.get("X-Frame-Options")).toBeNull();
+
+      // /a/*, /, /en, /explore, /guide, /en/guide -> frame-ancestors 'none' + X-Frame-Options: DENY
+      for (const path of [`/a/${VALID_CID}`, "/", "/en", "/explore", "/guide", "/en/guide"]) {
+        const res = await worker.fetch(new Request(`https://polis.tw${path}`), env, makeExecCtx());
+        expect(res.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+        expect(res.headers.get("Content-Security-Policy")).not.toContain("delib.mashbean.net");
+        expect(res.headers.get("Content-Security-Policy")).not.toContain("challenges.cloudflare.com");
+        expect(res.headers.get("X-Frame-Options")).toBe("DENY");
+      }
+    });
+
+    it("includes canonicalized lang in /c/* and /r/* edge cache keys (M-49)", () => {
+      expect(_internal.publicCacheKeyUrl(new URL(`https://polis.tw/c/${VALID_CID}?lang=zh&utm=1`))).toBe(
+        `https://polis.tw/c/${VALID_CID}?lang=zh-TW`,
+      );
+      expect(_internal.publicCacheKeyUrl(new URL(`https://polis.tw/r/${VALID_CID}?lang=en`))).toBe(
+        `https://polis.tw/r/${VALID_CID}?lang=en`,
+      );
+      expect(_internal.publicCacheKeyUrl(new URL(`https://polis.tw/c/${VALID_CID}?utm=1`))).toBe(
+        `https://polis.tw/c/${VALID_CID}`,
+      );
+    });
+  });
+
+  // ---- 14. M-47 + M-48 + M-51 + M-53 ----
+  describe("M-47 + M-48 + M-51 + M-53: Async try/catch 503, API security headers, pre-auth admin validation, 405 Allow", () => {
+    it("catches async DO quota rejections inside handleRequest and returns bilingual 503 (M-47)", async () => {
+      const stub = {
+        publicInfo: vi.fn().mockRejectedValue(new Error("Exceeded allowed rows on free tier")),
+      };
+      const env = { CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) } } as any;
+
+      const res = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}`),
+        env,
+        makeExecCtx(),
+      );
+      expect(res.status).toBe(503);
+      expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(res.headers.get("Referrer-Policy")).toBe("no-referrer");
+      const body = (await res.json()) as { error: string };
+      expect(body.error).toContain("00:00 UTC");
+    });
+
+    it("validates admin token format and payload shape before DO RPC (M-51)", async () => {
+      const updateSettings = vi.fn();
+      const env = { CONVERSATION: { getByName: vi.fn().mockReturnValue({ updateSettings }) } } as any;
+
+      // Short / malformed bearer token -> 401 without DO RPC
+      const badTok = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/admin/settings`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer short" },
+          body: JSON.stringify({ status: "closed" }),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(badTok.status).toBe(401);
+      expect(updateSettings).not.toHaveBeenCalled();
+
+      // Invalid settings payload shape -> 400 without DO RPC
+      const badShape = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/admin/settings`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${VALID_ADMIN_TOKEN}` },
+          body: JSON.stringify({ status: "deleted-invalid" }),
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(badShape.status).toBe(400);
+      expect(updateSettings).not.toHaveBeenCalled();
+    });
+
+    it("enforces HTTP methods and emits Allow header on all 405 responses (M-53)", async () => {
+      const env = { CONVERSATION: { getByName: vi.fn() } } as any;
+
+      // /api/health: GET & HEAD 200, OPTIONS & POST -> 405 Allow: GET, HEAD
+      expect((await worker.fetch(new Request("https://polis.tw/api/health", { method: "HEAD" }), env, makeExecCtx())).status).toBe(200);
+      const optHealth = await worker.fetch(new Request("https://polis.tw/api/health", { method: "OPTIONS" }), env, makeExecCtx());
+      expect(optHealth.status).toBe(405);
+      expect(optHealth.headers.get("Allow")).toBe("GET, HEAD");
+      expect(optHealth.headers.get("X-Content-Type-Options")).toBe("nosniff");
+
+      // /api/conversations DELETE -> 405 Allow: GET, POST
+      const delConv = await worker.fetch(new Request("https://polis.tw/api/conversations", { method: "DELETE" }), env, makeExecCtx());
+      expect(delConv.status).toBe(405);
+      expect(delConv.headers.get("Allow")).toBe("GET, POST");
+
+      // Matched conversation routes with wrong method -> 405 + Allow
+      const getVotes = await worker.fetch(new Request(`https://polis.tw/api/conversations/${VALID_CID}/votes`, { method: "GET" }), env, makeExecCtx());
+      expect(getVotes.status).toBe(405);
+      expect(getVotes.headers.get("Allow")).toBe("POST");
+
+      const postResults = await worker.fetch(new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, { method: "POST" }), env, makeExecCtx());
+      expect(postResults.status).toBe(405);
+      expect(postResults.headers.get("Allow")).toBe("GET");
+
+      // Page route with POST -> 405 Allow: GET, HEAD
+      const postPage = await worker.fetch(new Request("https://polis.tw/", { method: "POST" }), env, makeExecCtx());
+      expect(postPage.status).toBe(405);
+      expect(postPage.headers.get("Allow")).toBe("GET, HEAD");
+    });
+  });
+
+  // ---- 15. M-55: sanitizeStatementInput ----
+  describe("M-55: sanitizeStatementInput strips zero-width/bidi/BOM and eliminates lone UTF-16 surrogates", () => {
+    it("strips U+200B-U+200F, U+202A-U+202E, U+2060-U+206F, U+FEFF and produces well-formed UTF-16", () => {
+      const dirty = "\uFEFFHello\u200B \u200Eworld\u200F \u202Eoverride\u2066iso\u2069\u2060!";
+      expect(sanitizeStatementInput(dirty)).toBe("Hello world overrideiso!");
+
+      const loneSurrogate = "Alpha\uD800Beta\uDC00Gamma";
+      const cleaned = sanitizeStatementInput(loneSurrogate);
+      expect(() => encodeURIComponent(cleaned)).not.toThrow();
+      expect(cleaned).not.toMatch(/[\uD800-\uDFFF]/);
+    });
+  });
+
+  // ---- 16. M-62: Queue consumer strict schema validation ----
+  describe("M-62: Queue consumer strictly validates discriminated message envelopes", () => {
+    it("acks and drops malformed messages without instantiating any DO", async () => {
+      const getByName = vi.fn();
+      const env = { CONVERSATION: { getByName }, CANONICAL_HOST: "polis.tw" } as any;
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      const badMessages = [
+        null,
+        "not-an-object",
+        { kind: "sensemaking", conversationId: "INVALID!", sourceRevision: 1, jobId: "j1" },
+        { kind: "unknown_kind", conversationId: VALID_CID },
+        { kind: "sensemaking", conversationId: VALID_CID, sourceRevision: -1, jobId: "j1" },
+        { kind: "sensemaking", conversationId: VALID_CID, sourceRevision: 1, jobId: "" },
+        { kind: "translate_statement", conversationId: VALID_CID, sid: 0, origin: "https://polis.tw" },
+        { kind: "translate_statement", conversationId: VALID_CID, sid: 1, origin: "javascript:alert(1)" },
+        { kind: "translate_statement", conversationId: VALID_CID, sid: 1, origin: "https://evil.workers.dev" },
+        { kind: "translate_statement", conversationId: VALID_CID, sid: 1, origin: "https://polis.tw", force: "yes" },
+      ];
+
+      const wrapped = badMessages.map((body) => ({
+        body,
+        ack: vi.fn(),
+        retry: vi.fn(),
+      }));
+
+      await worker.queue({ messages: wrapped } as any, env, makeExecCtx());
+
+      expect(getByName).not.toHaveBeenCalled();
+      for (const m of wrapped) {
+        expect(m.ack).toHaveBeenCalledTimes(1);
+        expect(m.retry).not.toHaveBeenCalled();
+      }
+      expect(warnSpy).toHaveBeenCalled();
+    });
+  });
+
+  // ---- 17. C-F7: Streaming votes.csv revocation & headers ----
+  describe("C-F7 + M-48: Streaming votes.csv honors exportPolicyGen revocation and emits nosniff/no-referrer", () => {
+    it("aborts public streamed votes.csv if checkExportPolicyGen returns false mid-stream", async () => {
+      const checkExportPolicyGen = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      const dumpLocalVotesBatch = vi.fn().mockResolvedValue({
+        votes: [{ rowId: 1, pid: VALID_PID, participantSeq: 1, sid: 1, value: 1, updatedAt: 1700000000000 }],
+        nextCursor: 1,
+      });
+      const stub = {
+        prepareVotesExport: vi.fn().mockResolvedValue({
+          ok: true,
+          shardCount: 4,
+          activeShardIds: [],
+          hasLocalVotes: true,
+          isAdmin: false,
+          exportPolicyGen: 2,
+          coarsenTimestamps: true,
+        }),
+        checkExportPolicyGen,
+        dumpLocalVotesBatch,
+      };
+      const env = { CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) } } as any;
+
+      const res = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/export/votes.csv`),
+        env,
+        makeExecCtx(),
+      );
+      expect(res.status).toBe(200);
+      expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(res.headers.get("Referrer-Policy")).toBe("no-referrer");
+      await expect(res.text()).rejects.toThrow(/revoked/i);
+      expect(checkExportPolicyGen).toHaveBeenCalledTimes(2);
+      expect(CANONICAL_LOCALES).toHaveLength(30);
+    });
+  });
+});

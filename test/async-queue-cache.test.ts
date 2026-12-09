@@ -1476,7 +1476,13 @@ describe("Workers Cache 策略與標頭排除矩陣", () => {
     expect(stubMock.publicInfo).not.toHaveBeenCalled();
   });
 
-  it("Request 帶有 Cache-Control: no-cache 或 no-store 略過快取 match 直通 DO", async () => {
+  it("M-19/M-26: Request 帶有 Cache-Control: no-cache 或 Pragma: no-cache 不得繞過公開邊緣快取直打 DO", async () => {
+    const cachedResponse = new Response(JSON.stringify({ id: "testconv01", title: "Cached Title" }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+    cacheMatchSpy.mockResolvedValueOnce(cachedResponse);
+
     const stubMock = {
       isConversation: vi.fn().mockResolvedValue(true),
       publicInfo: vi.fn().mockResolvedValue({ id: "testconv01", title: "Fresh Title" }),
@@ -1487,13 +1493,15 @@ describe("Workers Cache 策略與標頭排除矩陣", () => {
     const ctx = { waitUntil: (p: Promise<unknown>) => p } as any;
 
     const req = new Request("https://example.com/api/conversations/testconv01", {
-      headers: { "Cache-Control": "no-cache" },
+      headers: { "Cache-Control": "no-cache", Pragma: "no-cache" },
     });
     const res = await worker.fetch(req, envMock, ctx);
     expect(res.status).toBe(200);
-    expect(cacheMatchSpy).not.toHaveBeenCalled();
-    expect(cachePutSpy).not.toHaveBeenCalled();
-    expect(stubMock.publicInfo).toHaveBeenCalled();
+    expect(cacheMatchSpy).toHaveBeenCalledTimes(1);
+    const matchedReq = cacheMatchSpy.mock.calls[0][0] as Request;
+    expect(matchedReq.headers.get("Cache-Control")).toBeNull();
+    expect(matchedReq.headers.get("Pragma")).toBeNull();
+    expect(stubMock.publicInfo).not.toHaveBeenCalled();
   });
 
   it("未在白名單之路徑（例如未知端點）絕不呼叫 Cache API", async () => {
@@ -1594,7 +1602,7 @@ describe("Workers Cache 策略與標頭排除矩陣", () => {
     expect(cachePutSpy).not.toHaveBeenCalled();
   });
 
-  it("Request 帶有大小寫混合之 Cache-Control (例如 No-Cache, NO-STORE, max-age=0) 均正確略過快取直通 DO", async () => {
+  it("M-19/M-26: Request 帶有大小寫混合之 Cache-Control (No-Cache, NO-STORE, max-age=0) 均走乾淨快取鍵值且不被用戶端繞過", async () => {
     const stubMock = {
       isConversation: vi.fn().mockResolvedValue(true),
       publicInfo: vi.fn().mockResolvedValue({ id: "testconv01", title: "Fresh Title" }),
@@ -1610,13 +1618,17 @@ describe("Workers Cache 策略與標頭排除矩陣", () => {
       stubMock.publicInfo.mockClear();
 
       const req = new Request("https://example.com/api/conversations/testconv01", {
-        headers: { "Cache-Control": headerVal },
+        headers: { "Cache-Control": headerVal, Pragma: "no-cache" },
       });
       const res = await worker.fetch(req, envMock, ctx);
       expect(res.status).toBe(200);
-      expect(cacheMatchSpy).not.toHaveBeenCalled();
-      expect(cachePutSpy).not.toHaveBeenCalled();
-      expect(stubMock.publicInfo).toHaveBeenCalled();
+      expect(cacheMatchSpy).toHaveBeenCalledTimes(1);
+      const matchedReq = cacheMatchSpy.mock.calls[0][0] as Request;
+      expect(matchedReq.url).toBe("https://example.com/api/conversations/testconv01");
+      expect(matchedReq.headers.get("Cache-Control")).toBeNull();
+      expect(matchedReq.headers.get("Pragma")).toBeNull();
+      expect(cachePutSpy).toHaveBeenCalledTimes(1);
+      expect(stubMock.publicInfo).toHaveBeenCalledTimes(1);
     }
   });
 

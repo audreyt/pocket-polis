@@ -40,7 +40,23 @@ export function normalizeTextTranslations(raw: unknown, maxLen: number): Record<
   return out;
 }
 
-export async function createConversationFromInput(env: Env, input: unknown): Promise<CreateConversationResult> {
+export interface CreateConversationOptions {
+  ipHash?: string | null;
+  trusted?: boolean;
+}
+
+type CreationLimiterStub = DurableObjectStub<Conversation> & {
+  reserveCreation(
+    now: number,
+    options?: CreateConversationOptions,
+  ): Promise<{ ok: boolean; error?: string }>;
+};
+
+export async function createConversationFromInput(
+  env: Env,
+  input: unknown,
+  options?: CreateConversationOptions,
+): Promise<CreateConversationResult> {
   if (!isRecord(input)) return { ok: false, error: "invalid body", status: 400 };
   const title = typeof input.title === "string" ? clampUtf16Clean(sanitizeStatementInput(input.title), MAX_TITLE_LENGTH) : "";
   if (!title) return { ok: false, error: "title is required", status: 400 };
@@ -86,8 +102,10 @@ export async function createConversationFromInput(env: Env, input: unknown): Pro
   };
 
   const now = Date.now();
-  const limiter = env.CONVERSATION.getByName("creation-limiter");
-  const reservation = await limiter.reserveCreation(now);
+  const limiter = env.CONVERSATION.getByName("creation-limiter") as CreationLimiterStub;
+  const reservation = options
+    ? await limiter.reserveCreation(now, options)
+    : await limiter.reserveCreation(now);
   if (!reservation.ok) return { ok: false, error: reservation.error ?? "rate limited", status: 429 };
 
   const conversationId = randomId();
@@ -206,6 +224,17 @@ export function randomToken(): string {
 export async function sha256Hex(input: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export async function hashClientIpForDay(
+  clientIp: string | null | undefined,
+  salt: string,
+  now = Date.now(),
+): Promise<string | null> {
+  const ip = typeof clientIp === "string" ? clientIp.trim() : "";
+  if (!ip) return null;
+  const utcDay = new Date(now).toISOString().slice(0, 10);
+  return (await sha256Hex(`${salt}:${utcDay}:${ip}`)).slice(0, 32);
 }
 
 export async function enqueueTranslationJobs(

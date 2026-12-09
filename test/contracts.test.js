@@ -20,11 +20,21 @@ const pkg = JSON.parse(read("package.json"));
 const readme = read("README.md");
 
 describe("wrangler.jsonc", () => {
-  it("only allows the first-party Delib station to frame participant and host pages", () => {
-    const security = read("src/index.ts").match(/function withSecurityHeaders\(response: Response\)[\s\S]*?\n}/)?.[0];
+  it("restricts Delib framing strictly to /c/* and /r/* and enforces frame-ancestors 'none' + X-Frame-Options: DENY on /a/*, /, /en", () => {
+    const security = read("src/index.ts").match(/function withSecurityHeaders\([\s\S]*?\n}/)?.[0];
     expect(security).toBeDefined();
-    const framePolicy = security.match(/"frame-ancestors ([^"]+)"/)?.[1];
-    expect(framePolicy).toBe("https://delib.mashbean.net");
+    expect(security).toContain('"frame-ancestors https://delib.mashbean.net"');
+    expect(security).toContain('"frame-ancestors \'none\'"');
+    expect(security).toContain('headers.set("X-Frame-Options", "DENY")');
+    const patternMatch = security.match(/const isFrameableByDelib = (\/(?:\\.|[^/\\])+\/)\.test\(pathname\)/);
+    expect(patternMatch).not.toBeNull();
+    const frameableRe = new RegExp(patternMatch[1].slice(1, -1));
+    for (const allowedPath of ["/c/abc1234567", "/r/abc1234567"]) {
+      expect(frameableRe.test(allowedPath)).toBe(true);
+    }
+    for (const deniedPath of ["/a/abc1234567", "/", "/en", "/en/guide", "/explore", "/guide"]) {
+      expect(frameableRe.test(deniedPath)).toBe(false);
+    }
   });
 
   it("worker 名稱與進入點", () => {
