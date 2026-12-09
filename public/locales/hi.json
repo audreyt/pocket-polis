@@ -131,6 +131,20 @@
   "r.showTranslation": "अनुवाद दिखाएँ",
   "r.presentMode": "प्रस्तुति मोड",
   "r.exitPresentMode": "प्रस्तुति मोड से बाहर निकलें",
+  "r.stageMap": "मानचित्र",
+  "r.stageTensions": "तनाव व प्रश्न",
+  "r.stageBridging": "सेतुकारी",
+  "r.stageSummary": "सारांश",
+  "r.stageAll": "सभी कथन",
+  "r.presentPrev": "पिछला",
+  "r.presentNext": "अगला",
+  "r.presentDark": "गहरा",
+  "r.presentLight": "हल्का",
+  "r.spotlightClose": "बंद करें",
+  "r.votesTotal": "{n} वोट",
+  "r.tallyShort": "{a} सहमत · {d} असहमत · {p} छोड़े / {n}",
+  "r.passWord": "छोड़ा",
+  "r.tensionsPage": "पृष्ठ {page} / {total}",
   "m.liveTitle": "लाइव मत मानचित्र",
   "m.fullReport": "पूरा प्रतिवेदन",
   "m.interactHint": "किसी समूह का सारांश देखने के लिए उसके क्लस्टर पर क्लिक करें; साझा आधार देखने के लिए बाहर क्लिक करें।",
@@ -245,5 +259,6 @@
   "x.noDescription": "(कोई विवरण नहीं दिया गया)",
   "x.createTitle": "अपनी चर्चा शुरू करें",
   "x.createHint": "एक प्रश्न और कुछ शुरुआती कथन लिखें — आप एक मिनट के भीतर राय इकट्ठा करना शुरू कर सकते हैं।",
-  "x.createButton": "एक कदम में शुरू करें"
+  "x.createButton": "एक कदम में शुरू करें",
+  "r.onMap": "मानचित्र पर {n}"
 }

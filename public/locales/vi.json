@@ -131,6 +131,20 @@
   "r.showTranslation": "Xem bản dịch",
   "r.presentMode": "Chế độ trình bày",
   "r.exitPresentMode": "Thoát chế độ trình bày",
+  "r.stageMap": "Bản đồ",
+  "r.stageTensions": "Căng thẳng",
+  "r.stageBridging": "Bắc cầu",
+  "r.stageSummary": "Tóm tắt",
+  "r.stageAll": "Mọi ý kiến",
+  "r.presentPrev": "Trước",
+  "r.presentNext": "Tiếp",
+  "r.presentDark": "Tối",
+  "r.presentLight": "Sáng",
+  "r.spotlightClose": "Đóng",
+  "r.votesTotal": "{n} lượt chọn",
+  "r.tallyShort": "{a} ĐT · {d} KĐT · {p} BQ / {n}",
+  "r.passWord": "bỏ qua",
+  "r.tensionsPage": "Trang {page}/{total}",
   "m.liveTitle": "Bản đồ ý kiến trực tiếp",
   "m.fullReport": "Báo cáo đầy đủ",
   "m.interactHint": "Nhấp vào một cụm để xem tóm tắt nhóm đó; nhấp ra ngoài để xem điểm chung vượt ranh giới.",
@@ -245,5 +259,6 @@
   "x.noDescription": "(không có mô tả)",
   "x.createTitle": "Tự tạo một cuộc thảo luận",
   "x.createHint": "Viết một câu hỏi và vài ý kiến khởi đầu — bạn có thể thu thập quan điểm chỉ trong một phút.",
-  "x.createButton": "Bắt đầu ngay"
+  "x.createButton": "Bắt đầu ngay",
+  "r.onMap": "{n} trên bản đồ"
 }

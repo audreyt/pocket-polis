@@ -131,6 +131,20 @@
   "r.showTranslation": "Показать перевод",
   "r.presentMode": "Режим презентации",
   "r.exitPresentMode": "Выйти из режима презентации",
+  "r.stageMap": "Карта",
+  "r.stageTensions": "Различия",
+  "r.stageBridging": "Объединяющий",
+  "r.stageSummary": "Итог",
+  "r.stageAll": "Все тезисы",
+  "r.presentPrev": "Назад",
+  "r.presentNext": "Далее",
+  "r.presentDark": "Тёмная",
+  "r.presentLight": "Светлая",
+  "r.spotlightClose": "Закрыть",
+  "r.votesTotal": "{n} голосов",
+  "r.tallyShort": "{a} за · {d} против · {p} пас / {n}",
+  "r.passWord": "пас",
+  "r.tensionsPage": "Страница {page} из {total}",
   "m.liveTitle": "Живая карта мнений",
   "m.fullReport": "Полный отчёт",
   "m.interactHint": "Нажмите на кластер, чтобы увидеть сводку группы; нажмите за его пределами, чтобы увидеть точки сближения.",
@@ -245,5 +259,6 @@
   "x.noDescription": "(описание отсутствует)",
   "x.createTitle": "Начните своё обсуждение",
   "x.createHint": "Напишите вопрос и несколько стартовых тезисов — через минуту вы уже начнёте собирать мнения.",
-  "x.createButton": "Начать в один шаг"
+  "x.createButton": "Начать в один шаг",
+  "r.onMap": "{n} на карте"
 }

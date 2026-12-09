@@ -131,6 +131,20 @@
   "r.showTranslation": "عرض الترجمة",
   "r.presentMode": "وضع العرض",
   "r.exitPresentMode": "الخروج من وضع العرض",
+  "r.stageMap": "الخريطة",
+  "r.stageTensions": "التوترات",
+  "r.stageBridging": "التجسير",
+  "r.stageSummary": "الملخص",
+  "r.stageAll": "كل العبارات",
+  "r.presentPrev": "السابق",
+  "r.presentNext": "التالي",
+  "r.presentDark": "داكن",
+  "r.presentLight": "فاتح",
+  "r.spotlightClose": "إغلاق",
+  "r.votesTotal": "{n} صوتًا",
+  "r.tallyShort": "{a} موافق · {d} معارض · {p} تخطي / {n}",
+  "r.passWord": "تخطي",
+  "r.tensionsPage": "الصفحة {page} من {total}",
   "m.liveTitle": "خريطة الآراء المباشرة",
   "m.fullReport": "التقرير الكامل",
   "m.interactHint": "انقر على أي مجموعة لعرض ملخصها؛ وانقر خارجها لعرض الأرضية المشتركة.",
@@ -245,5 +259,6 @@
   "x.noDescription": "(دون وصف)",
   "x.createTitle": "ابدأ محادثتك",
   "x.createHint": "اكتب سؤالًا وبضع عبارات أولية — ويمكنك البدء في جمع الآراء خلال دقيقة.",
-  "x.createButton": "ابدأ بخطوة واحدة"
+  "x.createButton": "ابدأ بخطوة واحدة",
+  "r.onMap": "{n} على الخريطة"
 }

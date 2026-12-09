@@ -131,6 +131,20 @@
   "r.showTranslation": "Показати переклад",
   "r.presentMode": "Режим презентації",
   "r.exitPresentMode": "Вийти з режиму презентації",
+  "r.stageMap": "Мапа",
+  "r.stageTensions": "Напруження",
+  "r.stageBridging": "Єднальний",
+  "r.stageSummary": "Підсумок",
+  "r.stageAll": "Усі тези",
+  "r.presentPrev": "Назад",
+  "r.presentNext": "Далі",
+  "r.presentDark": "Темна",
+  "r.presentLight": "Світла",
+  "r.spotlightClose": "Закрити",
+  "r.votesTotal": "{n} голосів",
+  "r.tallyShort": "{a} за · {d} проти · {p} пас / {n}",
+  "r.passWord": "пас",
+  "r.tensionsPage": "Сторінка {page} з {total}",
   "m.liveTitle": "Інтерактивна мапа думок",
   "m.fullReport": "Повний звіт",
   "m.interactHint": "Натисніть на групу, щоб побачити її підсумок; натисніть поза нею, щоб побачити спільне підґрунтя.",
@@ -245,5 +259,6 @@
   "x.noDescription": "(опис відсутній)",
   "x.createTitle": "Розпочніть власне",
   "x.createHint": "Напишіть запитання та кілька початкових тверджень — за хвилину ви вже збиратимете думки.",
-  "x.createButton": "Почати за один крок"
+  "x.createButton": "Почати за один крок",
+  "r.onMap": "{n} на мапі"
 }

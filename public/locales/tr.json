@@ -131,6 +131,20 @@
   "r.showTranslation": "Çeviriyi göster",
   "r.presentMode": "Sunum modu",
   "r.exitPresentMode": "Sunum modundan çık",
+  "r.stageMap": "Harita",
+  "r.stageTensions": "Gerilimler",
+  "r.stageBridging": "Köprü",
+  "r.stageSummary": "Özet",
+  "r.stageAll": "Tümü",
+  "r.presentPrev": "Önceki",
+  "r.presentNext": "Sonraki",
+  "r.presentDark": "Koyu",
+  "r.presentLight": "Açık",
+  "r.spotlightClose": "Kapat",
+  "r.votesTotal": "{n} oy",
+  "r.tallyShort": "{a} Evet · {d} Hayır · {p} Pas / {n}",
+  "r.passWord": "pas",
+  "r.tensionsPage": "Sayfa {page} / {total}",
   "m.liveTitle": "Canlı görüş haritası",
   "m.fullReport": "Tam rapor",
   "m.interactHint": "Grup özetini görmek için bir kümeye tıklayın; ortak zemin için dışarıya tıklayın.",
@@ -245,5 +259,6 @@
   "x.noDescription": "(açıklama yok)",
   "x.createTitle": "Kendi görüşmeni başlat",
   "x.createHint": "Bir soru ve birkaç başlangıç ifadesi yazın — bir dakika içinde görüş toplamaya başlayabilirsiniz.",
-  "x.createButton": "Tek adımda başla"
+  "x.createButton": "Tek adımda başla",
+  "r.onMap": "haritada {n}"
 }

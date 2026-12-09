@@ -131,6 +131,20 @@
   "r.showTranslation": "Toon vertaling",
   "r.presentMode": "Presentatiemodus",
   "r.exitPresentMode": "Presentatiemodus verlaten",
+  "r.stageMap": "Kaart",
+  "r.stageTensions": "Spanningen",
+  "r.stageBridging": "Verbinding",
+  "r.stageSummary": "Samenvatting",
+  "r.stageAll": "Alle stellingen",
+  "r.presentPrev": "Vorige",
+  "r.presentNext": "Volgende",
+  "r.presentDark": "Donker",
+  "r.presentLight": "Licht",
+  "r.spotlightClose": "Sluiten",
+  "r.votesTotal": "{n} stemmen",
+  "r.tallyShort": "{a} voor · {d} tegen · {p} over / {n}",
+  "r.passWord": "overslaan",
+  "r.tensionsPage": "Pagina {page} van {total}",
   "m.liveTitle": "Live meningenkaart",
   "m.fullReport": "Volledig rapport",
   "m.interactHint": "Klik op een cluster voor de groepssamenvatting; klik erbuiten voor onverwachte overeenstemming.",
@@ -245,5 +259,6 @@
   "x.noDescription": "(geen beschrijving opgegeven)",
   "x.createTitle": "Start zelf een gesprek",
   "x.createHint": "Schrijf een vraag en enkele startstellingen — binnen een minuut verzamelt u meningen.",
-  "x.createButton": "Start in één stap"
+  "x.createButton": "Start in één stap",
+  "r.onMap": "{n} op kaart"
 }

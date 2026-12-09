@@ -131,6 +131,20 @@
   "r.showTranslation": "Onyesha tafsiri",
   "r.presentMode": "Hali ya onyesho",
   "r.exitPresentMode": "Ondoka kwenye hali ya onyesho",
+  "r.stageMap": "Ramani",
+  "r.stageTensions": "Mvutano",
+  "r.stageBridging": "Kuunganisha",
+  "r.stageSummary": "Muhtasari",
+  "r.stageAll": "Kauli zote",
+  "r.presentPrev": "Iliyotangulia",
+  "r.presentNext": "Ifuatayo",
+  "r.presentDark": "Giza",
+  "r.presentLight": "Mwanga",
+  "r.spotlightClose": "Funga",
+  "r.votesTotal": "Kura {n}",
+  "r.tallyShort": "{a} Ndiyo · {d} Hapana · {p} Pita / {n}",
+  "r.passWord": "pita",
+  "r.tensionsPage": "Ukurasa {page} kati ya {total}",
   "m.liveTitle": "Ramani ya maoni mubashara",
   "m.fullReport": "Ripoti kamili",
   "m.interactHint": "Bofya kundi lolote kuona muhtasari wake; bofya nje kuona msimamo wa pamoja usiotarajiwa.",
@@ -245,5 +259,6 @@
   "x.noDescription": "(hakuna maelezo yaliyotolewa)",
   "x.createTitle": "Anzisha mjadala wako",
   "x.createHint": "Andika swali na kauli chache za mwanzo — ndani ya dakika moja utaanza kukusanya maoni.",
-  "x.createButton": "Anza kwa hatua moja"
+  "x.createButton": "Anza kwa hatua moja",
+  "r.onMap": "{n} kwenye ramani"
 }

@@ -131,6 +131,20 @@
   "r.showTranslation": "แสดงคำแปล",
   "r.presentMode": "โหมดนำเสนอ",
   "r.exitPresentMode": "ออกจากโหมดนำเสนอ",
+  "r.stageMap": "แผนที่",
+  "r.stageTensions": "จุดต่าง",
+  "r.stageBridging": "เชื่อมประสาน",
+  "r.stageSummary": "สรุปภาพรวม",
+  "r.stageAll": "ทุกความเห็น",
+  "r.presentPrev": "ก่อนหน้า",
+  "r.presentNext": "ถัดไป",
+  "r.presentDark": "มืด",
+  "r.presentLight": "สว่าง",
+  "r.spotlightClose": "ปิด",
+  "r.votesTotal": "{n} โหวต",
+  "r.tallyShort": "เห็นด้วย {a} · ค้าน {d} · ข้าม {p} / {n}",
+  "r.passWord": "ข้าม",
+  "r.tensionsPage": "หน้า {page} จาก {total}",
   "m.liveTitle": "แผนที่ความคิดเห็นสด",
   "m.fullReport": "รายงานฉบับเต็ม",
   "m.interactHint": "คลิกกลุ่มเพื่อดูสรุปของกลุ่มนั้น คลิกพื้นที่ว่างด้านนอกเพื่อดูจุดร่วมข้ามกลุ่ม",
@@ -245,5 +259,6 @@
   "x.noDescription": "(ไม่ได้ใส่คำอธิบาย)",
   "x.createTitle": "เริ่มวงสนทนาของคุณเอง",
   "x.createHint": "เขียนคำถามและข้อความตั้งต้นไม่กี่ข้อ คุณก็เริ่มรวบรวมความเห็นได้ภายในหนึ่งนาที",
-  "x.createButton": "เริ่มในขั้นตอนเดียว"
+  "x.createButton": "เริ่มในขั้นตอนเดียว",
+  "r.onMap": "บนแผนที่ {n}"
 }

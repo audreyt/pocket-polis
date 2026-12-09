@@ -131,6 +131,20 @@
   "r.showTranslation": "訳文を表示",
   "r.presentMode": "プレゼンモード",
   "r.exitPresentMode": "プレゼンモードを終了",
+  "r.stageMap": "意見マップ",
+  "r.stageTensions": "対立点と問い",
+  "r.stageBridging": "ブリッジング",
+  "r.stageSummary": "全体の要約",
+  "r.stageAll": "すべての意見",
+  "r.presentPrev": "前へ",
+  "r.presentNext": "次へ",
+  "r.presentDark": "ダーク",
+  "r.presentLight": "ライト",
+  "r.spotlightClose": "閉じる",
+  "r.votesTotal": "計 {n} 票",
+  "r.tallyShort": "賛成 {a} · 反対 {d} · パス {p}／{n}",
+  "r.passWord": "パス",
+  "r.tensionsPage": "{page}／{total} ページ",
   "m.liveTitle": "リアルタイム意見マップ",
   "m.fullReport": "詳細レポート",
   "m.interactHint": "グループをクリックするとその要約を表示し、外側をクリックするとグループ間の共有基盤を表示します。",
@@ -245,5 +259,6 @@
   "x.noDescription": "（説明はありません）",
   "x.createTitle": "あなたも始めてみる",
   "x.createHint": "問いと初期意見をいくつか書くだけで、1 分以内にみんなの意見を集め始められます。",
-  "x.createButton": "ワンステップで作成"
+  "x.createButton": "ワンステップで作成",
+  "r.onMap": "{n}人マップ表示"
 }

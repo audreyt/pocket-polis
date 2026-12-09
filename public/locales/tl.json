@@ -131,6 +131,20 @@
   "r.showTranslation": "Ipakita ang salin",
   "r.presentMode": "Modong pagtatanghal",
   "r.exitPresentMode": "Lumabas sa modong pagtatanghal",
+  "r.stageMap": "Mapa",
+  "r.stageTensions": "Tensyon",
+  "r.stageBridging": "Pang-ugnay",
+  "r.stageSummary": "Buod",
+  "r.stageAll": "Lahat ng pahayag",
+  "r.presentPrev": "Nakaraan",
+  "r.presentNext": "Susunod",
+  "r.presentDark": "Madilim",
+  "r.presentLight": "Maliwanag",
+  "r.spotlightClose": "Isara",
+  "r.votesTotal": "{n} boto",
+  "r.tallyShort": "{a} Sang-ayon · {d} Tutol · {p} Laktaw / {n}",
+  "r.passWord": "laktaw",
+  "r.tensionsPage": "Pahina {page} ng {total}",
   "m.liveTitle": "Live na mapa ng opinyon",
   "m.fullReport": "Buong ulat",
   "m.interactHint": "I-click ang anumang kumpol para makita ang buod ng grupong iyon; i-click sa labas para makita ang karaniwang batayan.",
@@ -245,5 +259,6 @@
   "x.noDescription": "(walang inilagay na paglalarawan)",
   "x.createTitle": "Magsimula ng sarili mo",
   "x.createHint": "Magsulat ng isang tanong at ilang panimulang pahayag — makakakolekta ka ng mga pananaw sa loob lamang ng isang minuto.",
-  "x.createButton": "Magsimula sa isang hakbang"
+  "x.createButton": "Magsimula sa isang hakbang",
+  "r.onMap": "{n} sa mapa"
 }

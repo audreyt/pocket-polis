@@ -131,6 +131,20 @@
   "r.showTranslation": "மொழிபெயர்ப்பைக் காட்டவும்",
   "r.presentMode": "வழங்கும் முறை",
   "r.exitPresentMode": "வழங்கும் முறையிலிருந்து வெளியேறு",
+  "r.stageMap": "வரைபடம்",
+  "r.stageTensions": "வேறுபாடுகள்",
+  "r.stageBridging": "பாலம்",
+  "r.stageSummary": "சுருக்கம்",
+  "r.stageAll": "அனைத்து கருத்துகள்",
+  "r.presentPrev": "முந்தைய",
+  "r.presentNext": "அடுத்த",
+  "r.presentDark": "இருண்ட",
+  "r.presentLight": "வெளிர்",
+  "r.spotlightClose": "மூடு",
+  "r.votesTotal": "{n} வாக்குகள்",
+  "r.tallyShort": "{a} ஏற்பு · {d} எதிர்ப்பு · {p} கட / {n}",
+  "r.passWord": "கட",
+  "r.tensionsPage": "பக்கம் {page} / {total}",
   "m.liveTitle": "நேரலைக் கருத்து வரைபடம்",
   "m.fullReport": "முழு அறிக்கை",
   "m.interactHint": "ஒரு குழுவின் சுருக்கத்தைக் காண அந்தக் குழுவைச் சொடுக்கவும்; பொதுவான தளத்தைக் காண வெளியே சொடுக்கவும்.",
@@ -245,5 +259,6 @@
   "x.noDescription": "(விளக்கம் கொடுக்கப்படவில்லை)",
   "x.createTitle": "உங்கள் சொந்த உரையாடலைத் தொடங்குங்கள்",
   "x.createHint": "ஒரு கேள்வியையும் சில தொடக்கக் கருத்துகளையும் எழுதுங்கள் — ஒரு நிமிடத்தில் கருத்துகளைச் சேகரிக்கத் தொடங்கலாம்.",
-  "x.createButton": "ஒரே படியில் தொடங்குங்கள்"
+  "x.createButton": "ஒரே படியில் தொடங்குங்கள்",
+  "r.onMap": "வரைபடத்தில் {n}"
 }

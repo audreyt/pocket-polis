@@ -131,6 +131,20 @@
   "r.showTranslation": "Mostra traduzione",
   "r.presentMode": "Modalità presentazione",
   "r.exitPresentMode": "Esci dalla modalità presentazione",
+  "r.stageMap": "Mappa",
+  "r.stageTensions": "Tensioni",
+  "r.stageBridging": "Ponti",
+  "r.stageSummary": "Sintesi",
+  "r.stageAll": "Tutte",
+  "r.presentPrev": "Prec.",
+  "r.presentNext": "Succ.",
+  "r.presentDark": "Scuro",
+  "r.presentLight": "Chiaro",
+  "r.spotlightClose": "Chiudi",
+  "r.votesTotal": "{n} voti",
+  "r.tallyShort": "{a} F · {d} C · {p} A / {n}",
+  "r.passWord": "salta",
+  "r.tensionsPage": "Pagina {page} di {total}",
   "m.liveTitle": "Mappa delle opinioni dal vivo",
   "m.fullReport": "Rapporto completo",
   "m.interactHint": "Fai clic su un gruppo per vederne la sintesi; fai clic fuori per vedere i punti in comune inattesi.",
@@ -245,5 +259,6 @@
   "x.noDescription": "(nessuna descrizione)",
   "x.createTitle": "Avvia la tua conversazione",
   "x.createHint": "Scrivi una domanda e qualche affermazione iniziale — in un minuto raccoglierai già le opinioni.",
-  "x.createButton": "Avvia in un passaggio"
+  "x.createButton": "Avvia in un passaggio",
+  "r.onMap": "{n} sulla mappa"
 }

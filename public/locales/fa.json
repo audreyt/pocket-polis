@@ -131,6 +131,20 @@
   "r.showTranslation": "نمایش ترجمه",
   "r.presentMode": "حالت ارائه",
   "r.exitPresentMode": "خروج از حالت ارائه",
+  "r.stageMap": "نقشه",
+  "r.stageTensions": "تنش‌ها",
+  "r.stageBridging": "پل‌زنی",
+  "r.stageSummary": "خلاصه",
+  "r.stageAll": "همه گفته‌ها",
+  "r.presentPrev": "قبلی",
+  "r.presentNext": "بعدی",
+  "r.presentDark": "تیره",
+  "r.presentLight": "روشن",
+  "r.spotlightClose": "بستن",
+  "r.votesTotal": "{n} رأی",
+  "r.tallyShort": "{a} موافق · {d} مخالف · {p} رد / {n}",
+  "r.passWord": "رد",
+  "r.tensionsPage": "صفحه {page} از {total}",
   "m.liveTitle": "نقشه زنده دیدگاه‌ها",
   "m.fullReport": "گزارش کامل",
   "m.interactHint": "برای دیدن خلاصه هر خوشه روی آن کلیک کنید؛ برای دیدن نقاط اشتراک بیرون از خوشه‌ها کلیک کنید.",
@@ -245,5 +259,6 @@
   "x.noDescription": "(شرحی نوشته نشده)",
   "x.createTitle": "گفت‌وگوی خود را بسازید",
   "x.createHint": "یک پرسش و چند گفته آغازین بنویسید — ظرف یک دقیقه می‌توانید گردآوری دیدگاه‌ها را آغاز کنید.",
-  "x.createButton": "آغاز در یک گام"
+  "x.createButton": "آغاز در یک گام",
+  "r.onMap": "{n} روی نقشه"
 }

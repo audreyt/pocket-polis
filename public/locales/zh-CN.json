@@ -131,6 +131,20 @@
   "r.showTranslation": "显示译文",
   "r.presentMode": "演示模式",
   "r.exitPresentMode": "退出演示模式",
+  "r.stageMap": "意见地图",
+  "r.stageTensions": "张力与提问",
+  "r.stageBridging": "桥接排序",
+  "r.stageSummary": "重点综述",
+  "r.stageAll": "全部意见",
+  "r.presentPrev": "上一步",
+  "r.presentNext": "下一步",
+  "r.presentDark": "深色",
+  "r.presentLight": "浅色",
+  "r.spotlightClose": "关闭",
+  "r.votesTotal": "共 {n} 票",
+  "r.tallyShort": "{a} 同意 · {d} 不同意 · {p} 跳过／{n}",
+  "r.passWord": "跳过",
+  "r.tensionsPage": "第 {page}／{total} 页",
   "m.liveTitle": "实时意见地图",
   "m.fullReport": "完整报告",
   "m.interactHint": "点击群组查看该群摘要；点击群外空白处查看罕见共识。",
@@ -245,5 +259,6 @@
   "x.noDescription": "（发起人没有写说明）",
   "x.createTitle": "你也可以发起一场",
   "x.createHint": "写一个题目、几句种子意见，一分钟就能开始收集大家的想法。",
-  "x.createButton": "一键发起"
+  "x.createButton": "一键发起",
+  "r.onMap": "{n} 人入图"
 }

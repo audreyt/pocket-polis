@@ -131,6 +131,20 @@
   "r.showTranslation": "Visa översättning",
   "r.presentMode": "Presentationsläge",
   "r.exitPresentMode": "Avsluta presentationsläget",
+  "r.stageMap": "Karta",
+  "r.stageTensions": "Spänningar",
+  "r.stageBridging": "Överbryggande",
+  "r.stageSummary": "Sammanfattning",
+  "r.stageAll": "Alla påståenden",
+  "r.presentPrev": "Föreg.",
+  "r.presentNext": "Nästa",
+  "r.presentDark": "Mörk",
+  "r.presentLight": "Ljus",
+  "r.spotlightClose": "Stäng",
+  "r.votesTotal": "{n} röster",
+  "r.tallyShort": "{a} för · {d} emot · {p} pass / {n}",
+  "r.passWord": "avstå",
+  "r.tensionsPage": "Sida {page} av {total}",
   "m.liveTitle": "Åsiktskarta i realtid",
   "m.fullReport": "Fullständig rapport",
   "m.interactHint": "Klicka på ett kluster för att se dess gruppsammanfattning; klicka utanför för att se oväntad samsyn.",
@@ -245,5 +259,6 @@
   "x.noDescription": "(ingen beskrivning angiven)",
   "x.createTitle": "Starta ett eget",
   "x.createHint": "Skriv en fråga och några inledande påståenden — inom en minut samlar du in åsikter.",
-  "x.createButton": "Starta i ett steg"
+  "x.createButton": "Starta i ett steg",
+  "r.onMap": "{n} på kartan"
 }

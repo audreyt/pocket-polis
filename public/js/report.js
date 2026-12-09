@@ -21,6 +21,12 @@ let currentSynthesis = null;
 let activeThemeFilter = null;
 let infoLoaded = false;
 let presentMode = false;
+let presentStage = "map";
+let presentTheme = "light";
+let tensionPage = 0;
+let spotlightSid = null;
+let convTitleText = "";
+const PRESENT_STAGES = ["map", "tensions", "bridging", "summary", "all"];
 const reportTranslateAttempted = new Set();
 const translatedSynthesisCache = new Map();
 const synthesisTranslateAttempted = new Set();
@@ -34,6 +40,9 @@ const reportMap = createOpinionMapController({
   downsampledNote: document.getElementById("map-downsampled-note"),
   getStatementsMap: () => statementIndex,
   onCitationClick: (sid) => jumpToStatement(sid),
+  onSelectChange: () => {
+    if (presentMode) updatePresentHud();
+  },
   canvasClass: "map-canvas",
 });
 
@@ -43,9 +52,21 @@ function tf(key, fallbackZh, fallbackEn, vars = {}) {
   return lang === "zh-TW" || lang === "zh-CN" || lang === "zh" ? fallbackZh : fallbackEn;
 }
 
-function setPresentMode(enabled) {
+function syncYouNoteVisibility() {
+  const note = document.getElementById("you-note");
+  if (!note) return;
+  if (presentMode && !currentYou) {
+    show(note, false);
+  } else if (currentMathResult?.points?.length > 0) {
+    show(note, true);
+  }
+}
+
+function setPresentMode(enabled, options = {}) {
   presentMode = Boolean(enabled);
   document.body.classList.toggle("present-mode", presentMode);
+  const hud = document.getElementById("present-hud");
+  if (hud) show(hud, presentMode);
   const btn = document.getElementById("present-mode-toggle");
   if (btn) {
     btn.setAttribute("aria-pressed", String(presentMode));
@@ -53,6 +74,32 @@ function setPresentMode(enabled) {
       ? tf("r.exitPresentMode", "離開簡報模式", "Exit present mode")
       : tf("r.presentMode", "簡報模式", "Present mode");
   }
+  if (presentMode) {
+    const requestedStage = options.stage || presentStage;
+    presentStage = PRESENT_STAGES.includes(requestedStage) ? requestedStage : "map";
+    document.body.dataset.presentStage = presentStage;
+    document.body.dataset.presentTheme = presentTheme;
+    if (presentStage === "tensions" || presentStage === "bridging") {
+      const deep = document.getElementById("deep-analysis");
+      if (deep) deep.open = true;
+    }
+  } else {
+    closeSpotlight();
+    delete document.body.dataset.presentStage;
+    delete document.body.dataset.presentTheme;
+  }
+  if (currentSynthesis?.tensions) {
+    renderTensions(currentSynthesis.tensions);
+  }
+  if (currentMathResult) {
+    renderBridging(currentMathResult);
+  }
+  syncYouNoteVisibility();
+  updatePresentHud();
+  if (currentMathResult) {
+    reportMap.rerenderTheme();
+  }
+  syncYouNoteVisibility();
 }
 
 function fail(message) {
@@ -111,6 +158,10 @@ function smoothOrAutoScroll(target, options = { block: "center" }) {
 }
 
 function jumpToStatement(sid) {
+  if (presentMode) {
+    openSpotlight(sid);
+    return;
+  }
   if (activeThemeFilter !== null) {
     activeThemeFilter = null;
     renderThemes(currentSynthesis?.themes || []);
@@ -528,13 +579,65 @@ function perspectiveLabel(label, color) {
 
 function renderTensions(tensions) {
   const container = document.getElementById("tensions-container");
+  const pager = document.getElementById("tensions-pager");
   container.replaceChildren();
+  if (pager) {
+    pager.replaceChildren();
+    show(pager, false);
+  }
 
   if (!tensions || tensions.length === 0) {
     container.append(el("p", { class: "muted card", text: t("r.tensionsEmpty") }));
     return;
   }
-  for (const tn of tensions) {
+
+  let items = tensions;
+  const pageSize = 2;
+  if (presentMode && tensions.length > pageSize) {
+    const totalPages = Math.ceil(tensions.length / pageSize);
+    if (tensionPage >= totalPages) tensionPage = Math.max(0, totalPages - 1);
+    const start = tensionPage * pageSize;
+    items = tensions.slice(start, start + pageSize);
+    if (pager) {
+      const prevBtn = el(
+        "button",
+        { type: "button", class: "present-btn" },
+        [el("span", { class: "rtl-flip", "aria-hidden": "true", text: "←" }), " ", t("r.presentPrev")],
+      );
+      prevBtn.disabled = tensionPage === 0;
+      prevBtn.addEventListener("click", () => {
+        if (tensionPage > 0) {
+          tensionPage--;
+          renderTensions(currentSynthesis?.tensions || []);
+          updatePresentHud();
+        }
+      });
+      const nextBtn = el(
+        "button",
+        { type: "button", class: "present-btn" },
+        [t("r.presentNext"), " ", el("span", { class: "rtl-flip", "aria-hidden": "true", text: "→" })],
+      );
+      nextBtn.disabled = tensionPage >= totalPages - 1;
+      nextBtn.addEventListener("click", () => {
+        if (tensionPage < totalPages - 1) {
+          tensionPage++;
+          renderTensions(currentSynthesis?.tensions || []);
+          updatePresentHud();
+        }
+      });
+      const label = el("span", {
+        class: "pager-status",
+        text: t("r.tensionsPage", {
+          page: formatNumber(tensionPage + 1, lang),
+          total: formatNumber(totalPages, lang),
+        }),
+      });
+      pager.append(prevBtn, label, nextBtn);
+      show(pager, true);
+    }
+  }
+
+  for (const tn of items) {
     const colorA = groupColor(tn.groupAId);
     const colorB = groupColor(tn.groupBId);
 
@@ -579,10 +682,12 @@ function renderTensionCitations(tn) {
   const colorA = groupColor(tn.groupAId);
   const colorB = groupColor(tn.groupBId);
 
+  const statMap = new Map((currentMathResult?.statementStats || []).map((s) => [s.sid, s]));
   const rows = [];
   for (const sid of tn.citedStatementIds) {
     const statA = groupA?.statementStats?.find((s) => s.sid === sid);
     const statB = groupB?.statementStats?.find((s) => s.sid === sid);
+    const globalStat = statMap.get(sid);
 
     const chip = citationButton(sid);
     const nodes = [chip];
@@ -613,7 +718,29 @@ function renderTensionCitations(tn) {
       nodes.push(comp);
     }
 
-    rows.push(el("div", { class: "tension-citation-item" }, nodes));
+    if (presentMode && globalStat && globalStat.seen > 0) {
+      nodes.push(
+        el("span", {
+          class: "tally-chip",
+          text: t("r.tallyShort", {
+            a: formatNumber(globalStat.agrees ?? 0, lang),
+            d: formatNumber(globalStat.disagrees ?? 0, lang),
+            p: formatNumber(globalStat.passes ?? 0, lang),
+            n: formatNumber(globalStat.seen, lang),
+          }),
+        }),
+      );
+    }
+
+    const row = el("div", { class: "tension-citation-item" }, nodes);
+    if (presentMode) {
+      row.classList.add("is-clickable");
+      row.addEventListener("click", (event) => {
+        if (event.target.closest("button")) return;
+        jumpToStatement(sid);
+      });
+    }
+    rows.push(row);
   }
 
   return el("div", { class: "tension-citations-list citations-row" }, [
@@ -692,13 +819,36 @@ function renderBridging(result) {
     container.append(el("p", { class: "muted", text: t("r.bridgingEmpty") }));
     return;
   }
+  const statMap = new Map((result.statementStats || []).map((s) => [s.sid, s]));
   for (const s of bridging.statements.slice(0, 8)) {
     const score = (s.score >= 0 ? "+" : "") + s.score.toFixed(2);
+    const stat = statMap.get(s.sid);
+    const tallyNode = stat && stat.seen > 0
+      ? el("span", {
+          class: "tally-chip",
+          text: t("r.tallyShort", {
+            a: formatNumber(stat.agrees, lang),
+            d: formatNumber(stat.disagrees, lang),
+            p: formatNumber(stat.passes, lang),
+            n: formatNumber(stat.seen, lang),
+          }),
+        })
+      : null;
     const line = statementLine(s.sid, [
       el("span", { class: `tag ${s.score >= 0 ? "agree" : "disagree"}`, text: t("r.bridgingScore", { score }) }),
       el("span", { class: "tag pending", text: t("r.bridgingPolarity", { polarity: Math.round(s.polarity * 100) }) }),
+      tallyNode,
     ]);
-    if (line) container.append(line);
+    if (line) {
+      if (presentMode) {
+        line.classList.add("is-clickable");
+        line.addEventListener("click", (event) => {
+          if (event.target.closest("button")) return;
+          jumpToStatement(s.sid);
+        });
+      }
+      container.append(line);
+    }
   }
 }
 
@@ -942,6 +1092,7 @@ async function refresh(options = {}) {
 
   if (!infoLoaded) {
     const info = await api(`/api/conversations/${convId}?lang=${encodeURIComponent(lang)}`, fetchOptions);
+    convTitleText = info.title;
     document.getElementById("conv-title").textContent = info.title;
     document.getElementById("conv-description").textContent = info.description;
     document.title = `${info.title} · ${t("r.title")} — Pocket Polis`;
@@ -1003,6 +1154,11 @@ async function refresh(options = {}) {
     n: formatNumber(result.nParticipantsClustered, lang),
     m: formatNumber(result.inclusionThreshold, lang),
   });
+  syncYouNoteVisibility();
+  updatePresentHud();
+  if (spotlightSid !== null) {
+    renderSpotlight();
+  }
 }
 
 document.getElementById("clear-theme-filter")?.addEventListener("click", () => {
@@ -1013,15 +1169,372 @@ document.getElementById("clear-theme-filter")?.addEventListener("click", () => {
 
 document.getElementById("refresh").addEventListener("click", () => refresh({ force: true }).catch((e) => fail(e.message)));
 
-document.getElementById("present-mode-toggle")?.addEventListener("click", () => {
-  setPresentMode(!presentMode);
+function stageUrlSync() {
   try {
     const url = new URL(location.href);
-    if (presentMode) url.searchParams.set("present", "1");
-    else url.searchParams.delete("present");
+    if (presentMode) {
+      url.searchParams.set("present", "1");
+      if (presentStage !== "map") url.searchParams.set("stage", presentStage);
+      else url.searchParams.delete("stage");
+    } else {
+      url.searchParams.delete("present");
+      url.searchParams.delete("stage");
+    }
     history.replaceState(null, "", url.toString());
   } catch {
     /* ignore */
+  }
+}
+
+function buildPresenterSteps() {
+  const steps = [{ stage: "map", groupId: null, label: tf("m.uncommonGround", "罕見共識", "Uncommon ground") }];
+  const groups = currentMathResult?.groups || [];
+  for (const g of groups) {
+    steps.push({
+      stage: "map",
+      groupId: g.id,
+      label: t("r.groupChip", { label: g.label, size: formatNumber(g.size, lang) }),
+    });
+  }
+  const tCount = currentSynthesis?.tensions?.length || 0;
+  const tPages = tCount > 2 ? Math.ceil(tCount / 2) : 1;
+  for (let p = 0; p < tPages; p++) {
+    steps.push({
+      stage: "tensions",
+      page: p,
+      label: tPages > 1 ? `${t("r.stageTensions")} ${p + 1}/${tPages}` : t("r.stageTensions"),
+    });
+  }
+  steps.push({ stage: "bridging", label: t("r.stageBridging") });
+  steps.push({ stage: "summary", label: t("r.stageSummary") });
+  return steps;
+}
+
+function findCurrentStepIndex(steps) {
+  if (presentStage === "map") {
+    const gid = reportMap.getSelectedGroupId();
+    const idx = steps.findIndex((s) => s.stage === "map" && s.groupId === gid);
+    return idx >= 0 ? idx : 0;
+  }
+  if (presentStage === "tensions") {
+    const idx = steps.findIndex((s) => s.stage === "tensions" && s.page === tensionPage);
+    return idx >= 0 ? idx : steps.findIndex((s) => s.stage === "tensions");
+  }
+  return steps.findIndex((s) => s.stage === presentStage);
+}
+
+function setPresentStage(nextStage, opts = {}) {
+  const stage = PRESENT_STAGES.includes(nextStage) ? nextStage : "map";
+  const stageChanged = stage !== presentStage;
+  presentStage = stage;
+  if (stage === "tensions" && (stageChanged || typeof opts.page === "number")) {
+    tensionPage = typeof opts.page === "number" ? Math.max(0, opts.page) : 0;
+  }
+  if (presentMode) {
+    document.body.dataset.presentStage = presentStage;
+    if (presentStage === "tensions" || presentStage === "bridging") {
+      const deep = document.getElementById("deep-analysis");
+      if (deep) deep.open = true;
+    }
+  }
+  if (presentStage === "tensions" && currentSynthesis?.tensions) {
+    renderTensions(currentSynthesis.tensions);
+  }
+  stageUrlSync();
+  updatePresentHud();
+  window.scrollTo({ top: 0, behavior: "auto" });
+}
+
+function setPresentTheme(theme) {
+  presentTheme = theme === "dark" ? "dark" : "light";
+  if (presentMode) {
+    document.body.dataset.presentTheme = presentTheme;
+  }
+  const toggleBtn = document.getElementById("present-theme-toggle");
+  if (toggleBtn) {
+    toggleBtn.textContent = presentTheme === "dark" ? t("r.presentLight") : t("r.presentDark");
+  }
+  if (currentMathResult) {
+    reportMap.rerenderTheme();
+  }
+  syncYouNoteVisibility();
+}
+
+function stepPresenter(delta) {
+  const steps = buildPresenterSteps();
+  if (steps.length === 0) return;
+  let cur = findCurrentStepIndex(steps);
+  if (cur < 0) cur = delta > 0 ? -1 : 0;
+  const nextIdx = Math.max(0, Math.min(steps.length - 1, cur + delta));
+  const step = steps[nextIdx];
+  if (!step) return;
+  if (step.stage === "map") {
+    if (presentStage !== "map") setPresentStage("map");
+    reportMap.selectGroup(step.groupId);
+  } else if (step.stage === "tensions") {
+    setPresentStage("tensions", { page: step.page ?? 0 });
+  } else {
+    setPresentStage(step.stage);
+  }
+}
+
+function updatePresentHud() {
+  const titleEl = document.getElementById("present-title");
+  if (titleEl && convTitleText) titleEl.textContent = convTitleText;
+  const kpisEl = document.getElementById("present-kpis");
+  if (kpisEl && currentMathResult) {
+    const clusteredNote =
+      currentMathResult.nParticipantsClustered > 0 &&
+      currentMathResult.nParticipantsClustered < currentMathResult.nParticipantsTotal
+        ? ` (${t("r.onMap", { n: formatNumber(currentMathResult.nParticipantsClustered, lang) })})`
+        : "";
+    kpisEl.textContent = [
+      `${formatNumber(currentMathResult.nParticipantsTotal, lang)} ${t("r.participants")}${clusteredNote}`,
+      `${formatNumber(currentMathResult.nVotes, lang)} ${t("r.votes")}`,
+      `${formatNumber(currentMathResult.nStatements, lang)} ${t("r.statements")}`,
+      `${formatNumber(currentMathResult.k, lang)} ${t("r.groups")}`,
+    ].join(" · ");
+  }
+  for (const pill of document.querySelectorAll(".stage-pill")) {
+    const s = pill.getAttribute("data-stage");
+    const active = s === presentStage;
+    pill.classList.toggle("active", active);
+    pill.setAttribute("aria-selected", String(active));
+  }
+  const steps = buildPresenterSteps();
+  const curIdx = findCurrentStepIndex(steps);
+  const stepLabel = document.getElementById("present-step-label");
+  if (stepLabel) {
+    stepLabel.textContent = curIdx >= 0 ? `${steps[curIdx].label} (${curIdx + 1}/${steps.length})` : t("r.stageAll");
+  }
+  const prevBtn = document.getElementById("present-prev");
+  const nextBtn = document.getElementById("present-next");
+  if (prevBtn) prevBtn.disabled = curIdx <= 0;
+  if (nextBtn) nextBtn.disabled = curIdx >= steps.length - 1;
+
+  const themeBtn = document.getElementById("present-theme-toggle");
+  if (themeBtn) {
+    themeBtn.textContent = presentTheme === "dark" ? t("r.presentLight") : t("r.presentDark");
+  }
+}
+
+function renderSpotlight() {
+  const modal = document.getElementById("statement-spotlight");
+  if (!modal) return;
+  if (spotlightSid === null || !currentMathResult) {
+    modal.replaceChildren();
+    show(modal, false);
+    return;
+  }
+  const allStats = (currentMathResult.statementStats || []).slice().sort((a, b) => a.sid - b.sid);
+  const stat = allStats.find((s) => s.sid === spotlightSid);
+  const st = statementIndex.get(spotlightSid);
+  if (!stat && !st) {
+    spotlightSid = null;
+    modal.replaceChildren();
+    show(modal, false);
+    return;
+  }
+  const curIdx = allStats.findIndex((s) => s.sid === spotlightSid);
+  const total = Math.max(stat?.seen ?? 0, 1);
+  const agrees = stat?.agrees ?? 0;
+  const disagrees = stat?.disagrees ?? 0;
+  const passes = stat?.passes ?? 0;
+  const seen = stat?.seen ?? 0;
+
+  const [quoteNode, transToggle] = buildStatementTextNode(st, `#${spotlightSid}`, "spotlight-quote");
+  quoteNode.id = "spotlight-quote";
+
+  const bar = el("div", { class: "spotlight-bar vote-bar" });
+  for (const [cls, n] of [
+    ["agree", agrees],
+    ["disagree", disagrees],
+    ["pass", passes],
+  ]) {
+    const seg = el("div", { class: cls });
+    seg.style.width = `${(n / total) * 100}%`;
+    bar.append(seg);
+  }
+
+  const prevStmtBtn = el(
+    "button",
+    { type: "button", class: "present-btn" },
+    [el("span", { class: "rtl-flip", "aria-hidden": "true", text: "←" }), " ", t("r.presentPrev")],
+  );
+  prevStmtBtn.disabled = curIdx <= 0;
+  prevStmtBtn.addEventListener("click", () => {
+    if (curIdx > 0) openSpotlight(allStats[curIdx - 1].sid);
+  });
+
+  const nextStmtBtn = el(
+    "button",
+    { type: "button", class: "present-btn" },
+    [t("r.presentNext"), " ", el("span", { class: "rtl-flip", "aria-hidden": "true", text: "→" })],
+  );
+  nextStmtBtn.disabled = curIdx < 0 || curIdx >= allStats.length - 1;
+  nextStmtBtn.addEventListener("click", () => {
+    if (curIdx >= 0 && curIdx < allStats.length - 1) openSpotlight(allStats[curIdx + 1].sid);
+  });
+
+  const closeBtn = el("button", { type: "button", class: "present-btn spotlight-close", text: `${t("r.spotlightClose")} (Esc)` });
+  closeBtn.addEventListener("click", closeSpotlight);
+
+  const header = el("div", { class: "spotlight-header" }, [
+    el("div", { class: "spotlight-id-row" }, [
+      el("span", { class: "sid-chip", text: `#${spotlightSid}` }),
+      transToggle,
+    ]),
+    el("div", { class: "spotlight-nav" }, [prevStmtBtn, nextStmtBtn, closeBtn]),
+  ]);
+
+  const countsRow = el("div", { class: "spotlight-counts-row" }, [
+    el("span", {
+      class: "spotlight-counts-main",
+      text: t("r.counts", {
+        a: formatNumber(agrees, lang),
+        d: formatNumber(disagrees, lang),
+        p: formatNumber(passes, lang),
+        ap: Math.round((agrees / total) * 100),
+        dp: Math.round((disagrees / total) * 100),
+      }),
+    }),
+    el("span", { class: "spotlight-total", text: t("r.votesTotal", { n: formatNumber(seen, lang) }) }),
+  ]);
+
+  const groupNodes = [];
+  for (const g of currentMathResult.groups || []) {
+    if (g.statsRedacted || !Array.isArray(g.statementStats)) continue;
+    const gs = g.statementStats.find((x) => x.sid === spotlightSid);
+    if (!gs || gs.seen <= 0) continue;
+    const dot = el("span", { class: "dot" });
+    dot.style.backgroundColor = groupColor(g.id);
+    const card = el("div", { class: "spotlight-group-chip" }, [
+      el("span", { class: "spotlight-group-head" }, [
+        dot,
+        el("strong", { text: t("r.groupChip", { label: g.label, size: formatNumber(g.size, lang) }) }),
+      ]),
+      el("span", {
+        class: "tally-chip",
+        text: t("r.tallyShort", {
+          a: formatNumber(gs.agrees, lang),
+          d: formatNumber(gs.disagrees, lang),
+          p: formatNumber(gs.passes, lang),
+          n: formatNumber(gs.seen, lang),
+        }),
+      }),
+    ]);
+    groupNodes.push(card);
+  }
+
+  const cardChildren = [header, quoteNode, bar, countsRow];
+  if (groupNodes.length > 0) {
+    cardChildren.push(el("div", { class: "spotlight-groups" }, groupNodes));
+  }
+
+  const dialogCard = el("div", { class: "card spotlight-card" }, cardChildren);
+  modal.replaceChildren(dialogCard);
+  show(modal, true);
+  closeBtn.focus();
+}
+
+function openSpotlight(sid) {
+  spotlightSid = Number(sid);
+  renderSpotlight();
+}
+
+function closeSpotlight() {
+  if (spotlightSid === null) return;
+  spotlightSid = null;
+  renderSpotlight();
+}
+
+document.getElementById("present-mode-toggle")?.addEventListener("click", () => {
+  setPresentMode(!presentMode);
+  stageUrlSync();
+});
+
+document.getElementById("present-exit")?.addEventListener("click", () => {
+  setPresentMode(false);
+  stageUrlSync();
+});
+
+document.getElementById("present-refresh")?.addEventListener("click", () => {
+  refresh({ force: true }).catch((e) => fail(e.message));
+});
+
+document.getElementById("present-theme-toggle")?.addEventListener("click", () => {
+  setPresentTheme(presentTheme === "dark" ? "light" : "dark");
+});
+
+document.getElementById("present-prev")?.addEventListener("click", () => stepPresenter(-1));
+document.getElementById("present-next")?.addEventListener("click", () => stepPresenter(1));
+
+for (const stageBtn of document.querySelectorAll(".stage-pill")) {
+  stageBtn.addEventListener("click", () => {
+    const s = stageBtn.getAttribute("data-stage");
+    if (s) setPresentStage(s);
+  });
+}
+
+document.getElementById("statement-spotlight")?.addEventListener("click", (event) => {
+  if (event.target.id === "statement-spotlight") {
+    closeSpotlight();
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (!presentMode) return;
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  const tag = event.target?.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+  if (spotlightSid !== null) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeSpotlight();
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      const allStats = (currentMathResult?.statementStats || []).slice().sort((a, b) => a.sid - b.sid);
+      const idx = allStats.findIndex((s) => s.sid === spotlightSid);
+      if (idx >= 0) {
+        const nextIdx = event.key === "ArrowRight" ? idx + 1 : idx - 1;
+        if (nextIdx >= 0 && nextIdx < allStats.length) openSpotlight(allStats[nextIdx].sid);
+      }
+    }
+    return;
+  }
+
+  if (event.key === "ArrowRight" || event.key === "PageDown") {
+    event.preventDefault();
+    stepPresenter(1);
+  } else if (event.key === "ArrowLeft" || event.key === "PageUp") {
+    event.preventDefault();
+    stepPresenter(-1);
+  } else if (event.key >= "1" && event.key <= "5") {
+    event.preventDefault();
+    setPresentStage(PRESENT_STAGES[Number(event.key) - 1]);
+  } else if (event.key === "0" || event.key === "u" || event.key === "U") {
+    event.preventDefault();
+    if (presentStage !== "map") setPresentStage("map");
+    reportMap.selectGroup(null);
+  } else if (/^[a-eA-E]$/.test(event.key)) {
+    const gIds = reportMap.getGroupIds();
+    const gIdx = event.key.toUpperCase().charCodeAt(0) - 65;
+    if (gIdx >= 0 && gIdx < gIds.length) {
+      event.preventDefault();
+      if (presentStage !== "map") setPresentStage("map");
+      reportMap.selectGroup(gIds[gIdx]);
+    }
+  } else if (event.key === "t" || event.key === "T") {
+    event.preventDefault();
+    setPresentTheme(presentTheme === "dark" ? "light" : "dark");
+  } else if (event.key === "r" || event.key === "R") {
+    event.preventDefault();
+    refresh({ force: true }).catch((e) => fail(e.message));
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    if (presentStage !== "map") setPresentStage("map");
+    reportMap.selectGroup(null);
   }
 });
 
@@ -1032,7 +1545,11 @@ window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change"
 (async () => {
   await initI18n();
   applyI18n();
-  setPresentMode(new URLSearchParams(location.search).get("present") === "1");
+  const params = new URLSearchParams(location.search);
+  const initialStage = params.get("stage") || "map";
+  const initialTheme = params.get("theme") === "dark" ? "dark" : "light";
+  presentTheme = initialTheme;
+  setPresentMode(params.get("present") === "1", { stage: initialStage });
   mountLangSwitch(document.getElementById("lang-switch"));
 
   if (lang !== "zh-TW" && lang !== "zh-CN") {

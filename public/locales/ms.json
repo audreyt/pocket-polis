@@ -131,6 +131,20 @@
   "r.showTranslation": "Tunjuk terjemahan",
   "r.presentMode": "Mod persembahan",
   "r.exitPresentMode": "Keluar dari mod persembahan",
+  "r.stageMap": "Peta",
+  "r.stageTensions": "Ketegangan",
+  "r.stageBridging": "Penghubung",
+  "r.stageSummary": "Ringkasan",
+  "r.stageAll": "Semua kenyataan",
+  "r.presentPrev": "Sebelum",
+  "r.presentNext": "Seterusnya",
+  "r.presentDark": "Gelap",
+  "r.presentLight": "Cerah",
+  "r.spotlightClose": "Tutup",
+  "r.votesTotal": "{n} undian",
+  "r.tallyShort": "{a} Setuju · {d} Bantah · {p} Langkau / {n}",
+  "r.passWord": "langkau",
+  "r.tensionsPage": "Halaman {page} / {total}",
   "m.liveTitle": "Peta pendapat langsung",
   "m.fullReport": "Laporan penuh",
   "m.interactHint": "Klik mana-mana kluster untuk melihat ringkasan kumpulannya; klik di luar untuk melihat titik persamaan.",
@@ -245,5 +259,6 @@
   "x.noDescription": "(tiada penerangan)",
   "x.createTitle": "Mulakan perbincangan anda",
   "x.createHint": "Tulis satu soalan dan beberapa kenyataan permulaan — anda boleh mula mengumpul pandangan dalam seminit.",
-  "x.createButton": "Mula dalam satu langkah"
+  "x.createButton": "Mula dalam satu langkah",
+  "r.onMap": "{n} di peta"
 }

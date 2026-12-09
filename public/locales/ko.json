@@ -131,6 +131,20 @@
   "r.showTranslation": "번역 보기",
   "r.presentMode": "발표 모드",
   "r.exitPresentMode": "발표 모드 종료",
+  "r.stageMap": "의견 지도",
+  "r.stageTensions": "긴장과 질문",
+  "r.stageBridging": "브리징 순위",
+  "r.stageSummary": "핵심 요약",
+  "r.stageAll": "모든 의견",
+  "r.presentPrev": "이전",
+  "r.presentNext": "다음",
+  "r.presentDark": "어둡게",
+  "r.presentLight": "밝게",
+  "r.spotlightClose": "닫기",
+  "r.votesTotal": "총 {n}표",
+  "r.tallyShort": "찬성 {a} · 반대 {d} · 패스 {p} / {n}",
+  "r.passWord": "패스",
+  "r.tensionsPage": "{total}페이지 중 {page}",
   "m.liveTitle": "실시간 의견 지도",
   "m.fullReport": "전체 보고서",
   "m.interactHint": "클러스터를 클릭하면 해당 그룹 요약을 볼 수 있고, 바깥을 클릭하면 공통 기반을 볼 수 있습니다.",
@@ -245,5 +259,6 @@
   "x.noDescription": "(설명이 없습니다)",
   "x.createTitle": "직접 시작해 보세요",
   "x.createHint": "질문과 몇 개의 초기 의견을 적으면 1분 안에 다양한 의견을 모을 수 있습니다.",
-  "x.createButton": "한 번에 시작하기"
+  "x.createButton": "한 번에 시작하기",
+  "r.onMap": "지도에 {n}명"
 }

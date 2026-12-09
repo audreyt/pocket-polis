@@ -131,6 +131,20 @@
   "r.showTranslation": "הצג תרגום",
   "r.presentMode": "מצב הצגה",
   "r.exitPresentMode": "יציאה ממצב הצגה",
+  "r.stageMap": "מפה",
+  "r.stageTensions": "מתחים",
+  "r.stageBridging": "גישור",
+  "r.stageSummary": "סיכום",
+  "r.stageAll": "כל ההצהרות",
+  "r.presentPrev": "הקודם",
+  "r.presentNext": "הבא",
+  "r.presentDark": "כהה",
+  "r.presentLight": "בהיר",
+  "r.spotlightClose": "סגירה",
+  "r.votesTotal": "{n} הצבעות",
+  "r.tallyShort": "{a} בעד · {d} נגד · {p} דילוג / {n}",
+  "r.passWord": "דילוג",
+  "r.tensionsPage": "עמוד {page} מתוך {total}",
   "m.liveTitle": "מפת דעות חיה",
   "m.fullReport": "דוח מלא",
   "m.interactHint": "לחצו על אשכול כדי לראות את סיכום הקבוצה; לחצו בחוץ כדי לראות מכנה משותף מפתיע.",
@@ -245,5 +259,6 @@
   "x.noDescription": "(לא נכתב תיאור)",
   "x.createTitle": "פתחו דיון משלכם",
   "x.createHint": "כתבו שאלה וכמה הצהרות פתיחה — תוך דקה כבר תוכלו לאסוף דעות.",
-  "x.createButton": "פתיחה בצעד אחד"
+  "x.createButton": "פתיחה בצעד אחד",
+  "r.onMap": "{n} במפה"
 }

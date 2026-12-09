@@ -131,6 +131,20 @@
   "r.showTranslation": "Übersetzung anzeigen",
   "r.presentMode": "Präsentationsmodus",
   "r.exitPresentMode": "Präsentationsmodus beenden",
+  "r.stageMap": "Karte",
+  "r.stageTensions": "Spannungen",
+  "r.stageBridging": "Brücken",
+  "r.stageSummary": "Überblick",
+  "r.stageAll": "Alle Aussagen",
+  "r.presentPrev": "Zurück",
+  "r.presentNext": "Weiter",
+  "r.presentDark": "Dunkel",
+  "r.presentLight": "Hell",
+  "r.spotlightClose": "Schließen",
+  "r.votesTotal": "{n} Stimmen",
+  "r.tallyShort": "{a} Pro · {d} Kontra · {p} Enth. / {n}",
+  "r.passWord": "enth.",
+  "r.tensionsPage": "Seite {page} von {total}",
   "m.liveTitle": "Live-Meinungskarte",
   "m.fullReport": "Vollständiger Bericht",
   "m.interactHint": "Klicken Sie auf eine Gruppe für ihre Zusammenfassung; klicken Sie daneben für unerwartete Gemeinsamkeiten.",
@@ -245,5 +259,6 @@
   "x.noDescription": "(keine Beschreibung angegeben)",
   "x.createTitle": "Eigene Diskussion starten",
   "x.createHint": "Schreiben Sie eine Frage und ein paar Startaussagen — innerhalb einer Minute sammeln Sie bereits Meinungen.",
-  "x.createButton": "In einem Schritt starten"
+  "x.createButton": "In einem Schritt starten",
+  "r.onMap": "{n} auf der Karte"
 }

@@ -131,6 +131,20 @@
   "r.showTranslation": "ترجمہ دکھائیں",
   "r.presentMode": "پیشکاری وضع",
   "r.exitPresentMode": "پیشکاری وضع سے نکلیں",
+  "r.stageMap": "نقشہ",
+  "r.stageTensions": "تناؤ اور سوالات",
+  "r.stageBridging": "برجنگ",
+  "r.stageSummary": "خلاصہ",
+  "r.stageAll": "تمام بیانات",
+  "r.presentPrev": "پچھلا",
+  "r.presentNext": "اگلا",
+  "r.presentDark": "تاریک",
+  "r.presentLight": "روشن",
+  "r.spotlightClose": "بند کریں",
+  "r.votesTotal": "{n} ووٹ",
+  "r.tallyShort": "{a} متفق · {d} غیر متفق · {p} چھوڑیں / {n}",
+  "r.passWord": "چھوڑیں",
+  "r.tensionsPage": "صفحہ {page} از {total}",
   "m.liveTitle": "لائیو آراء کا نقشہ",
   "m.fullReport": "مکمل رپورٹ",
   "m.interactHint": "کسی گروہ کا خلاصہ دیکھنے کے لیے اس کے کلسٹر پر کلک کریں؛ مشترکہ بنیاد دیکھنے کے لیے باہر کلک کریں۔",
@@ -245,5 +259,6 @@
   "x.noDescription": "(کوئی تفصیل نہیں دی گئی)",
   "x.createTitle": "اپنی گفتگو خود شروع کریں",
   "x.createHint": "ایک سوال اور چند ابتدائی بیانات لکھیں — آپ ایک منٹ کے اندر آراء جمع کرنا شروع کر سکتے ہیں۔",
-  "x.createButton": "ایک قدم میں شروع کریں"
+  "x.createButton": "ایک قدم میں شروع کریں",
+  "r.onMap": "نقشے پر {n}"
 }

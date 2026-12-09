@@ -787,4 +787,41 @@ describe("即時互動意見地圖與本地投影（#live-map-section / opinion-
     expect(css.indexOf(".you-pulse")).toBeLessThan(rmIdx);
     expect(css.slice(rmIdx)).toMatch(/\.you-pulse[^{]*\{[^}]*animation:\s*none\s*!important/);
   });
+
+  it("簡報模式（Zoom 螢幕分享與焦點放大鏡）：Stage HUD、Spotlight、防溢字體、暗色切換與無閃爍契約", () => {
+    const html = read("public/report.html");
+    const css = read("public/style.css");
+    const reportJs = read("public/js/report.js");
+    const opinionMapJs = read("public/js/opinion-map.js");
+
+    expect(html).toContain('id="present-hud"');
+    expect(html).toContain('id="present-prev"');
+    expect(html).toContain('id="present-next"');
+    expect(html).toContain('class="rtl-flip"');
+    for (const stage of ["map", "tensions", "bridging", "summary", "all"]) {
+      expect(html).toContain(`data-stage="${stage}"`);
+    }
+    expect(html).toContain('id="statement-spotlight"');
+
+    // Latin-first font stack prevents stretched CJK hyphens in English mode; explicit CJK overrides follow
+    expect(css.indexOf('"SF Pro Text"')).toBeLessThan(css.indexOf('"PingFang TC"'));
+    expect(css).toContain(":lang(zh-Hant)");
+    expect(css).toContain('body.present-mode[data-present-theme="dark"]');
+    expect(css).toContain(".statement-spotlight");
+    expect(css).toMatch(/body\.present-mode \.tag\.agree\s*\{[^}]*background:\s*#15803d/);
+
+    expect(reportJs).toContain("function setPresentStage(");
+    expect(reportJs).toContain("function setPresentTheme(");
+    expect(reportJs).toContain("function stepPresenter(");
+    expect(reportJs).toContain("function openSpotlight(");
+    expect(reportJs).toContain('t("r.onMap"');
+    expect(reportJs).toContain('event.key === "t" || event.key === "T"');
+    expect(reportJs).toMatch(/if \(spotlightSid !== null\)[\s\S]*?event\.key === "Escape"[\s\S]*?closeSpotlight\(\)/);
+
+    expect(opinionMapJs).toMatch(/if \(!you\)\s*\{\s*if \(document\.body\?\.classList\.contains\("present-mode"\)\)/);
+    expect(opinionMapJs).toContain('dot.classList.toggle("is-dimmed", isDimmed)');
+    expect(opinionMapJs).toContain("drawCanvasDots(canvasNodeRef, mathResult.points, viewport.toScreen, W, H, selectedGroupId)");
+    expect(opinionMapJs).toContain("groupTally && groupTally.seen > 0");
+    expect(opinionMapJs).toContain("isPresent && kp.citedStatementIds?.length === 1 && primaryStmt?.text");
+  });
 });

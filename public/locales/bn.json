@@ -131,6 +131,20 @@
   "r.showTranslation": "অনুবাদ দেখান",
   "r.presentMode": "উপস্থাপনা মোড",
   "r.exitPresentMode": "উপস্থাপনা মোড থেকে বের হোন",
+  "r.stageMap": "মানচিত্র",
+  "r.stageTensions": "মতভেদ ও প্রশ্ন",
+  "r.stageBridging": "সেতুবন্ধন",
+  "r.stageSummary": "সারসংক্ষেপ",
+  "r.stageAll": "সব মতামত",
+  "r.presentPrev": "পূর্ববর্তী",
+  "r.presentNext": "পরবর্তী",
+  "r.presentDark": "গাঢ়",
+  "r.presentLight": "হালকা",
+  "r.spotlightClose": "বন্ধ করুন",
+  "r.votesTotal": "{n} ভোট",
+  "r.tallyShort": "{a} একমত · {d} দ্বিমত · {p} পাস / {n}",
+  "r.passWord": "পাস",
+  "r.tensionsPage": "পৃষ্ঠা {page} / {total}",
   "m.liveTitle": "সরাসরি মতামত মানচিত্র",
   "m.fullReport": "সম্পূর্ণ প্রতিবেদন",
   "m.interactHint": "কোনো দলের সারসংক্ষেপ দেখতে সেই ক্লাস্টারে ক্লিক করুন; সাধারণ ভিত্তি দেখতে বাইরে ক্লিক করুন।",
@@ -245,5 +259,6 @@
   "x.noDescription": "(কোনো বিবরণ দেওয়া হয়নি)",
   "x.createTitle": "নিজের আলোচনা শুরু করুন",
   "x.createHint": "একটি প্রশ্ন ও কয়েকটি প্রাথমিক মতামত লিখুন — এক মিনিটের মধ্যেই সবার মতামত সংগ্রহ শুরু করতে পারবেন।",
-  "x.createButton": "এক ধাপে শুরু করুন"
+  "x.createButton": "এক ধাপে শুরু করুন",
+  "r.onMap": "মানচিত্রে {n}"
 }

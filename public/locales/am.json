@@ -131,6 +131,20 @@
   "r.showTranslation": "ትርጉም አሳይ",
   "r.presentMode": "የማሳያ ሁነታ",
   "r.exitPresentMode": "ከማሳያ ሁነታ ውጣ",
+  "r.stageMap": "ካርታ",
+  "r.stageTensions": "ልዩነቶች",
+  "r.stageBridging": "አገናኝ",
+  "r.stageSummary": "ማጠቃለያ",
+  "r.stageAll": "ሁሉም ሐሳቦች",
+  "r.presentPrev": "ቀዳሚ",
+  "r.presentNext": "ቀጣይ",
+  "r.presentDark": "ጨለማ",
+  "r.presentLight": "ብርሃን",
+  "r.spotlightClose": "ዝጋ",
+  "r.votesTotal": "{n} ድምፆች",
+  "r.tallyShort": "{a} ድጋፍ · {d} ተቃውሞ · {p} እለፍ / {n}",
+  "r.passWord": "እለፍ",
+  "r.tensionsPage": "ገጽ {page} ከ {total}",
   "m.liveTitle": "የቀጥታ የአስተያየት ካርታ",
   "m.fullReport": "ሙሉ ሪፖርት",
   "m.interactHint": "የቡድኑን ማጠቃለያ ለማየት ክላስተሩን ይጫኑ፤ የጋራ መሰረቱን ለማየት ከውጭ ይጫኑ።",
@@ -245,5 +259,6 @@
   "x.noDescription": "(ምንም መግለጫ አልተሰጠም)",
   "x.createTitle": "የራስዎን ይጀምሩ",
   "x.createHint": "አንድ ጥያቄ እና ጥቂት መነሻ አስተያየቶችን ይጻፉ — በአንድ ደቂቃ ውስጥ ሐሳቦችን መሰብሰብ መጀመር ይችላሉ።",
-  "x.createButton": "በአንድ እርምጃ ይጀምሩ"
+  "x.createButton": "በአንድ እርምጃ ይጀምሩ",
+  "r.onMap": "{n} ካርታ ላይ"
 }
