@@ -185,5 +185,15 @@
   "a.aiModeration": "Moderasi AI (Clef + Clairic)",
   "a.aiModOff": "Dimatikan (gunakan tetapan kelulusan manual atau automatik)",
   "a.aiModAssist": "Saringan awal AI + semakan manusia",
-  "a.aiModAuto": "Gerbang automatik AI yang ketat + terjemahan automatik 30 bahasa"
+  "a.aiModAuto": "Gerbang automatik AI yang ketat + terjemahan automatik 30 bahasa",
+  "m.liveTitle": "Peta pendapat langsung",
+  "m.fullReport": "Laporan penuh",
+  "m.interactHint": "Klik mana-mana kluster untuk melihat ringkasan kumpulannya; klik di luar untuk melihat titik persamaan.",
+  "m.uncommonGround": "Titik persamaan luar biasa",
+  "m.uncommonHint": "Prinsip dan kenyataan yang dikongsi bersama merentas kumpulan yang berbeza pandangan.",
+  "m.backToUncommon": "Tunjukkan titik persamaan",
+  "m.yourGroup": "Kumpulan anda",
+  "m.voteToAppear": "Beri undi untuk melihat kedudukan anda pada peta.",
+  "m.youTentative": "Penempatan awal dalam Kumpulan {label} selepas {voted} undian — terus dikemas kini secara langsung semasa anda mengundi.",
+  "m.youCluster": "Anda ditempatkan dalam Kumpulan {label} ({voted} undian)."
 }

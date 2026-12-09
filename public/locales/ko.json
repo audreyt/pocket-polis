@@ -185,5 +185,15 @@
   "a.aiModeration": "AI 검토 (Clef + Clairic)",
   "a.aiModOff": "끔 (수동 또는 자동 승인 설정 사용)",
   "a.aiModAssist": "AI 사전 검토 + 사람 검토",
-  "a.aiModAuto": "엄격한 AI 자동 검토 + 30개 언어 자동 번역"
+  "a.aiModAuto": "엄격한 AI 자동 검토 + 30개 언어 자동 번역",
+  "m.liveTitle": "실시간 의견 지도",
+  "m.fullReport": "전체 보고서",
+  "m.interactHint": "클러스터를 클릭하면 해당 그룹 요약을 볼 수 있고, 바깥을 클릭하면 공통 기반을 볼 수 있습니다.",
+  "m.uncommonGround": "초당적 공통 기반",
+  "m.uncommonHint": "서로 다른 입장의 그룹들이 함께 공유하는 원칙과 의견입니다.",
+  "m.backToUncommon": "공통 기반 보기",
+  "m.yourGroup": "내 그룹",
+  "m.voteToAppear": "첫 투표를 하면 지도에서 내가 위치한 곳이 표시됩니다.",
+  "m.youTentative": "현재 {voted}표 기준으로 그룹 {label}에 임시 배치되었습니다(투표할수록 실시간으로 이동합니다).",
+  "m.youCluster": "현재 위치는 그룹 {label}입니다({voted}표)."
 }

@@ -185,5 +185,15 @@
   "a.aiModeration": "የAI ማጣለሪያ (Clef + Clairic)",
   "a.aiModOff": "ጠፍቷል (በእጅ ወይም በራስ-ሰር ማጽደቅ ማዋቀሪያ መሠረት)",
   "a.aiModAssist": "የAI ቅድመ-ፍተሻ + የሰው ግምገማ",
-  "a.aiModAuto": "ጠንካራ የAI ራስ-ሰር ቁጥጥር + በ30 ቋንቋዎች ራስ-ሰር ትርጉም"
+  "a.aiModAuto": "ጠንካራ የAI ራስ-ሰር ቁጥጥር + በ30 ቋንቋዎች ራስ-ሰር ትርጉም",
+  "m.liveTitle": "የቀጥታ የአስተያየት ካርታ",
+  "m.fullReport": "ሙሉ ሪፖርት",
+  "m.interactHint": "የቡድኑን ማጠቃለያ ለማየት ክላስተሩን ይጫኑ፤ የጋራ መሰረቱን ለማየት ከውጭ ይጫኑ።",
+  "m.uncommonGround": "ያልተጠበቀ የጋራ መሰረት",
+  "m.uncommonHint": "ልዩነት ባላቸው ቡድኖች መካከል እንኳን የሚጋሩ መርሆዎችና ሀሳቦች።",
+  "m.backToUncommon": "የጋራ መሰረቱን አሳይ",
+  "m.yourGroup": "የእርስዎ ቡድን",
+  "m.voteToAppear": "በካርታው ላይ ያለዎትን ቦታ ለማየት ድምፅ ይስጡ።",
+  "m.youTentative": "ከ {voted} ድምፅ በኋላ በቡድን {label} ውስጥ የመጀመሪያ አቀማመጥ — ድምፅ ሲሰጡ በቀጥታ ይዘምናል።",
+  "m.youCluster": "በቡድን {label} ውስጥ ተመድበዋል ({voted} ድምፅ)።"
 }

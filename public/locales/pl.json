@@ -185,5 +185,15 @@
   "a.aiModeration": "Moderacja AI (Clef + Clairic)",
   "a.aiModOff": "Wyłączona (według ustawienia automatycznego lub ręcznego zatwierdzania)",
   "a.aiModAssist": "Wstępna weryfikacja AI + przegląd przez człowieka",
-  "a.aiModAuto": "Automatyczna weryfikacja AI + automatyczne tłumaczenie na 30 języków"
+  "a.aiModAuto": "Automatyczna weryfikacja AI + automatyczne tłumaczenie na 30 języków",
+  "m.liveTitle": "Mapa opinii na żywo",
+  "m.fullReport": "Pełny raport",
+  "m.interactHint": "Kliknij klaster, aby zobaczyć podsumowanie tej grupy; kliknij poza nim, aby zobaczyć nieoczywiste punkty wspólne.",
+  "m.uncommonGround": "Nieoczywiste punkty wspólne",
+  "m.uncommonHint": "Zasady i stwierdzenia podzielane mimo różnic między grupami.",
+  "m.backToUncommon": "Pokaż punkty wspólne",
+  "m.yourGroup": "Twoja grupa",
+  "m.voteToAppear": "Zagłosuj, aby zobaczyć swoje miejsce na mapie.",
+  "m.youTentative": "Wstępne miejsce w grupie {label} po {voted} głosie/głosach — aktualizuje się na żywo podczas głosowania.",
+  "m.youCluster": "Jesteś w grupie {label} ({voted} głosów)."
 }

@@ -185,5 +185,15 @@
   "a.aiModeration": "Pag-momoderate ng AI (Clef + Clairic)",
   "a.aiModOff": "Naka-off (gamit ang setting ng manu-manong o awtomatikong pag-apruba)",
   "a.aiModAssist": "Paunang pagsala ng AI + pagrerebyu ng tao",
-  "a.aiModAuto": "Mahigpit na awtomatikong pagsala ng AI + awtomatikong pagsasalin sa 30 wika"
+  "a.aiModAuto": "Mahigpit na awtomatikong pagsala ng AI + awtomatikong pagsasalin sa 30 wika",
+  "m.liveTitle": "Live na mapa ng opinyon",
+  "m.fullReport": "Buong ulat",
+  "m.interactHint": "I-click ang anumang kumpol para makita ang buod ng grupong iyon; i-click sa labas para makita ang karaniwang batayan.",
+  "m.uncommonGround": "Hindi karaniwang pagkakaisa",
+  "m.uncommonHint": "Mga prinsipyo at pahayag na pinagsasaluhan ng magkakaibang grupo.",
+  "m.backToUncommon": "Ipakita ang pagkakaisa",
+  "m.yourGroup": "Iyong grupo",
+  "m.voteToAppear": "Bumoto upang makita kung saan ka nakapuwesto sa mapa.",
+  "m.youTentative": "Paunang puwesto sa Grupo {label} pagkatapos ng {voted} boto — patuloy na gumagalaw nang live habang bumoboto ka.",
+  "m.youCluster": "Ikaw ay nasa Grupo {label} ({voted} boto)."
 }

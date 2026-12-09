@@ -185,5 +185,15 @@
   "a.aiModeration": "AI 审核（Clef + Clairic）",
   "a.aiModOff": "关闭（按自动或人工核准设置）",
   "a.aiModAssist": "AI 预检 + 人工审查",
-  "a.aiModAuto": "严格 AI 自动把关 + 30 语种自动翻译"
+  "a.aiModAuto": "严格 AI 自动把关 + 30 语种自动翻译",
+  "m.liveTitle": "实时意见地图",
+  "m.fullReport": "完整报告",
+  "m.interactHint": "点击群组查看该群摘要；点击群外空白处查看跨群共识。",
+  "m.uncommonGround": "跨群非常共识",
+  "m.uncommonHint": "不同立场群组之间依然共同认同的原则与意见。",
+  "m.backToUncommon": "回到跨群共识",
+  "m.yourGroup": "你的群组",
+  "m.voteToAppear": "投下第一票后，地图会实时显示你的位置。",
+  "m.youTentative": "已依你目前的 {voted} 票暂时定位在第 {label} 群（继续投票会实时移动）。",
+  "m.youCluster": "你的位置在第 {label} 群（已投 {voted} 票）。"
 }

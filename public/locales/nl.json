@@ -185,5 +185,15 @@
   "a.aiModeration": "AI-moderatie (Clef + Clairic)",
   "a.aiModOff": "Uit (volgens de instelling voor handmatige of automatische goedkeuring)",
   "a.aiModAssist": "AI-voorscreening + menselijke beoordeling",
-  "a.aiModAuto": "Strikte automatische AI-filter + automatische vertaling in 30 talen"
+  "a.aiModAuto": "Strikte automatische AI-filter + automatische vertaling in 30 talen",
+  "m.liveTitle": "Live meningenkaart",
+  "m.fullReport": "Volledig rapport",
+  "m.interactHint": "Klik op een cluster voor de groepssamenvatting; klik erbuiten voor onverwachte overeenstemming.",
+  "m.uncommonGround": "Onverwachte overeenstemming",
+  "m.uncommonHint": "Principes en stellingen die uiteenlopende groepen toch delen.",
+  "m.backToUncommon": "Toon overeenstemming",
+  "m.yourGroup": "Jouw groep",
+  "m.voteToAppear": "Breng een stem uit om te zien waar je op de kaart staat.",
+  "m.youTentative": "Voorlopige plek in Groep {label} na {voted} stem(men) — schuift live mee terwijl je stemt.",
+  "m.youCluster": "Je bevindt je in Groep {label} ({voted} stemmen)."
 }

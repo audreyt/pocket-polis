@@ -185,5 +185,15 @@
   "a.aiModeration": "AI-moderering (Clef + Clairic)",
   "a.aiModOff": "Av (använder inställningen för manuell eller automatisk godkännande)",
   "a.aiModAssist": "AI-förkontroll + granskning av en person",
-  "a.aiModAuto": "Strikt AI-automatisk granskning + automatisk översättning till 30 språk"
+  "a.aiModAuto": "Strikt AI-automatisk granskning + automatisk översättning till 30 språk",
+  "m.liveTitle": "Åsiktskarta i realtid",
+  "m.fullReport": "Fullständig rapport",
+  "m.interactHint": "Klicka på ett kluster för att se dess gruppsammanfattning; klicka utanför för att se oväntad samsyn.",
+  "m.uncommonGround": "Oväntad samsyn",
+  "m.uncommonHint": "Principer och påståenden som delas mellan annars oense grupper.",
+  "m.backToUncommon": "Visa samsyn",
+  "m.yourGroup": "Din grupp",
+  "m.voteToAppear": "Rösta för att se var du hamnar på kartan.",
+  "m.youTentative": "Tidig placering i Grupp {label} efter {voted} röst(er) — uppdateras direkt medan du röstar.",
+  "m.youCluster": "Du är placerad i Grupp {label} ({voted} röster)."
 }

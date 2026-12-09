@@ -185,5 +185,15 @@
   "a.aiModeration": "AI モデレーション（Clef + Clairic）",
   "a.aiModOff": "オフ（手動または自動承認の設定に従う）",
   "a.aiModAssist": "AI 事前スクリーニング + 人間による审查",
-  "a.aiModAuto": "厳格な AI 自動審査 + 30 言語への自動翻訳"
+  "a.aiModAuto": "厳格な AI 自動審査 + 30 言語への自動翻訳",
+  "m.liveTitle": "リアルタイム意見マップ",
+  "m.fullReport": "詳細レポート",
+  "m.interactHint": "グループをクリックするとその要約を表示し、外側をクリックするとグループ間の共有基盤を表示します。",
+  "m.uncommonGround": "グループ間の共有基盤",
+  "m.uncommonHint": "立場が異なるグループ間でも共通して支持されている原則や意見です。",
+  "m.backToUncommon": "共有基盤に戻る",
+  "m.yourGroup": "あなたのグループ",
+  "m.voteToAppear": "最初の1票を投じると、マップ上に「あなた」の位置が表示されます。",
+  "m.youTentative": "現在の {voted} 票に基づきグループ{label}付近に暫定配置されています（投票するとリアルタイムで移動します）。",
+  "m.youCluster": "あなたはグループ{label}に配置されています（{voted} 票）。"
 }

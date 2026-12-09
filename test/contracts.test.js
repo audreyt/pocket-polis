@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { accessibleTextColor, el, formatNumber, formatTime, statementRowAttrs } from "../public/js/common.js";
+import { projectLocalParticipant } from "../public/js/opinion-map.js";
 import { encodeQrMatrix, qrSvgString } from "../public/js/qr.js";
 import { resolveQueueName } from "../scripts/ensure-queue.mjs";
 import { STRINGS } from "../public/js/i18n.js";
@@ -624,5 +625,67 @@ describe("agent 引導檔案", () => {
     expect(agent).toContain("/api/conversations");
     const skill = read("skills/pocket-polis/SKILL.md");
     expect(skill).toMatch(/^---\nname: pocket-polis/);
+  });
+});
+
+describe("即時互動意見地圖與本地投影（#live-map-section / opinion-map.js）", () => {
+  it("projectLocalParticipant 從第 1 票即開始即時投影並隨投票移動分群，0 票回傳 null", () => {
+    const model = {
+      sids: [1, 2, 3, 4],
+      colMeans: [0, 0, 0, 0],
+      comp1: [1, 1, -1, -1],
+      comp2: [0.5, -0.5, 0.5, -0.5],
+      groupCenters: [
+        [2, 0],
+        [-2, 0],
+      ],
+    };
+    expect(projectLocalParticipant({}, model, 1, 4)).toBeNull();
+    expect(projectLocalParticipant(null, model, 1, 4)).toBeNull();
+
+    // 1st vote on sid 1 (+1) -> tentative early placement in Group 0 (pos x)
+    const p1 = projectLocalParticipant({ "1": 1 }, model, 1, 4);
+    expect(p1).not.toBeNull();
+    expect(p1.tentative).toBe(true);
+    expect(p1.nVoted).toBe(1);
+    expect(p1.group).toBe(0);
+    expect(p1.x).toBeCloseTo(2, 5);
+
+    // Shifts toward Group 1 when later votes align with sid 3 (+1) & sid 4 (+1) & sid 2 (-1)
+    const p2 = projectLocalParticipant({ "1": -1, "2": -1, "3": 1, "4": 1 }, model, 1, 4);
+    expect(p2).not.toBeNull();
+    expect(p2.tentative).toBe(false);
+    expect(p2.nVoted).toBe(4);
+    expect(p2.group).toBe(1);
+    expect(p2.x).toBeLessThan(0);
+    expect(p2.x).not.toBe(p1.x);
+  });
+
+  it("參與頁與結果頁皆掛載互動地圖控制器、Uncommon ground 檢視器與 CSP/無障礙/30語契約", () => {
+    const participateHtml = read("public/participate.html");
+    const participateJs = read("public/js/participate.js");
+    const reportHtml = read("public/report.html");
+    const reportJs = read("public/js/report.js");
+    const opinionMapJs = read("public/js/opinion-map.js");
+    const css = read("public/style.css");
+
+    expect(participateHtml).toContain('id="live-map-section"');
+    expect(participateHtml).toContain('id="live-map-inspector"');
+    expect(reportHtml).toContain('id="map-inspector"');
+
+    expect(participateJs).toContain("createOpinionMapController");
+    expect(participateJs).toContain("liveMap.updateYou(localVotes)");
+    expect(participateJs).not.toContain("/results?pid=");
+    expect(reportJs).toContain("createOpinionMapController");
+
+    // Zero inline style: attributes inside el() and zero Math.min/max spreads in opinion-map.js
+    expect(/el\(\s*["'][a-z0-9]+["']\s*,\s*\{[^}]*\bstyle\s*:/i.test(opinionMapJs)).toBe(false);
+    expect(opinionMapJs).not.toMatch(/Math\.(min|max)\(\.\.\./);
+
+    // .you-pulse declared before reduced-motion media block and disabled inside it
+    const rmIdx = css.indexOf("@media (prefers-reduced-motion: reduce)");
+    expect(rmIdx).toBeGreaterThan(0);
+    expect(css.indexOf(".you-pulse")).toBeLessThan(rmIdx);
+    expect(css.slice(rmIdx)).toMatch(/\.you-pulse[^{]*\{[^}]*animation:\s*none\s*!important/);
   });
 });

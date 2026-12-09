@@ -185,5 +185,15 @@
   "a.aiModeration": "Kiểm duyệt bằng AI (Clef + Clairic)",
   "a.aiModOff": "Tắt (dùng cài đặt duyệt tự động hoặc thủ công)",
   "a.aiModAssist": "Sàng lọc trước bằng AI + xem xét của con người",
-  "a.aiModAuto": "Kiểm duyệt tự động nghiêm ngặt bằng AI + tự động dịch 30 ngôn ngữ"
+  "a.aiModAuto": "Kiểm duyệt tự động nghiêm ngặt bằng AI + tự động dịch 30 ngôn ngữ",
+  "m.liveTitle": "Bản đồ ý kiến trực tiếp",
+  "m.fullReport": "Báo cáo đầy đủ",
+  "m.interactHint": "Nhấp vào một cụm để xem tóm tắt nhóm đó; nhấp ra ngoài để xem điểm chung vượt ranh giới.",
+  "m.uncommonGround": "Điểm chung bất ngờ",
+  "m.uncommonHint": "Những nguyên tắc và ý kiến được các nhóm khác biệt cùng chia sẻ.",
+  "m.backToUncommon": "Xem điểm chung",
+  "m.yourGroup": "Nhóm của bạn",
+  "m.voteToAppear": "Hãy bỏ phiếu để xem vị trí của bạn trên bản đồ.",
+  "m.youTentative": "Vị trí ban đầu tại Nhóm {label} sau {voted} phiếu — sẽ tiếp tục cập nhật trực tiếp khi bạn bỏ phiếu.",
+  "m.youCluster": "Bạn đang ở Nhóm {label} ({voted} phiếu)."
 }

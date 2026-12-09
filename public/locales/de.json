@@ -185,5 +185,15 @@
   "a.aiModeration": "KI-Moderation (Clef + Clairic)",
   "a.aiModOff": "Aus (gemäß Einstellung für manuelle Freigabe oder automatische Veröffentlichung)",
   "a.aiModAssist": "KI-Vorprüfung + menschliche Prüfung",
-  "a.aiModAuto": "Strenges automatisches KI-Gate + automatische Übersetzung in 30 Sprachen"
+  "a.aiModAuto": "Strenges automatisches KI-Gate + automatische Übersetzung in 30 Sprachen",
+  "m.liveTitle": "Live-Meinungskarte",
+  "m.fullReport": "Vollständiger Bericht",
+  "m.interactHint": "Klicken Sie auf eine Gruppe für ihre Zusammenfassung; klicken Sie daneben für unerwartete Gemeinsamkeiten.",
+  "m.uncommonGround": "Unerwartete Gemeinsamkeiten",
+  "m.uncommonHint": "Grundsätze und Aussagen, die sonst getrennte Gruppen miteinander teilen.",
+  "m.backToUncommon": "Gemeinsamkeiten zeigen",
+  "m.yourGroup": "Ihre Gruppe",
+  "m.voteToAppear": "Stimmen Sie ab, um Ihren Standort auf der Karte zu sehen.",
+  "m.youTentative": "Vorläufige Einordnung in Gruppe {label} nach {voted} Stimme(n) — aktualisiert sich live weiter.",
+  "m.youCluster": "Sie befinden sich in Gruppe {label} ({voted} Stimmen)."
 }

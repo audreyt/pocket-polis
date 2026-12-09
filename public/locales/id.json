@@ -185,5 +185,15 @@
   "a.aiModeration": "Moderasi AI (Clef + Clairic)",
   "a.aiModOff": "Nonaktif (gunakan pengaturan persetujuan manual atau otomatis)",
   "a.aiModAssist": "Prapemeriksaan AI + tinjauan manusia",
-  "a.aiModAuto": "Gerbang otomatis AI ketat + terjemahan otomatis 30 bahasa"
+  "a.aiModAuto": "Gerbang otomatis AI ketat + terjemahan otomatis 30 bahasa",
+  "m.liveTitle": "Peta opini langsung",
+  "m.fullReport": "Laporan lengkap",
+  "m.interactHint": "Klik klaster mana pun untuk melihat ringkasan kelompoknya; klik di luar untuk melihat titik temu tak terduga.",
+  "m.uncommonGround": "Titik temu lintas kelompok",
+  "m.uncommonHint": "Prinsip dan pernyataan yang disepakati bersama di antara kelompok yang berbeda pendapat.",
+  "m.backToUncommon": "Tampilkan titik temu",
+  "m.yourGroup": "Kelompok Anda",
+  "m.voteToAppear": "Berikan suara untuk melihat posisi Anda di peta.",
+  "m.youTentative": "Penempatan awal di Kelompok {label} setelah {voted} suara — terus diperbarui langsung saat Anda memilih.",
+  "m.youCluster": "Anda berada di Kelompok {label} ({voted} suara)."
 }

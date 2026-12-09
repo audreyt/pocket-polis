@@ -185,5 +185,15 @@
   "a.aiModeration": "AI moderasyonu (Clef + Clairic)",
   "a.aiModOff": "Kapalı (manuel veya otomatik onay ayarına göre)",
   "a.aiModAssist": "AI ön tarama + insan incelemesi",
-  "a.aiModAuto": "Katı AI otomatik filtreleme + 30 dile otomatik çeviri"
+  "a.aiModAuto": "Katı AI otomatik filtreleme + 30 dile otomatik çeviri",
+  "m.liveTitle": "Canlı görüş haritası",
+  "m.fullReport": "Tam rapor",
+  "m.interactHint": "Grup özetini görmek için bir kümeye tıklayın; ortak zemin için dışarıya tıklayın.",
+  "m.uncommonGround": "Beklenmedik ortak zemin",
+  "m.uncommonHint": "Farklı düşünen grupların dahi üzerinde birleştiği ilke ve ifadeler.",
+  "m.backToUncommon": "Ortak zemini göster",
+  "m.yourGroup": "Grubunuz",
+  "m.voteToAppear": "Haritadaki yerinizi görmek için oy verin.",
+  "m.youTentative": "{voted} oydan sonra {label} Grubunda erken konum — oy verdikçe canlı güncellenir.",
+  "m.youCluster": "{label} Grubundasınız ({voted} oy)."
 }

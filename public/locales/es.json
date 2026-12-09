@@ -185,5 +185,15 @@
   "a.aiModeration": "Moderación con IA (Clef + Clairic)",
   "a.aiModOff": "Desactivada (según el ajuste de aprobación manual o automática)",
   "a.aiModAssist": "Revisión previa con IA + revisión humana",
-  "a.aiModAuto": "Filtro automático estricto con IA + traducción automática a 30 idiomas"
+  "a.aiModAuto": "Filtro automático estricto con IA + traducción automática a 30 idiomas",
+  "m.liveTitle": "Mapa de opinión en vivo",
+  "m.fullReport": "Informe completo",
+  "m.interactHint": "Haz clic en un grupo para ver su resumen; haz clic fuera para ver los puntos en común inesperados.",
+  "m.uncommonGround": "Terreno común inesperado",
+  "m.uncommonHint": "Principios y afirmaciones compartidas entre grupos con posturas distintas.",
+  "m.backToUncommon": "Ver terreno común",
+  "m.yourGroup": "Tu grupo",
+  "m.voteToAppear": "Vota para ver dónde te ubicas en el mapa.",
+  "m.youTentative": "Ubicación inicial en el Grupo {label} tras {voted} voto(s) — se actualiza en vivo mientras votas.",
+  "m.youCluster": "Te encuentras en el Grupo {label} ({voted} votos)."
 }

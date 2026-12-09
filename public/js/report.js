@@ -1,5 +1,4 @@
 import {
-  accessibleTextColor,
   api,
   conversationIdFromPath,
   el,
@@ -11,10 +10,9 @@ import {
   statementRowAttrs,
 } from "./common.js";
 import { applyI18n, initI18n, lang, mountLangSwitch, t } from "./i18n.js";
+import { createOpinionMapController, projectLocalParticipant } from "./opinion-map.js";
 
 const convId = conversationIdFromPath();
-const SVG_NS = "http://www.w3.org/2000/svg";
-const CANVAS_THRESHOLD = 400;
 
 let statementIndex = new Map();
 let currentMathResult = null;
@@ -27,6 +25,17 @@ const reportTranslateAttempted = new Set();
 const translatedSynthesisCache = new Map();
 const synthesisTranslateAttempted = new Set();
 let reportTranslating = false;
+
+const reportMap = createOpinionMapController({
+  mapContainer: document.getElementById("map-container"),
+  legendContainer: document.getElementById("legend"),
+  inspectorContainer: document.getElementById("map-inspector"),
+  statusNode: document.getElementById("you-note"),
+  downsampledNote: document.getElementById("map-downsampled-note"),
+  getStatementsMap: () => statementIndex,
+  onCitationClick: (sid) => jumpToStatement(sid),
+  canvasClass: "map-canvas",
+});
 
 function tf(key, fallbackZh, fallbackEn, vars = {}) {
   const val = t(key, vars);
@@ -72,56 +81,6 @@ function readLocalVotes() {
   }
 }
 
-/**
- * 依後端回傳的 pcaModel 在瀏覽器端即時投影「你」的位置，
- * 讓 /results 保持 100% 匿名且可被邊緣快取。
- */
-function projectLocalParticipant(votesObj, model, inclusionThreshold) {
-  if (!votesObj || !model || !Array.isArray(model.sids) || model.sids.length === 0) return null;
-  const sids = model.sids;
-  let nVoted = 0;
-  let x = 0;
-  let y = 0;
-  for (let j = 0; j < sids.length; j++) {
-    const key = String(sids[j]);
-    if (!Object.prototype.hasOwnProperty.call(votesObj, key)) continue;
-    const v = votesObj[key];
-    if (v !== 1 && v !== -1 && v !== 0) continue;
-    nVoted++;
-    const centered = v - model.colMeans[j];
-    x += centered * model.comp1[j];
-    y += centered * model.comp2[j];
-  }
-  const threshold = Number.isFinite(inclusionThreshold) ? inclusionThreshold : 1;
-  if (nVoted < threshold || nVoted === 0) return null;
-  const scale = Math.sqrt(sids.length / nVoted);
-  const px = x * scale;
-  const py = y * scale;
-
-  let group = 0;
-  if (Array.isArray(model.groupCenters) && model.groupCenters.length > 0) {
-    let bestDist = Infinity;
-    for (let g = 0; g < model.groupCenters.length; g++) {
-      const center = model.groupCenters[g];
-      if (!center) continue;
-      const dx = px - center[0];
-      const dy = py - center[1];
-      const dist = dx * dx + dy * dy;
-      if (dist < bestDist) {
-        bestDist = dist;
-        group = g;
-      }
-    }
-  }
-  return { x: px, y: py, group };
-}
-
-function svgEl(tag, attrs) {
-  const node = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
-  return node;
-}
-
 function renderStats(result) {
   const row = document.getElementById("stats-row");
   row.replaceChildren();
@@ -141,301 +100,29 @@ function renderStats(result) {
   }
 }
 
-/** Andrew monotone chain 凸包 */
-function convexHull(points) {
-  if (points.length <= 2) return points.slice();
-  const sorted = points.slice().sort((a, b) => (a.x === b.x ? a.y - b.y : a.x - b.x));
-  const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-  const lower = [];
-  for (const p of sorted) {
-    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) {
-      lower.pop();
-    }
-    lower.push(p);
-  }
-  const upper = [];
-  for (let i = sorted.length - 1; i >= 0; i--) {
-    const p = sorted[i];
-    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) {
-      upper.pop();
-    }
-    upper.push(p);
-  }
-  lower.pop();
-  upper.pop();
-  return lower.concat(upper);
-}
-
-/** 凸包外擴 + 中點平滑，畫成柔軟的群體輪廓 */
-function hullPath(points, padding) {
-  if (points.length < 3) return null;
-  const hull = convexHull(points);
-  if (hull.length < 3) return null;
-
-  const cx = hull.reduce((s, p) => s + p.x, 0) / hull.length;
-  const cy = hull.reduce((s, p) => s + p.y, 0) / hull.length;
-
-  const expanded = hull.map((p) => {
-    const dx = p.x - cx;
-    const dy = p.y - cy;
-    const d = Math.hypot(dx, dy) || 1;
-    return { x: p.x + (dx / d) * padding, y: p.y + (dy / d) * padding };
-  });
-
-  const n = expanded.length;
-  const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-  let d = "";
-  for (let i = 0; i < n; i++) {
-    const cur = expanded[i];
-    const next = expanded[(i + 1) % n];
-    const m = mid(cur, next);
-    if (i === 0) {
-      const prev = expanded[n - 1];
-      const m0 = mid(prev, cur);
-      d += `M ${m0.x.toFixed(1)} ${m0.y.toFixed(1)} `;
-    }
-    d += `Q ${cur.x.toFixed(1)} ${cur.y.toFixed(1)}, ${m.x.toFixed(1)} ${m.y.toFixed(1)} `;
-  }
-  d += "Z";
-  return d;
-}
-
-function drawCanvasDots(canvas, points, toScreen, w, h) {
-  const dpr = Math.max(2, window.devicePixelRatio || 1);
-  canvas.width = Math.round(w * dpr);
-  canvas.height = Math.round(h * dpr);
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-
-  const surfaceColor = getComputedStyle(document.documentElement).getPropertyValue("--surface").trim() || "#ffffff";
-  const groupColors = new Map();
-  const radius = points.length > 900 ? 3.4 : 4.0;
-
-  ctx.lineWidth = 1.0;
-  ctx.strokeStyle = surfaceColor;
-
-  for (let i = 0; i < points.length; i++) {
-    const p = points[i];
-    let color = groupColors.get(p.group);
-    if (!color) {
-      color = groupColor(p.group);
-      groupColors.set(p.group, color);
-    }
-    const pos = toScreen(p);
-    ctx.beginPath();
-    ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
-    ctx.globalAlpha = 0.85;
-    ctx.fillStyle = color;
-    ctx.fill();
-    ctx.globalAlpha = 0.9;
-    ctx.stroke();
-  }
-}
-
 function renderMap(result, you) {
-  const container = document.getElementById("map-container");
-  container.replaceChildren();
-  const legend = document.getElementById("legend");
-  legend.replaceChildren();
-  const downsampledNote = document.getElementById("map-downsampled-note");
-
-  if (result.points.length === 0) {
-    container.append(el("p", { class: "muted card", text: t("r.mapEmpty") }));
-    show(document.getElementById("you-note"), false);
-    if (downsampledNote) show(downsampledNote, false);
-    return;
-  }
-
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minY = Infinity;
-  let maxY = -Infinity;
-  for (let i = 0; i < result.points.length; i++) {
-    const p = result.points[i];
-    if (p.x < minX) minX = p.x;
-    if (p.x > maxX) maxX = p.x;
-    if (p.y < minY) minY = p.y;
-    if (p.y > maxY) maxY = p.y;
-  }
-  if (you) {
-    if (you.x < minX) minX = you.x;
-    if (you.x > maxX) maxX = you.x;
-    if (you.y < minY) minY = you.y;
-    if (you.y > maxY) maxY = you.y;
-  }
-
-  const spanX = Math.max(maxX - minX, 0.5);
-  const spanY = Math.max(maxY - minY, 0.5);
-  const padX = spanX * 0.18;
-  const padY = spanY * 0.18;
-
-  const w = 520;
-  const h = 340;
-  const scaleX = (w - 40) / (spanX + padX * 2);
-  const scaleY = (h - 40) / (spanY + padY * 2);
-  const scale = Math.min(scaleX, scaleY);
-
-  const cxWorld = (minX + maxX) / 2;
-  const cyWorld = (minY + maxY) / 2;
-  const toScreen = (p) => ({
-    x: w / 2 + (p.x - cxWorld) * scale,
-    y: h / 2 - (p.y - cyWorld) * scale,
-  });
-
-  const useCanvas = result.points.length > CANVAS_THRESHOLD;
-  const svg = svgEl("svg", {
-    viewBox: `0 0 ${w} ${h}`,
-    class: useCanvas ? "map-svg map-svg-overlay" : "map-svg",
-    role: "img",
-    "aria-label": t("r.mapTitle"),
-  });
-
-  const defs = svgEl("defs", {});
-  svg.append(defs);
-
-  // 1. 群體柔和底色輪廓
-  if (result.k >= 1) {
-    for (let g = 0; g < result.k; g++) {
-      const gPoints = result.points.filter((p) => p.group === g).map(toScreen);
-      const color = groupColor(g);
-      const d = hullPath(gPoints, 18);
-      if (d) {
-        svg.append(
-          svgEl("path", {
-            d,
-            fill: color,
-            "fill-opacity": "0.14",
-            stroke: color,
-            "stroke-opacity": "0.4",
-            "stroke-width": "1.2",
-            "stroke-linejoin": "round",
-          }),
-        );
-      }
-    }
-  }
-
-  // 2. 參與者圓點（少量點用 SVG，> 400 點用高解析度 Canvas 圖層）
-  let canvasNode = null;
-  if (useCanvas) {
-    canvasNode = el("canvas", { class: "map-canvas", "aria-hidden": "true" });
-  } else {
-    for (let idx = 0; idx < result.points.length; idx++) {
-      const pt = toScreen(result.points[idx]);
-      const color = groupColor(result.points[idx].group);
-      const circle = svgEl("circle", {
-        cx: pt.x.toFixed(1),
-        cy: pt.y.toFixed(1),
-        r: "4.8",
-        fill: color,
-        "fill-opacity": "0.88",
-        stroke: "var(--surface)",
-        "stroke-width": "1.2",
-        class: "dot",
-      });
-      circle.style.animationDelay = `${Math.min(idx * 12, 400)}ms`;
-      svg.append(circle);
-    }
-  }
-
-  // 3. 群體標籤
-  for (const g of result.groups) {
-    const center = toScreen({ x: g.center[0], y: g.center[1] });
-    const color = groupColor(g.id);
-    const labelCircle = svgEl("circle", {
-      cx: center.x.toFixed(1),
-      cy: center.y.toFixed(1),
-      r: "13",
-      fill: color,
-      stroke: "var(--surface)",
-      "stroke-width": "2",
-    });
-    const textColor = accessibleTextColor(color);
-    const labelText = svgEl("text", {
-      x: center.x.toFixed(1),
-      y: (center.y + 4.5).toFixed(1),
-      "text-anchor": "middle",
-      fill: textColor,
-      "font-size": "11",
-      "font-weight": "700",
-    });
-    labelText.textContent = g.label;
-    svg.append(labelCircle);
-    svg.append(labelText);
-  }
-
-  // 4. 「你」的位置標記
-  if (you) {
-    const youScreen = toScreen(you);
-    const pulse = svgEl("circle", {
-      cx: youScreen.x.toFixed(1),
-      cy: youScreen.y.toFixed(1),
-      r: "12",
-      fill: "none",
-      stroke: "var(--text)",
-      "stroke-width": "1.5",
-      "stroke-dasharray": "2 2",
-      opacity: "0.7",
-    });
-    const dot = svgEl("circle", {
-      cx: youScreen.x.toFixed(1),
-      cy: youScreen.y.toFixed(1),
-      r: "6",
-      fill: "var(--text)",
-      stroke: "var(--surface)",
-      "stroke-width": "2",
-    });
-    const text = svgEl("text", {
-      x: youScreen.x.toFixed(1),
-      y: (youScreen.y - 10).toFixed(1),
-      "text-anchor": "middle",
-      fill: "var(--text)",
-      "font-size": "10",
-      "font-weight": "700",
-    });
-    text.textContent = t("r.you");
-    svg.append(pulse);
-    svg.append(dot);
-    svg.append(text);
-    show(document.getElementById("you-note"), true);
-  } else {
-    show(document.getElementById("you-note"), false);
-  }
-
-  if (canvasNode) {
-    const stage = el("div", { class: "map-stage" }, [canvasNode, svg]);
-    container.append(stage);
-    drawCanvasDots(canvasNode, result.points, toScreen, w, h);
-  } else {
-    container.append(svg);
-  }
-
-  if (downsampledNote) {
-    if (result.pointsDownsampled) {
-      downsampledNote.textContent = t("r.mapDownsampled", {
-        shown: formatNumber(result.points.length, lang),
-        total: formatNumber(result.pointsTotal || result.nParticipantsClustered, lang),
-      });
-      show(downsampledNote, true);
-    } else {
-      show(downsampledNote, false);
-    }
-  }
-
-  for (const g of result.groups) {
-    const dot = el("span", { class: "dot" });
-    dot.style.backgroundColor = groupColor(g.id);
-    legend.append(el("span", {}, [dot, t("r.groupLabel", { label: g.label, size: formatNumber(g.size, lang) })]));
-  }
+  reportMap.setData(result, you);
 }
 
 function smoothOrAutoScroll(target, options = { block: "center" }) {
   if (!target) return;
   const prefersReduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
   target.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", ...options });
+}
+
+function jumpToStatement(sid) {
+  if (activeThemeFilter !== null) {
+    activeThemeFilter = null;
+    renderThemes(currentSynthesis?.themes || []);
+    renderStatements(currentMathResult);
+  }
+  const target = document.getElementById(`stmt-${sid}`);
+  if (target) {
+    smoothOrAutoScroll(target, { block: "center" });
+    target.classList.add("highlight-target");
+    target.focus();
+    setTimeout(() => target.classList.remove("highlight-target"), 2400);
+  }
 }
 
 function citationButton(sid) {
@@ -445,20 +132,7 @@ function citationButton(sid) {
     text: `#${sid}`,
     "aria-label": `${t("r.evidenceQuote")} #${sid}`,
   });
-  btn.addEventListener("click", () => {
-    if (activeThemeFilter !== null) {
-      activeThemeFilter = null;
-      renderThemes(currentSynthesis?.themes || []);
-      renderStatements(currentMathResult);
-    }
-    const target = document.getElementById(`stmt-${sid}`);
-    if (target) {
-      smoothOrAutoScroll(target, { block: "center" });
-      target.classList.add("highlight-target");
-      target.focus();
-      setTimeout(() => target.classList.remove("highlight-target"), 2400);
-    }
-  });
+  btn.addEventListener("click", () => jumpToStatement(sid));
   return btn;
 }
 
@@ -573,6 +247,7 @@ function clearSynthesisDom() {
 }
 
 function renderAiOverview(synthesis, mathResult) {
+  reportMap.setSynthesis(synthesis);
   const container = document.getElementById("ai-overview-container");
   const statusBadge = document.getElementById("ai-status-badge");
   container.replaceChildren();
@@ -1193,6 +868,7 @@ async function fillMissingStatementTranslations() {
       }),
     );
     if (updated > 0 && currentMathResult) {
+      renderMap(currentMathResult, currentYou);
       renderConsensus(currentMathResult);
       renderGroups(currentMathResult);
       renderStatements(currentMathResult);
@@ -1282,7 +958,7 @@ async function refresh(options = {}) {
   }
 
   const localVotes = readLocalVotes();
-  const you = projectLocalParticipant(localVotes, result.pcaModel, result.inclusionThreshold) || serverYou || null;
+  const you = projectLocalParticipant(localVotes, result.pcaModel, 1, result.inclusionThreshold) || serverYou || null;
   currentYou = you;
 
   renderStats(result);
@@ -1326,7 +1002,7 @@ document.getElementById("present-mode-toggle")?.addEventListener("click", () => 
 });
 
 window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change", () => {
-  if (currentMathResult) renderMap(currentMathResult, currentYou);
+  reportMap.rerenderTheme();
 });
 
 (async () => {

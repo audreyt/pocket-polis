@@ -1158,23 +1158,20 @@ async function synthesizeDeliberation(
   const shownGroupRepSids = new Set<number>();
   const groupPortraitsPrompt = reportable
     .map((g) => {
-      const repAgrees = g.representative
-        .filter((r) => r.direction === "agree")
-        .slice(0, 4)
-        .map((r) => {
-          shownGroupRepSids.add(r.sid);
-          const t = statementMap.get(r.sid) || "";
-          return `[#${r.sid}] agree "${sanitizeUntrusted(t)}" (${Math.round(r.prob * 100)}% in-group)`;
-        });
-      const repDisagrees = g.representative
-        .filter((r) => r.direction === "disagree")
-        .slice(0, 4)
-        .map((r) => {
-          shownGroupRepSids.add(r.sid);
-          const t = statementMap.get(r.sid) || "";
-          return `[#${r.sid}] disagree "${sanitizeUntrusted(t)}" (${Math.round(r.prob * 100)}% in-group)`;
-        });
-      return `Group ${g.label} (ID ${g.id}, ${g.size} participants):\n Distinctive Agrees: ${repAgrees.join(", ") || "none"}\n Distinctive Disagrees: ${repDisagrees.join(", ") || "none"}`;
+      const agreeReps = g.representative.filter((r) => r.direction === "agree").slice(0, 4);
+      const disagreeReps = g.representative.filter((r) => r.direction === "disagree").slice(0, 4);
+      const groupShownSids = [...new Set([...agreeReps, ...disagreeReps].map((r) => r.sid))];
+      const repAgrees = agreeReps.map((r) => {
+        shownGroupRepSids.add(r.sid);
+        const t = statementMap.get(r.sid) || "";
+        return `[#${r.sid}] agree "${sanitizeUntrusted(t)}" (${Math.round(r.prob * 100)}% in-group)`;
+      });
+      const repDisagrees = disagreeReps.map((r) => {
+        shownGroupRepSids.add(r.sid);
+        const t = statementMap.get(r.sid) || "";
+        return `[#${r.sid}] disagree "${sanitizeUntrusted(t)}" (${Math.round(r.prob * 100)}% in-group)`;
+      });
+      return `Group ${g.label} (ID ${g.id}, ${g.size} participants, ALLOWED keyStances SIDs: [${groupShownSids.join(", ")}]):\n Distinctive Agrees: ${repAgrees.join(", ") || "none"}\n Distinctive Disagrees: ${repDisagrees.join(", ") || "none"}`;
     })
     .join("\n\n");
 
@@ -1192,9 +1189,9 @@ CRITICAL GROUNDING AND CITATION RULES:
 1. "overview.citedStatementIds" must be a non-empty array (1-5 citations) of valid statement IDs from the deliberation.
 2. For "commonGround.keyPoints", EVERY cited ID MUST be from the ELIGIBLE_CONSENSUS_STATEMENTS list. Set "direction" to "agree" or "disagree". Max 5 points, max 4 citations per point. If any citation is ineligible, the item will be discarded.
 3. For "tensions", name the EXACT two comparing groups via "groupAId" and "groupBId" (must be valid distinct numeric IDs from the groups list). EVERY cited ID MUST be from the ELIGIBLE_TENSION_STATEMENTS list. Max 6 tensions, max 4 citations per tension.
-4. For "groupPortraits", provide up to 4 "keyStances" citing only representative statements of that group.
+4. For "groupPortraits", include one entry for EVERY reportable group with 1 to 4 unique "keyStances". EVERY "sid" in a group's "keyStances" MUST come ONLY from that group's own ALLOWED keyStances SIDs listed in GROUP PERSPECTIVES DATA (never cite SIDs from ELIGIBLE_TENSION_STATEMENTS, ELIGIBLE_CONSENSUS_STATEMENTS, or another group's list — even ONE disallowed or duplicate sid causes that entire group's title and summary to be discarded).
 5. Do NOT invent numbers, percentages, or non-existent statement IDs.
-6. Keep internal reasoning concise (under 200 tokens). Emit the output JSON immediately.
+6. Double-check every cited sid against its allowed list before outputting JSON.
 7. Return ONLY pure JSON matching the schema below.
 JSON Schema:
 {

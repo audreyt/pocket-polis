@@ -185,5 +185,15 @@
   "a.aiModeration": "Uchangishaji wa AI (Clef + Clairic)",
   "a.aiModOff": "Imezimwa (kufuatana na mpangilio wa idhini ya mkono au ya otomatiki)",
   "a.aiModAssist": "Uchunguzi wa awali wa AI + ukaguzi wa binadamu",
-  "a.aiModAuto": "Uchunguzi wa hayati wa AI + tafsiri otomatiki kwa lugha 30"
+  "a.aiModAuto": "Uchunguzi wa hayati wa AI + tafsiri otomatiki kwa lugha 30",
+  "m.liveTitle": "Ramani ya maoni mubashara",
+  "m.fullReport": "Ripoti kamili",
+  "m.interactHint": "Bofya kundi lolote kuona muhtasari wake; bofya nje kuona msimamo wa pamoja usiotarajiwa.",
+  "m.uncommonGround": "Msimamo wa pamoja wa kipekee",
+  "m.uncommonHint": "Kanuni na kauli zinazoshirikiwa na makundi yanayotofautiana.",
+  "m.backToUncommon": "Onyesha msimamo wa pamoja",
+  "m.yourGroup": "Kundi lako",
+  "m.voteToAppear": "Piga kura ili uone mahali pako kwenye ramani.",
+  "m.youTentative": "Nafasi ya awali katika Kundi {label} baada ya kura {voted} — inaendelea kusasishwa mubashara unavyopiga kura.",
+  "m.youCluster": "Umewekwa katika Kundi {label} (kura {voted})."
 }

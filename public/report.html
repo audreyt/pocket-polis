@@ -71,8 +71,9 @@
     <p class="muted" data-i18n="r.mapHint">每個點是一位參與者：投票越相似的人靠得越近，顏色代表想法相近的群。投票數還不夠的參與者暫時不會出現。</p>
     <div id="map-container"></div>
     <p class="muted map-footnote hidden" id="map-downsampled-note"></p>
-    <div class="legend" id="legend"></div>
+    <div class="legend interactive-legend" id="legend" role="group"></div>
     <p class="muted hidden" id="you-note" data-i18n="r.youNote">標著「你」的深色圓點，就是你的位置。</p>
+    <div id="map-inspector" aria-live="polite"></div>
     <h3 data-i18n="r.groupsTitle">各群最有代表性的意見</h3>
     <p class="muted" data-i18n="r.groupsHint">這些意見最能區分這個群和其他群（差異經過統計檢定確認）。</p>
     <div id="group-portraits-container"></div>

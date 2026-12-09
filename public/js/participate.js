@@ -1,5 +1,6 @@
 import { api, conversationIdFromPath, formatNumber, getPid, isNotFoundMessage, show } from "./common.js";
 import { applyI18n, initI18n, lang, mountLangSwitch, t } from "./i18n.js";
+import { createOpinionMapController, projectLocalParticipant } from "./opinion-map.js";
 
 const convId = conversationIdFromPath();
 const pid = convId ? getPid(convId) : null;
@@ -22,6 +23,19 @@ const syncStatus = document.getElementById("sync-status");
 const submissionsPausedNote = document.getElementById("submissions-paused-note");
 const submitMessage = document.getElementById("submit-message");
 const submitButton = document.getElementById("submit-statement");
+const liveMapSection = document.getElementById("live-map-section");
+const liveMap = createOpinionMapController({
+  mapContainer: document.getElementById("live-map-container"),
+  legendContainer: document.getElementById("live-map-legend"),
+  inspectorContainer: document.getElementById("live-map-inspector"),
+  statusNode: document.getElementById("live-you-status"),
+  downsampledNote: document.getElementById("live-map-downsampled-note"),
+  getStatementsMap: () => new Map(statements.map((s) => [s.sid, s])),
+  onCitationClick: null,
+});
+const liveSynthesisTransCache = new Map();
+let liveMapRefreshTimer = null;
+let lastLiveMapFetchAt = 0;
 
 function tf(key, fallbackZh, fallbackEn, vars = {}) {
   const val = t(key, vars);
@@ -288,10 +302,65 @@ async function flushVoteQueue() {
     }
     if (hadSync && pendingQueue.length === 0) {
       setSyncState("saved");
+      scheduleLiveMapRefresh();
     }
   } finally {
     flushing = false;
   }
+}
+
+async function resolveLocalizedSynthesis(synthesis) {
+  if (!synthesis || synthesis.status !== "ready" || !synthesis.overview) return synthesis;
+  if ((synthesis.lang === "en" && lang === "en") || (synthesis.lang === "zh" && lang === "zh-TW")) {
+    return synthesis;
+  }
+  const key = `${synthesis.generatedAt}:${lang}`;
+  if (liveSynthesisTransCache.has(key)) return liveSynthesisTransCache.get(key);
+  try {
+    const translated = await api(
+      `/api/conversations/${convId}/synthesis/translate?lang=${encodeURIComponent(lang)}&rev=${encodeURIComponent(synthesis.generatedAt)}`,
+      { retries: 1 },
+    );
+    if (translated && translated.status === "ready" && translated.translated === true) {
+      liveSynthesisTransCache.set(key, translated);
+      return translated;
+    }
+  } catch {
+    /* 保留來源語言綜整 */
+  }
+  return synthesis;
+}
+
+async function refreshLiveMap() {
+  if (!convId || !liveMapSection) return;
+  lastLiveMapFetchAt = Date.now();
+  const [resultsRes, synthesisRes] = await Promise.allSettled([
+    api(`/api/conversations/${convId}/results`, { retries: 1 }),
+    api(`/api/conversations/${convId}/synthesis?lang=${encodeURIComponent(lang)}`, { retries: 1 }),
+  ]);
+  if (resultsRes.status === "fulfilled" && resultsRes.value?.result) {
+    const { result, you: serverYou } = resultsRes.value;
+    const projectedYou =
+      projectLocalParticipant(localVotes, result.pcaModel, 1, result.inclusionThreshold) ||
+      serverYou ||
+      null;
+    show(liveMapSection, true);
+    liveMap.setData(result, projectedYou);
+  }
+  if (synthesisRes.status === "fulfilled" && synthesisRes.value) {
+    const resolved = await resolveLocalizedSynthesis(synthesisRes.value);
+    liveMap.setSynthesis(resolved);
+  }
+}
+
+function scheduleLiveMapRefresh() {
+  if (liveMapRefreshTimer) return;
+  const elapsed = Date.now() - lastLiveMapFetchAt;
+  const delay = Math.max(5000, 15000 - elapsed);
+  liveMapRefreshTimer = setTimeout(() => {
+    liveMapRefreshTimer = null;
+    if (!document.hidden) refreshLiveMap().catch(() => {});
+  }, delay);
 }
 
 function applyConversationState(info) {
@@ -340,6 +409,8 @@ async function refreshStatements(options = {}) {
   if (convOpen && (!current || !statements.some((s) => s.sid === current.sid))) {
     showNext(pickNextStatement(), progress);
   }
+  liveMap.updateYou(localVotes);
+  refreshLiveMap().catch(() => {});
   return data;
 }
 
@@ -376,6 +447,7 @@ document.querySelector(".vote-buttons").addEventListener("click", (event) => {
   writeStorageJson(queueStorageKey, pendingQueue);
 
   showNext(pickNextStatement(), getProgress());
+  liveMap.updateYou(localVotes);
   flushVoteQueue();
 });
 
@@ -480,6 +552,10 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
+window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change", () => {
+  liveMap.rerenderTheme();
+});
+
 (async () => {
   await initI18n();
   applyI18n();
@@ -502,6 +578,8 @@ document.addEventListener("visibilitychange", () => {
     const reportUrl = `/r/${convId}`;
     document.getElementById("report-link").href = reportUrl;
     document.getElementById("footer-report").href = reportUrl;
+    const liveMapReportLink = document.getElementById("live-map-report-link");
+    if (liveMapReportLink) liveMapReportLink.href = reportUrl;
 
     statements = Array.isArray(statementsData?.statements) ? statementsData.statements.filter(isVotableStatement) : [];
     applyConversationState(info);
@@ -511,6 +589,7 @@ document.addEventListener("visibilitychange", () => {
       scheduleStatementsRefresh();
       if (pendingQueue.length > 0) flushVoteQueue();
     }
+    refreshLiveMap().catch(() => {});
   } catch (error) {
     fail(error.message);
   }
