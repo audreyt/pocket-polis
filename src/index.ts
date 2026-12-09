@@ -23,6 +23,7 @@ import {
   getApprovedStatementsCacheEntry,
   getDirectoryCacheEntry,
   getHotMetaCacheEntry,
+  getNegativeMetaTranslationCacheEntry,
   getNegativeTranslationCacheEntry,
   invalidateConversationPublicCache,
   invalidateDirectoryPublicCache,
@@ -32,6 +33,7 @@ import {
   setApprovedStatementsCacheEntry,
   setDirectoryCacheEntry,
   setHotMetaCacheEntry,
+  setNegativeMetaTranslationCacheEntry,
   setNegativeTranslationCacheEntry,
   type CachedApprovedStatement,
   type CachedHotMetaEntry,
@@ -871,6 +873,13 @@ async function rewritePageMeta(response: Response, env: Env, url: URL): Promise<
     try {
       const stub = env.CONVERSATION.getByName(`conv:${conversationPage[2]}`);
       const lang = canonicalizeLocale(url.searchParams.get("lang"));
+      if (lang) {
+        rewriter.on("html", {
+          element(el) {
+            el.setAttribute("lang", lang);
+          },
+        });
+      }
       const info = await stub.publicInfo(lang);
       if (info) {
         const title = `${info.title} — Pocket Polis`;
@@ -1144,6 +1153,31 @@ async function handleConversationApi(
     return json(data, 200, {
       "Cache-Control": "public, max-age=30, s-maxage=30, stale-while-revalidate=60",
     });
+  }
+
+  if (subPath === "/meta/translate") {
+    if (request.method !== "GET") return methodNotAllowed(["GET"]);
+    if (!requestedLang) return jsonError("valid lang query param required", 400);
+
+    const negCached = getNegativeMetaTranslationCacheEntry<unknown>(conversationId, requestedLang, now);
+    if (negCached) {
+      return json(negCached, 200, { "Cache-Control": "public, max-age=30, s-maxage=30" });
+    }
+
+    const res = await stub.translateMeta(requestedLang, now);
+    if (!res.ok) return jsonError(res.error, res.status);
+    if (res.fallback) {
+      setNegativeMetaTranslationCacheEntry(conversationId, requestedLang, res.result, now);
+    } else if (res.result.translated && !res.result.cached) {
+      await invalidateConversationPublicCache(url.origin, conversationId, {
+        langs: [requestedLang],
+        purgePages: true,
+      });
+    }
+    const cacheControl = res.fallback
+      ? "public, max-age=60, s-maxage=60"
+      : "public, max-age=300, s-maxage=300";
+    return json(res.result, 200, { "Cache-Control": cacheControl });
   }
 
   if (subPath === "/translate") {
@@ -2961,6 +2995,11 @@ function publicCacheKeyUrl(url: URL): string | null {
     return lang
       ? `${url.origin}${pathname}?lang=${encodeURIComponent(lang)}`
       : `${url.origin}${pathname}`;
+  }
+  if (/^\/api\/conversations\/[a-z0-9]{10}\/meta\/translate$/.test(pathname)) {
+    const lang = canonicalizeLocale(url.searchParams.get("lang"));
+    if (!lang) return null;
+    return `${url.origin}${pathname}?lang=${encodeURIComponent(lang)}`;
   }
   if (/^\/api\/conversations\/[a-z0-9]{10}\/synthesis\/translate$/.test(pathname)) {
     const lang = canonicalizeLocale(url.searchParams.get("lang"));

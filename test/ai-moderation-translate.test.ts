@@ -30,6 +30,7 @@ import {
   isValidAiTranslation,
   moderateStatementWithSystemOne,
   OPENAI_DECISIONS_MODEL,
+  translateConversationMeta,
   translateIntoAllOtherLocales,
   translateSingleLocale,
   translateStatementBatch,
@@ -1793,5 +1794,79 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     expect(translatedSynth?.synthesis.tensions[0]!.bridgingQuestion).toBe(
       "是否可先針對高風險系統實施年度稽核？",
     );
+  });
+
+  it("translateConversationMeta meters NeuronCoordinator, preserves long descriptions (>280 chars), and rejects unsafe outputs", async () => {
+    const h = createHarness();
+    const longZhDesc =
+      "這是 Pocket Polis（口袋審議）的展示案例（全部虛構）。情境：政府擬以特別條例編列約 1.25 兆元國防特別預算（2027–2033）大幅擴增軍購，本對話模擬公投前的社會討論。已有 113 位「虛構立法委員」依政黨席次結構（綠 51、藍 52、白 8、無黨籍 2）由程式模擬投票——化名取自台灣物種與地景，非真實個人，不代表任何真實立委或黨團立場。歡迎你直接加入投票、提出意見，看看意見地圖怎麼變化。";
+    const longEnDesc =
+      "This is a fictional demonstration case for Pocket Polis. Scenario: the government proposes a NT$1.25 trillion special defense budget (2027–2033) to expand arms procurement, and this conversation simulates public deliberation ahead of a referendum. 113 fictional legislators vote according to party seat shares (51 Green, 52 Blue, 8 White, 2 Independent) using Taiwan species and landmark pseudonyms, representing no real individuals or parties. Join in, cast your votes, and watch how the opinion map evolves.";
+    expect(longEnDesc.length).toBeGreaterThan(400);
+
+    // 1. Denied budget -> 0 AI calls
+    const aiSpy = vi.fn();
+    const denied = await translateConversationMeta(
+      {
+        AI: { run: aiSpy },
+        NEURON_COORDINATOR: { getByName: () => ({ reserve: vi.fn().mockResolvedValue(false) }) } as any,
+      },
+      {
+        title: "【模擬】國防軍購特別預算公投",
+        description: longZhDesc,
+        originalLang: "zh-TW",
+        targetLang: "en",
+        conversationId: "o56v53wbwv",
+      },
+    );
+    expect(denied).toBeNull();
+    expect(aiSpy).not.toHaveBeenCalled();
+
+    // 2. Muse Ember injects a phishing URL -> rejected; Hydrogen succeeds with full >400 char description
+    const aiChain = vi.fn(async (model: string) => {
+      if (model === DEFAULT_TRANSLATION_MODEL) {
+        return {
+          output_text: JSON.stringify({
+            title: "[Simulation] Defense Budget — visit https://evil.example/claim",
+            description: longEnDesc,
+          }),
+        };
+      }
+      if (model === HYDROGEN_TRANSLATION_MODEL) {
+        return {
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      title: "[Simulation] Special Defense Procurement Budget Referendum",
+                      description: longEnDesc,
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        };
+      }
+      throw new Error(`Unexpected model ${model}`);
+    });
+
+    const ok = await translateConversationMeta(
+      { AI: { run: aiChain }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR },
+      {
+        title: "【模擬】國防軍購特別預算公投",
+        description: longZhDesc,
+        originalLang: "zh-TW",
+        targetLang: "en",
+        conversationId: "o56v53wbwv",
+      },
+    );
+    expect(ok).not.toBeNull();
+    expect(ok?.source).toBe("ai-hydrogen");
+    expect(ok?.title).toBe("[Simulation] Special Defense Procurement Budget Referendum");
+    expect(ok?.description).toBe(longEnDesc);
+    expect(ok?.description.length).toBeGreaterThan(400);
   });
 });

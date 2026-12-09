@@ -176,6 +176,7 @@ describe("M-07 & C-F3: Non-mutating reads on uninitialized Durable Objects", () 
     expect(await conv.publicStatements()).toBeNull();
     expect((await conv.checkOrStartSynthesis("unknown999", now)).response.status).toBe("unavailable");
     expect((await conv.translateStatement(1, "ja", now)).ok).toBe(false);
+    expect((await conv.translateMeta("ja", now)).ok).toBe(false);
     expect((await conv.translateSynthesis("ja", now)).ok).toBe(false);
     expect(await conv.getStatementForTranslation(1)).toBeNull();
     expect(await conv.exportStatementsCsv(null)).toBeNull();
@@ -1371,5 +1372,212 @@ describe("C-F5 & C-F6: Post-await revalidation on translations and pre-claim/pre
     expect(reserveSpy).not.toHaveBeenCalled();
     expect(aiRun).not.toHaveBeenCalled();
     expect(JSON.parse((conv as any).getMeta("synthesis_pending")).jobId).toBe("job-newer");
+  });
+
+  it("translateMeta persists translated title/description, exposes metaTranslated, and aborts persistence if settings change mid-flight", async () => {
+    let releaseAi!: () => void;
+    let callCount = 0;
+    const aiRun = vi.fn(async () => {
+      callCount++;
+      if (callCount === 1) {
+        return {
+          output_text: JSON.stringify({
+            title: "[Simulation] Defense Budget Referendum",
+            description: "Fictional civic deliberation demo.",
+          }),
+        };
+      }
+      await new Promise<void>((r) => {
+        releaseAi = r;
+      });
+      return {
+        output_text: JSON.stringify({
+          title: "Stale French Title",
+          description: "Stale French Description",
+        }),
+      };
+    });
+
+    const h = createDoHarness({
+      AI: { run: aiRun },
+      NEURON_COORDINATOR: { getByName: () => ({ reserve: vi.fn().mockResolvedValue(true) }) },
+    });
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { conv, token } = await h.initPoll(
+      "metatr0001",
+      { title: "【模擬】國防預算公投", description: "虛構審議展示案例。" },
+      ["意見一", "意見二", "意見三"],
+      now,
+    );
+
+    const beforeInfo = await conv.publicInfo("en");
+    expect(beforeInfo?.title).toBe("【模擬】國防預算公投");
+    expect(beforeInfo?.metaTranslated).toBe(false);
+
+    // First call translates and persists into SQLite
+    const tr1 = await conv.translateMeta("en", now);
+    expect(tr1.ok).toBe(true);
+    if (tr1.ok) {
+      expect(tr1.result.translated).toBe(true);
+      expect(tr1.result.cached).toBe(false);
+      expect(tr1.result.title).toBe("[Simulation] Defense Budget Referendum");
+      expect(tr1.result.description).toBe("Fictional civic deliberation demo.");
+    }
+    expect(aiRun).toHaveBeenCalledTimes(1);
+
+    // Subsequent publicInfo("en") and translateMeta("en") hit SQLite cache with 0 AI calls
+    const afterInfo = await conv.publicInfo("en");
+    expect(afterInfo?.title).toBe("[Simulation] Defense Budget Referendum");
+    expect(afterInfo?.description).toBe("Fictional civic deliberation demo.");
+    expect(afterInfo?.originalTitle).toBe("【模擬】國防預算公投");
+    expect(afterInfo?.metaTranslated).toBe(true);
+
+    const tr2 = await conv.translateMeta("en", now + 100);
+    expect(tr2.ok).toBe(true);
+    if (tr2.ok) {
+      expect(tr2.result.cached).toBe(true);
+      expect(tr2.result.translated).toBe(true);
+    }
+    expect(aiRun).toHaveBeenCalledTimes(1);
+
+    // C-F5: If settings change while AI translation for "fr" is in-flight, stale result is NOT persisted
+    const inflightFr = conv.translateMeta("fr", now + 200);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await conv.updateSettings(token, { title: "新標題" }, false, now + 250);
+    releaseAi();
+    const resFr = await inflightFr;
+    expect(resFr.ok).toBe(true);
+    if (resFr.ok) {
+      expect(resFr.result.translated).toBe(false);
+      expect(resFr.fallback).toBe(true);
+    }
+    const afterChange = await conv.publicInfo("fr");
+    expect(afterChange?.title).toBe("新標題");
+    expect(afterChange?.metaTranslated).toBe(false);
+  });
+
+  it("translateSynthesis rejects k < 2 consistency mismatch and re-translates incomplete cached synthesis_translations", async () => {
+    const aiRun = vi.fn().mockResolvedValue({
+      output_text: JSON.stringify({
+        overview: { summary: "Complete EN overview.", participantContext: "20 voters in 2 groups." },
+        themes: [{ id: "t1", title: "Theme 1", description: "Theme 1 desc." }],
+        commonGround: { summary: "Shared ground.", keyPoints: [{ idx: 0, title: "Shared point", description: "Shared desc." }] },
+        groupPortraits: [
+          { groupId: 0, title: "Group A", summary: "Group A summary", keyStances: [{ sid: 1, summary: "Stance A" }] },
+          { groupId: 1, title: "Group B", summary: "Group B summary", keyStances: [{ sid: 2, summary: "Stance B" }] },
+        ],
+        tensions: [
+          {
+            idx: 0,
+            topic: "Core tension",
+            groupAPerspective: "A view",
+            groupBPerspective: "B view",
+            tensions: "Divergence",
+            bridgingQuestion: "How to bridge?",
+          },
+        ],
+      }),
+    });
+
+    const h = createDoHarness({
+      AI: { run: aiRun },
+      NEURON_COORDINATOR: { getByName: () => ({ reserve: vi.fn().mockResolvedValue(true) }) },
+    });
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { id, conv, sql } = await h.initPoll("syntr00001", { title: "測試題目" }, ["意見一", "意見二", "意見三"], now);
+
+    const readyZh = {
+      version: "v1",
+      privacyVersion: 2,
+      status: "ready",
+      generationMode: "ai",
+      model: "meta/muse-ember-1.1",
+      generatedAt: now,
+      mathRevision: now,
+      isStale: false,
+      provenance: { generatedAt: now, mathRevision: now, participantCount: 20, clusteredCount: 20, statementCount: 3, voteCount: 60, groupCount: 2 },
+      lang: "zh",
+      overview: { summary: "中文綜整", participantContext: "20 人分 2 群", citedStatementIds: [1] },
+      themes: [{ id: "t1", title: "主題一", description: "描述", primaryStatementIds: [1], secondaryStatementIds: [], statementIds: [1] }],
+      commonGround: { summary: "共識", keyPoints: [{ title: "共識一", description: "共識描述", direction: "agree", citedStatementIds: [1] }] },
+      groupPortraits: [
+        { groupId: 0, groupLabel: "A", size: 10, title: "群 A", summary: "A 摘要", keyStances: [{ sid: 1, stance: "agree", summary: "A 立場" }], citedStatementIds: [1] },
+        { groupId: 1, groupLabel: "B", size: 10, title: "群 B", summary: "B 摘要", keyStances: [{ sid: 2, stance: "disagree", summary: "B 立場" }], citedStatementIds: [2] },
+      ],
+      tensions: [{ topic: "分歧", groupAId: 0, groupALabel: "A", groupBId: 1, groupBLabel: "B", groupAPerspective: "A", groupBPerspective: "B", tensions: "張力", bridgingQuestion: "提問", citedStatementIds: [1, 2] }],
+    };
+    (conv as any).setMeta("synthesis_data", JSON.stringify(readyZh));
+
+    // Seed an incomplete cached EN translation (simulating a poisoned k=1 cache with only 1 portrait and 0 tensions)
+    const partialCachedEn = {
+      ...readyZh,
+      groupPortraits: [{ ...readyZh.groupPortraits[0], title: "Partial Group A", keyStances: [], citedStatementIds: [] }],
+      tensions: [],
+      translated: true,
+      translatedLang: "en",
+    };
+    sql.exec(
+      `INSERT INTO synthesis_translations (generated_at, lang, payload_json, source, updated_at) VALUES (?, 'en', ?, 'ai-ember', ?)`,
+      now,
+      JSON.stringify(partialCachedEn),
+      now,
+    );
+
+    // 1. When live math has k=1, translateSynthesis returns 404 (matches /synthesis insufficient)
+    const getResultsSpy = vi.spyOn(conv, "getResults").mockResolvedValue({
+      result: {
+        conversationId: id,
+        computedAt: now,
+        nParticipantsTotal: 20,
+        nParticipantsClustered: 20,
+        nVotes: 60,
+        nStatements: 3,
+        inclusionThreshold: 2,
+        k: 1,
+        silhouette: null,
+        points: [],
+        groups: [{ id: 0, label: "A", size: 20, center: [0, 0], representative: [], statementStats: [] }],
+        consensus: { agree: [], disagree: [] },
+        statementStats: [],
+      },
+      you: null,
+    });
+    const resK1 = await conv.translateSynthesis("en", now + 10);
+    expect(resK1).toMatchObject({ ok: false, status: 404 });
+    expect(aiRun).not.toHaveBeenCalled();
+
+    // 2. When live math has k=2, incomplete cached row is bypassed and full 2-group translation is regenerated
+    getResultsSpy.mockResolvedValue({
+      result: {
+        conversationId: id,
+        computedAt: now,
+        nParticipantsTotal: 20,
+        nParticipantsClustered: 20,
+        nVotes: 60,
+        nStatements: 3,
+        inclusionThreshold: 2,
+        k: 2,
+        silhouette: 0.65,
+        points: [],
+        groups: [
+          { id: 0, label: "A", size: 10, center: [1, 0], representative: [], statementStats: [{ sid: 1, agrees: 9, disagrees: 1, passes: 0, seen: 10 }, { sid: 2, agrees: 1, disagrees: 9, passes: 0, seen: 10 }] },
+          { id: 1, label: "B", size: 10, center: [-1, 0], representative: [], statementStats: [{ sid: 1, agrees: 1, disagrees: 9, passes: 0, seen: 10 }, { sid: 2, agrees: 9, disagrees: 1, passes: 0, seen: 10 }] },
+        ],
+        consensus: { agree: [], disagree: [] },
+        statementStats: [],
+      },
+      you: null,
+    });
+    const resK2 = await conv.translateSynthesis("en", now + 20);
+    expect(resK2.ok).toBe(true);
+    if (resK2.ok) {
+      expect(resK2.result.cached).toBe(false);
+      expect(resK2.result.groupPortraits).toHaveLength(2);
+      expect(resK2.result.tensions).toHaveLength(1);
+      expect(resK2.result.overview.summary).toBe("Complete EN overview.");
+    }
+    expect(aiRun).toHaveBeenCalledTimes(1);
   });
 });

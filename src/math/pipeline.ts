@@ -73,8 +73,8 @@ export function computeMath(input: PipelineInput): PipelineOutput {
   const projected = projectParticipants(matrix, comps);
   let grouping = chooseGroups(projected, rng, input.previousK ?? null);
 
-  // 投影可能放大微小差異；參照 civic-talk 的變異解釋門檻，在完整投票空間
-  // 檢查分群（以稀疏 CSR 計算 TSS − BSS = WSS，數學上 100% 等價於稠密掃描）。
+  // 投影可能放大微小差異；在完整投票空間檢查分群的變異解釋率與每格組間變異，
+  // 排除純雜訊／零散略過假分群，同時保留真實多陳述對話中的對立陣營。
   if (grouping.k > 1) {
     const nS = statementIds.length;
     const kGroups = grouping.k;
@@ -82,6 +82,7 @@ export function computeMath(input: PipelineInput): PipelineOutput {
     const sizes = new Uint32Array(kGroups);
     const { rowPtr, colIdx, vals, colMeans } = matrix;
     let total = 0;
+    let nCells = 0;
 
     for (let i = 0; i < matrix.pids.length; i++) {
       const g = grouping.assignments[i]!;
@@ -89,6 +90,7 @@ export function computeMath(input: PipelineInput): PipelineOutput {
       const baseIdx = g * nS;
       const start = rowPtr[i]!;
       const end = rowPtr[i + 1]!;
+      nCells += end - start;
       for (let ptr = start; ptr < end; ptr++) {
         const j = colIdx[ptr]!;
         const value = vals[ptr]! - colMeans[j]!;
@@ -107,9 +109,8 @@ export function computeMath(input: PipelineInput): PipelineOutput {
         between += (s * s) / sz;
       }
     }
-    const within = Math.max(0, total - between);
 
-    if (total <= 1e-10 || within > total / 3) {
+    if (total <= 1e-10 || nCells === 0 || between / total < 0.15 || between / nCells < 0.08) {
       let sumX = 0;
       let sumY = 0;
       for (let i = 0; i < projected.length; i++) {

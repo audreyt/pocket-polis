@@ -840,4 +840,16 @@ describe("即時互動意見地圖與本地投影（#live-map-section / opinion-
     expect(opinionMapJs).toContain("groupTally && groupTally.seen > 0");
     expect(opinionMapJs).toContain("isPresent && kp.citedStatementIds?.length === 1 && primaryStmt?.text");
   });
+
+  it("跨語系報表與參與頁契約：按需翻譯標題與說明、絕不直出伺服器未翻譯 synthesis.reason、不含全形空白", () => {
+    const reportJs = read("public/js/report.js");
+    const participateJs = read("public/js/participate.js");
+    const participateHtml = read("public/participate.html");
+
+    expect(reportJs).toContain("/meta/translate?lang=");
+    expect(participateJs).toContain("/meta/translate?lang=");
+    expect(reportJs).not.toContain("synthesis.reason");
+    expect(reportJs).not.toContain("synthesis?.reason");
+    expect(participateHtml).not.toContain("\u3000");
+  });
 });

@@ -320,6 +320,7 @@ let retryFailures = 0;
 let refreshTimer = null;
 let submitBusy = false;
 const translatedAttempted = new Set();
+const metaTranslateAttempted = new Set();
 const inflightTranslate = new Map();
 
 function fail(message) {
@@ -386,6 +387,35 @@ function pickNextStatement() {
   return unvoted[unvoted.length - 1];
 }
 
+function metaNeedsTranslation(info) {
+  if (!info || !info.originalLang || info.originalLang === lang) return false;
+  if (info.metaTranslated === true) return false;
+  if (info.metaTranslated === false) return true;
+  const titleUntranslated = Boolean(info.originalTitle && info.title === info.originalTitle);
+  const descUntranslated = Boolean(info.originalDescription && info.description === info.originalDescription);
+  return titleUntranslated || descUntranslated;
+}
+
+async function ensureMetaTranslation(info) {
+  if (!convId || !metaNeedsTranslation(info)) return;
+  const key = `${convId}:${lang}`;
+  if (metaTranslateAttempted.has(key)) return;
+  metaTranslateAttempted.add(key);
+  try {
+    const res = await api(
+      `/api/conversations/${convId}/meta/translate?lang=${encodeURIComponent(lang)}`,
+      { retries: 1 },
+    );
+    if (res && res.translated === true && typeof res.title === "string" && res.title.trim()) {
+      titleNode.textContent = res.title;
+      if (typeof res.description === "string") descNode.textContent = res.description;
+      document.title = `${res.title} — Pocket Polis`;
+    }
+  } catch {
+    /* 標題／說明翻譯失敗時保留原文顯示 */
+  }
+}
+
 function ensureCardTranslation(stmt) {
   if (!stmt || stmt.translated === true || !stmt.originalLang || stmt.originalLang === lang) return;
   const key = `${stmt.sid}:${lang}`;
@@ -402,6 +432,7 @@ function ensureCardTranslation(stmt) {
           showingOriginal = false;
           renderStatementCard();
         }
+        liveMap.updateYou(localVotes);
       }
     })
     .catch(() => {
@@ -622,6 +653,43 @@ async function resolveLocalizedSynthesis(synthesis) {
   return synthesis;
 }
 
+async function fillLiveMapStatementTranslations(result) {
+  if (!convId || !result) return;
+  const sids = new Set();
+  for (const c of result.consensus?.agree || []) sids.add(c.sid);
+  for (const c of result.consensus?.disagree || []) sids.add(c.sid);
+  for (const g of result.groups || []) {
+    for (const r of (g.representative || []).slice(0, 4)) sids.add(r.sid);
+  }
+  for (const b of (result.bridging?.statements || []).slice(0, 4)) sids.add(b.sid);
+  const bySid = new Map(statements.map((s) => [s.sid, s]));
+  const targets = [...sids]
+    .map((sid) => bySid.get(sid))
+    .filter(
+      (s) =>
+        s &&
+        s.translated !== true &&
+        s.originalLang &&
+        s.originalLang !== lang &&
+        !translatedAttempted.has(`${s.sid}:${lang}`) &&
+        !inflightTranslate.has(`${s.sid}:${lang}`),
+    );
+  if (targets.length === 0) return;
+  const queue = [...targets];
+  const workerCount = Math.min(2, queue.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (queue.length > 0) {
+        const stmt = queue.shift();
+        if (!stmt) break;
+        ensureCardTranslation(stmt);
+        const pending = inflightTranslate.get(`${stmt.sid}:${lang}`);
+        if (pending) await pending.catch(() => {});
+      }
+    }),
+  );
+}
+
 async function refreshLiveMap() {
   if (!convId || !liveMapSection) return;
   lastLiveMapFetchAt = Date.now();
@@ -637,6 +705,7 @@ async function refreshLiveMap() {
       null;
     show(liveMapSection, true);
     liveMap.setData(result, projectedYou);
+    fillLiveMapStatementTranslations(result).catch(() => {});
   }
   if (synthesisRes.status === "fulfilled" && synthesisRes.value) {
     const resolved = await resolveLocalizedSynthesis(synthesisRes.value);
@@ -923,6 +992,7 @@ window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change"
     titleNode.textContent = info.title;
     descNode.textContent = info.description;
     document.title = `${info.title} — Pocket Polis`;
+    ensureMetaTranslation(info).catch(() => {});
     applyAltBanner(altBanner, altLink, info.altUrl);
     const reportUrl = `/r/${convId}`;
     document.getElementById("report-link").href = reportUrl;

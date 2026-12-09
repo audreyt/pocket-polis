@@ -79,4 +79,53 @@ describe("consensus grouping", () => {
     expect(result.assignments.slice(0, 8)).toEqual(Array(8).fill(result.assignments[0]));
     expect(new Set([result.assignments[0], result.assignments[8], result.assignments[16]]).size).toBe(3);
   });
+
+  it("preserves two real opposing factions in a noisy 24-statement legislature-style deliberation", () => {
+    const statementIds = Array.from({ length: 24 }, (_, j) => j + 1);
+    const rng = mulberry32(20260901);
+    const votes: VoteRow[] = [];
+
+    // 10 partisan statements + 6 shared consensus statements + 8 mixed/noisy statements
+    // Mirrors realistic multi-dimensional deliberations where 2 factions explain ~25% of 24D variance
+    const sampleVote = (pAgree: number, pDisagree: number): -1 | 0 | 1 => {
+      const r = rng();
+      if (r < pAgree) return 1;
+      if (r < pAgree + pDisagree) return -1;
+      return 0;
+    };
+
+    for (let i = 0; i < 120; i++) {
+      const camp = i < 60 ? 0 : 1;
+      const pid = `leg-${i}`;
+      for (const sid of statementIds) {
+        let value: -1 | 0 | 1;
+        if (sid <= 10) {
+          // Partisan axis with individual noise (~82% camp alignment)
+          const favor = camp === 0 ? sid % 2 === 1 : sid % 2 === 0;
+          value = favor ? sampleVote(0.82, 0.08) : sampleVote(0.08, 0.82);
+        } else if (sid <= 16) {
+          // Shared cross-faction consensus statements
+          value = sampleVote(0.8, 0.08);
+        } else {
+          // Mixed / idiosyncratic secondary dimensions
+          value = sampleVote(0.45, 0.35);
+        }
+        votes.push({ pid, sid, value });
+      }
+    }
+
+    const { publicResult } = computeMath({
+      conversationId: "legislature-2faction-regression",
+      votes,
+      statementIds,
+      computedAt: 0,
+    });
+
+    expect(publicResult.k).toBe(2);
+    expect(publicResult.groups).toHaveLength(2);
+    expect(publicResult.groups[0]!.size).toBeGreaterThanOrEqual(50);
+    expect(publicResult.groups[1]!.size).toBeGreaterThanOrEqual(50);
+    expect(publicResult.silhouette).not.toBeNull();
+    expect(publicResult.silhouette!).toBeGreaterThan(0.5);
+  });
 });

@@ -28,6 +28,7 @@ let spotlightSid = null;
 let convTitleText = "";
 const PRESENT_STAGES = ["map", "tensions", "bridging", "summary", "all"];
 const reportTranslateAttempted = new Set();
+const metaTranslateAttempted = new Set();
 const translatedSynthesisCache = new Map();
 const synthesisTranslateAttempted = new Set();
 let reportTranslating = false;
@@ -295,7 +296,7 @@ function renderAiOverview(synthesis, mathResult) {
     show(statusBadge, true);
     container.append(
       el("div", { class: "card notice" }, [
-        el("p", { class: "muted", text: synthesis?.reason || t("r.aiUnavailable") }),
+        el("p", { class: "muted", text: t("r.aiUnavailable") }),
       ]),
     );
     return;
@@ -313,7 +314,7 @@ function renderAiOverview(synthesis, mathResult) {
     show(statusBadge, true);
     container.append(
       el("div", { class: "card notice" }, [
-        el("p", { class: "muted", text: synthesis.reason || t("r.aiInsufficient") }),
+        el("p", { class: "muted", text: t("r.aiInsufficient") }),
       ]),
     );
     return;
@@ -1017,9 +1018,51 @@ async function fillMissingStatementTranslations() {
       renderBridging(currentMathResult);
       renderGroups(currentMathResult);
       renderStatements(currentMathResult);
+      if (spotlightSid !== null) {
+        renderSpotlight();
+      }
     }
   } finally {
     reportTranslating = false;
+  }
+}
+
+function applyConversationMeta(title, description) {
+  if (typeof title === "string" && title.trim()) {
+    convTitleText = title;
+    document.getElementById("conv-title").textContent = title;
+    document.title = `${title} · ${t("r.title")} — Pocket Polis`;
+  }
+  if (typeof description === "string") {
+    document.getElementById("conv-description").textContent = description;
+  }
+  updatePresentHud();
+}
+
+function metaNeedsTranslation(info) {
+  if (!info || !info.originalLang || info.originalLang === lang) return false;
+  if (info.metaTranslated === true) return false;
+  if (info.metaTranslated === false) return true;
+  const titleUntranslated = Boolean(info.originalTitle && info.title === info.originalTitle);
+  const descUntranslated = Boolean(info.originalDescription && info.description === info.originalDescription);
+  return titleUntranslated || descUntranslated;
+}
+
+async function ensureMetaTranslation(info) {
+  if (!convId || !metaNeedsTranslation(info)) return;
+  const key = `${convId}:${lang}`;
+  if (metaTranslateAttempted.has(key)) return;
+  metaTranslateAttempted.add(key);
+  try {
+    const res = await api(
+      `/api/conversations/${convId}/meta/translate?lang=${encodeURIComponent(lang)}`,
+      { retries: 1 },
+    );
+    if (res && res.translated === true && typeof res.title === "string" && res.title.trim()) {
+      applyConversationMeta(res.title, typeof res.description === "string" ? res.description : info.description);
+    }
+  } catch {
+    /* 標題／說明翻譯失敗時保留原文顯示 */
   }
 }
 
@@ -1052,8 +1095,13 @@ async function translateCurrentSynthesis(baseSynthesis) {
       res.translated === true &&
       currentSynthesis?.generatedAt === baseSynthesis.generatedAt
     ) {
-      translatedSynthesisCache.set(key, res);
-      applySynthesis(res, currentMathResult);
+      const merged = {
+        ...res,
+        isStale: baseSynthesis.isStale,
+        ...(baseSynthesis.refreshPending ? { refreshPending: true } : {}),
+      };
+      translatedSynthesisCache.set(key, merged);
+      applySynthesis(merged, currentMathResult);
     }
   } catch {
     /* 綜整翻譯失敗時保留原文顯示 */
@@ -1067,10 +1115,8 @@ async function refresh(options = {}) {
 
   if (!infoLoaded) {
     const info = await api(`/api/conversations/${convId}?lang=${encodeURIComponent(lang)}`, fetchOptions);
-    convTitleText = info.title;
-    document.getElementById("conv-title").textContent = info.title;
-    document.getElementById("conv-description").textContent = info.description;
-    document.title = `${info.title} · ${t("r.title")} — Pocket Polis`;
+    applyConversationMeta(info.title, info.description);
+    ensureMetaTranslation(info).catch(() => {});
     document.getElementById("participate-link").href = `/c/${convId}`;
     applyAltBanner(document.getElementById("alt-banner"), document.getElementById("alt-link"), info.altUrl);
     // 主持人開啟「公開資料下載」時才出現 comments.csv 入口（伺服器端另有把關）

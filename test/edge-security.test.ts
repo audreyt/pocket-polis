@@ -1699,5 +1699,90 @@ describe("Edge HTTP Security Hardening", () => {
         `https://polis.tw/api/conversations/${VALID_CID}/synthesis/translate?lang=zh-TW&rev=1700009999`,
       );
     });
+
+    it("caches /meta/translate canonically, negative-caches fallback, and purges localized page/info cache on fresh translation", async () => {
+      expect(
+        _internal.publicCacheKeyUrl(
+          new URL(`https://polis.tw/api/conversations/${VALID_CID}/meta/translate?lang=EN_us`),
+        ),
+      ).toBe(`https://polis.tw/api/conversations/${VALID_CID}/meta/translate?lang=en`);
+      expect(
+        _internal.publicCacheKeyUrl(
+          new URL(`https://polis.tw/api/conversations/${VALID_CID}/meta/translate`),
+        ),
+      ).toBeNull();
+
+      const deleteSpy = vi.fn().mockResolvedValue(true);
+      vi.stubGlobal("caches", { default: { delete: deleteSpy, match: vi.fn().mockResolvedValue(undefined), put: vi.fn().mockResolvedValue(undefined) } });
+
+      const translateMeta = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          fallback: true,
+          result: {
+            lang: "en",
+            originalLang: "zh-TW",
+            title: "原文標題",
+            description: "原文說明",
+            originalTitle: "原文標題",
+            originalDescription: "原文說明",
+            translated: false,
+            cached: false,
+          },
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          result: {
+            lang: "ja",
+            originalLang: "zh-TW",
+            title: "日本語タイトル",
+            description: "日本語の説明",
+            originalTitle: "原文標題",
+            originalDescription: "原文說明",
+            translated: true,
+            cached: false,
+          },
+        });
+      const env = { CONVERSATION: { getByName: vi.fn().mockReturnValue({ translateMeta }) } } as any;
+
+      // Bad lang -> 400 without DO RPC
+      const badLang = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/meta/translate?lang=xx-INVALID`),
+        env,
+        makeExecCtx(),
+      );
+      expect(badLang.status).toBe(400);
+      expect(translateMeta).not.toHaveBeenCalled();
+
+      // Fallback is negative-cached for 30s
+      const r1 = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/meta/translate?lang=en`),
+        env,
+        makeExecCtx(),
+      );
+      expect(r1.status).toBe(200);
+      expect(translateMeta).toHaveBeenCalledTimes(1);
+
+      const r2 = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/meta/translate?lang=en`),
+        env,
+        makeExecCtx(),
+      );
+      expect(r2.status).toBe(200);
+      expect(translateMeta).toHaveBeenCalledTimes(1);
+
+      // Fresh non-cached translation purges localized info and report/participate pages
+      const rJa = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/meta/translate?lang=ja`),
+        env,
+        makeExecCtx(),
+      );
+      expect(rJa.status).toBe(200);
+      const deletedUrls = deleteSpy.mock.calls.map(([req]) => (req as Request).url);
+      expect(deletedUrls).toContain(`https://polis.tw/api/conversations/${VALID_CID}?lang=ja`);
+      expect(deletedUrls).toContain(`https://polis.tw/r/${VALID_CID}?lang=ja`);
+      expect(deletedUrls).toContain(`https://polis.tw/c/${VALID_CID}?lang=ja`);
+    });
   });
 });

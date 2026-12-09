@@ -182,6 +182,36 @@ export function setNegativeTranslationCacheEntry(
   negativeTranslationCache.set(key, { expiresAt: now + NEGATIVE_TRANSLATION_TTL_MS, value });
 }
 
+export function getNegativeMetaTranslationCacheEntry<T>(
+  conversationId: string,
+  lang: string,
+  now: number,
+): T | undefined {
+  const key = `${conversationId}:meta:${lang}`;
+  const cached = negativeTranslationCache.get(key);
+  if (cached && now < cached.expiresAt) {
+    return cached.value as T;
+  }
+  if (cached) negativeTranslationCache.delete(key);
+  return undefined;
+}
+
+export function setNegativeMetaTranslationCacheEntry(
+  conversationId: string,
+  lang: string,
+  value: unknown,
+  now: number,
+): void {
+  const key = `${conversationId}:meta:${lang}`;
+  if (negativeTranslationCache.has(key)) {
+    negativeTranslationCache.delete(key);
+  } else if (negativeTranslationCache.size >= NEGATIVE_TRANSLATION_MAX_ENTRIES) {
+    const oldest = negativeTranslationCache.keys().next().value;
+    if (oldest !== undefined) negativeTranslationCache.delete(oldest);
+  }
+  negativeTranslationCache.set(key, { expiresAt: now + NEGATIVE_TRANSLATION_TTL_MS, value });
+}
+
 export function clearNegativeTranslationCache(conversationId?: string): void {
   if (!conversationId) {
     negativeTranslationCache.clear();
@@ -533,6 +563,7 @@ export async function invalidateConversationPublicCache(
   for (const lang of orderedLangs) {
     const encoded = encodeURIComponent(lang);
     urls.add(`${base}?lang=${encoded}`);
+    urls.add(`${base}/meta/translate?lang=${encoded}`);
     urls.add(`${base}/statements-public?lang=${encoded}`);
     urls.add(`${base}/synthesis/translate?lang=${encoded}`);
     for (const rev of revSet) {

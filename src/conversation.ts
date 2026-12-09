@@ -29,6 +29,7 @@ import {
 } from "./cache";
 import {
   normalizeAiModerationMode,
+  translateConversationMeta,
   translateSingleLocale,
   translateSynthesisPayload,
   type AiModerationMode,
@@ -153,6 +154,16 @@ export interface TranslateStatementResult {
   translated: boolean;
   cached: boolean;
 }
+export interface TranslateMetaResult {
+  lang: string;
+  originalLang: string;
+  title: string;
+  description: string;
+  originalTitle: string;
+  originalDescription: string;
+  translated: boolean;
+  cached: boolean;
+}
 export type TranslateSynthesisResult = SensemakingSynthesis & { cached: boolean };
 export interface ConversationSettings {
   title: string;
@@ -175,6 +186,7 @@ export interface PublicInfo {
   originalDescription?: string;
   originalLang?: string;
   lang?: string;
+  metaTranslated?: boolean;
   availableLanguages?: string[];
   status: "open" | "closed";
   allowSubmissions: boolean;
@@ -321,7 +333,32 @@ function aiClaimBlocksAttempt(raw: string | null, now: number, cooldownMs = AI_A
 }
 /** 已為此 revision 送過 Queue 訊息（送件失敗時清除）。防止逾時任務被同一 revision 重複送件。 */
 const SYNTHESIS_ENQUEUED_REVISION_KEY = "synthesis_enqueued_revision";
-const MATH_CACHE_SCHEMA_VERSION = 5;
+const MATH_CACHE_SCHEMA_VERSION = 6;
+
+function isTranslatedSynthesisComplete(
+  cached: SensemakingSynthesis,
+  expected: SensemakingSynthesis,
+): boolean {
+  if (!cached || !cached.overview || typeof cached.overview.summary !== "string" || !cached.overview.summary.trim()) {
+    return false;
+  }
+  const cachedThemes = Array.isArray(cached.themes) ? cached.themes : [];
+  if (cachedThemes.length < expected.themes.length) return false;
+  const cachedPoints = Array.isArray(cached.commonGround?.keyPoints) ? cached.commonGround.keyPoints : [];
+  if (cachedPoints.length < expected.commonGround.keyPoints.length) return false;
+  const cachedPortraits = Array.isArray(cached.groupPortraits) ? cached.groupPortraits : [];
+  if (cachedPortraits.length < expected.groupPortraits.length) return false;
+  const cachedPortraitByGroup = new Map(cachedPortraits.map((gp) => [gp.groupId, gp]));
+  for (const expGp of expected.groupPortraits) {
+    const match = cachedPortraitByGroup.get(expGp.groupId);
+    if (!match) return false;
+    const matchStances = Array.isArray(match.keyStances) ? match.keyStances : [];
+    if (matchStances.length < expGp.keyStances.length) return false;
+  }
+  const cachedTensions = Array.isArray(cached.tensions) ? cached.tensions : [];
+  if (cachedTensions.length < expected.tensions.length) return false;
+  return true;
+}
 
 interface MathCache {
   schemaVersion: number;
@@ -338,6 +375,7 @@ export class Conversation extends DurableObject<Env> {
   private recomputingPromise: Promise<MathCache> | null = null;
   private mathCacheMemory: MathCache | null = null;
   private inflightTranslations = new Map<string, Promise<TranslateStatementResult & { fallback?: boolean }>>();
+  private inflightMetaTranslations = new Map<string, Promise<TranslateMetaResult & { fallback?: boolean }>>();
   private inflightSynthesisTranslations = new Map<
     string,
     Promise<TranslateSynthesisResult & { fallback?: boolean }>
@@ -1309,6 +1347,10 @@ export class Conversation extends DurableObject<Env> {
     const resolvedLang = canonicalizeLocale(requestedLang) ?? originalLang;
     const titleTranslations = this.parseTranslationRecord("titleTranslations");
     const descriptionTranslations = this.parseTranslationRecord("descriptionTranslations");
+    const hasDescription = settings.description.trim().length > 0;
+    const hasTitleTr = Boolean(titleTranslations[resolvedLang]);
+    const hasDescTr = !hasDescription || Boolean(descriptionTranslations[resolvedLang]);
+    const metaTranslated = resolvedLang !== originalLang && hasTitleTr && hasDescTr;
     const title = titleTranslations[resolvedLang] ?? settings.title;
     const description = descriptionTranslations[resolvedLang] ?? settings.description;
     return {
@@ -1319,6 +1361,7 @@ export class Conversation extends DurableObject<Env> {
       originalDescription: settings.description,
       originalLang,
       lang: resolvedLang,
+      metaTranslated,
       availableLanguages: this.getAvailableLanguages(originalLang),
       status: settings.status,
       allowSubmissions: settings.allowSubmissions,
@@ -2975,6 +3018,155 @@ export class Conversation extends DurableObject<Env> {
     };
   }
 
+  async translateMeta(
+    rawLang: string,
+    now: number,
+  ): Promise<
+    | { ok: true; result: TranslateMetaResult; fallback?: boolean }
+    | { ok: false; error: string; status: number }
+  > {
+    if (!this.isInitialized()) return { ok: false, error: "conversation not found", status: 404 };
+    const id = this.getMeta("id");
+    const settings = this.settings();
+    if (!id || !settings) return { ok: false, error: "conversation not found", status: 404 };
+    const lang = canonicalizeLocale(rawLang);
+    if (!lang) return { ok: false, error: "unsupported language", status: 400 };
+
+    const originalLang = this.getOriginalLang(settings);
+    const sourceTitle = settings.title;
+    const sourceDescription = settings.description;
+    const hasDescription = sourceDescription.trim().length > 0;
+
+    if (lang === originalLang) {
+      return {
+        ok: true,
+        result: {
+          lang,
+          originalLang,
+          title: sourceTitle,
+          description: sourceDescription,
+          originalTitle: sourceTitle,
+          originalDescription: sourceDescription,
+          translated: false,
+          cached: true,
+        },
+      };
+    }
+
+    const titleTranslations = this.parseTranslationRecord("titleTranslations");
+    const descriptionTranslations = this.parseTranslationRecord("descriptionTranslations");
+    const cachedTitle = titleTranslations[lang];
+    const cachedDesc = descriptionTranslations[lang];
+    if (cachedTitle && (!hasDescription || cachedDesc)) {
+      return {
+        ok: true,
+        result: {
+          lang,
+          originalLang,
+          title: cachedTitle,
+          description: hasDescription ? cachedDesc! : "",
+          originalTitle: sourceTitle,
+          originalDescription: sourceDescription,
+          translated: true,
+          cached: true,
+        },
+      };
+    }
+
+    let pending = this.inflightMetaTranslations.get(lang);
+    if (!pending) {
+      pending = this.runAiMetaTranslation(
+        id,
+        sourceTitle,
+        sourceDescription,
+        originalLang,
+        lang,
+        now,
+      ).finally(() => {
+        this.inflightMetaTranslations.delete(lang);
+      });
+      this.inflightMetaTranslations.set(lang, pending);
+    }
+    const resolved = await pending;
+    const latest = this.settings();
+    if (!latest) return { ok: false, error: "conversation not found", status: 404 };
+    const { fallback, ...result } = resolved;
+    return { ok: true, result, ...(fallback ? { fallback: true } : {}) };
+  }
+
+  private async runAiMetaTranslation(
+    conversationId: string,
+    sourceTitle: string,
+    sourceDescription: string,
+    originalLang: CanonicalLocale,
+    targetLang: CanonicalLocale,
+    _now: number,
+  ): Promise<TranslateMetaResult & { fallback?: boolean }> {
+    const fallbackResult: TranslateMetaResult & { fallback?: boolean } = {
+      lang: targetLang,
+      originalLang,
+      title: sourceTitle,
+      description: sourceDescription,
+      originalTitle: sourceTitle,
+      originalDescription: sourceDescription,
+      translated: false,
+      cached: false,
+      fallback: true,
+    };
+
+    if (!this.env?.AI) return fallbackResult;
+
+    const translated = await translateConversationMeta(this.env, {
+      title: sourceTitle,
+      description: sourceDescription,
+      originalLang,
+      targetLang,
+      conversationId,
+    });
+
+    // C-F5: Revalidate live title & description AFTER await before persisting to SQLite.
+    const latest = this.settings();
+    if (!latest || latest.title !== sourceTitle || latest.description !== sourceDescription) {
+      return fallbackResult;
+    }
+    if (!translated) return fallbackResult;
+
+    const hasDescription = sourceDescription.trim().length > 0;
+    let finalTitle = translated.title;
+    let finalDescription = hasDescription ? translated.description : "";
+
+    this.ctx.storage.transactionSync(() => {
+      const curTitles = this.parseTranslationRecord("titleTranslations");
+      if (curTitles[targetLang]) {
+        finalTitle = curTitles[targetLang]!;
+      } else {
+        curTitles[targetLang] = translated.title;
+        this.setMeta("titleTranslations", JSON.stringify(curTitles));
+      }
+
+      if (hasDescription) {
+        const curDescs = this.parseTranslationRecord("descriptionTranslations");
+        if (curDescs[targetLang]) {
+          finalDescription = curDescs[targetLang]!;
+        } else {
+          curDescs[targetLang] = translated.description;
+          this.setMeta("descriptionTranslations", JSON.stringify(curDescs));
+        }
+      }
+    });
+
+    return {
+      lang: targetLang,
+      originalLang,
+      title: finalTitle,
+      description: finalDescription,
+      originalTitle: sourceTitle,
+      originalDescription: sourceDescription,
+      translated: true,
+      cached: false,
+    };
+  }
+
   async translateSynthesis(
     rawLang: string,
     now: number,
@@ -2999,6 +3191,11 @@ export class Conversation extends DurableObject<Env> {
     if (!afterMathReady || !isSynthesisPrivacyCurrent(afterMathReady) || afterMathReady.generatedAt !== ready.generatedAt) {
       return { ok: false, error: "synthesis not ready", status: 404 };
     }
+    // Keep /synthesis/translate consistent with /synthesis: never serve or cache a gutted
+    // single-group translation while the conversation has insufficient groups/participants.
+    if (math && (math.result.nParticipantsClustered < 4 || math.result.groups.length < 2)) {
+      return { ok: false, error: "synthesis not ready", status: 404 };
+    }
     const synthesis = math ? dropUnreportableGroups(afterMathReady, math.result) : afterMathReady;
 
     if ((synthesis.lang === "en" && lang === "en") || (synthesis.lang === "zh" && lang === "zh-TW")) {
@@ -3019,16 +3216,18 @@ export class Conversation extends DurableObject<Env> {
       try {
         const parsed = JSON.parse(cachedRow.payload_json) as SensemakingSynthesis;
         const safeCached = math ? dropUnreportableGroups(parsed, math.result) : parsed;
-        return {
-          ok: true,
-          result: {
-            ...safeCached,
-            translated: true,
-            translatedLang: lang,
-            translationSource: typeof cachedRow.source === "string" ? cachedRow.source : safeCached.translationSource,
-            cached: true,
-          },
-        };
+        if (isTranslatedSynthesisComplete(safeCached, synthesis)) {
+          return {
+            ok: true,
+            result: {
+              ...safeCached,
+              translated: true,
+              translatedLang: lang,
+              translationSource: typeof cachedRow.source === "string" ? cachedRow.source : safeCached.translationSource,
+              cached: true,
+            },
+          };
+        }
       } catch {
         // Corrupted cache row: re-translate below.
       }
@@ -3938,6 +4137,12 @@ export class Conversation extends DurableObject<Env> {
 
     // 只有影響綜整內容的欄位（標題、說明）實際變更才失效綜整；
     // openData / status / allowSubmissions 等營運開關不得清掉有效報告（24h claim 仍在，清掉只會換成統計摘要）
+    if (next.title !== current.title) {
+      this.setMeta("titleTranslations", "{}");
+    }
+    if (next.description !== current.description) {
+      this.setMeta("descriptionTranslations", "{}");
+    }
     if (next.title !== current.title || next.description !== current.description) {
       this.setMeta("synthesis_failure", "");
       this.setMeta("synthesis_data", "");
