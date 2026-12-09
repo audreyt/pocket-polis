@@ -163,7 +163,7 @@ describe("MCP", () => {
 describe("README", () => {
   it("Deploy Button 指向本 repo", () => {
     expect(readme).toContain(
-      "https://deploy.workers.cloudflare.com/?url=https://github.com/mashbean/pocket-polis",
+      "https://deploy.workers.cloudflare.com/?url=https://github.com/audreyt/pocket-polis",
     );
   });
 

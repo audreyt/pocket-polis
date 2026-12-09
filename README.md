@@ -2,7 +2,7 @@
 
 **A pocket tool for deliberation, anytime — a lightweight [Polis](https://compdemocracy.org/polis/), designed and built by AI agents, running a complete wikisurvey round on a single Cloudflare Worker. No server to maintain.**
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/mashbean/pocket-polis)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/audreyt/pocket-polis)
 
 Live site: **<https://polis.tw/en>** · Demo: [a simulated defense-budget referendum](https://polis.tw/r/hc4jr84mya?lang=en) with 113 fictional legislators ([how it was made](docs/demo-legislature-sim.md))
 
@@ -50,12 +50,12 @@ Or click **Deploy to Cloudflare** above. For a custom domain, edit `env.producti
 
 Paste this to Claude Code / Cursor / any coding agent (you only complete the `wrangler login` browser step yourself):
 
-> Follow https://github.com/mashbean/pocket-polis/blob/main/AGENT.md to deploy Pocket Polis to my Cloudflare account (I will complete the wrangler login step myself), then create my first conversation via the API.
+> Follow https://github.com/audreyt/pocket-polis/blob/main/AGENT.md to deploy Pocket Polis to my Cloudflare account (I will complete the wrangler login step myself), then create my first conversation via the API.
 
 The full agent manual is [AGENT.md](AGENT.md). Claude Code users can install the skill:
 
 ```bash
-npx --yes github:mashbean/pocket-polis install-skill
+npx --yes github:audreyt/pocket-polis install-skill
 ```
 
 ## Algorithm fidelity
@@ -70,11 +70,11 @@ The mathematical Polis pipeline (PCA, k-means clustering, consensus detection, a
 ## Community
 
 - [Code of Conduct](CODE_OF_CONDUCT.md) — including the demo site's takedown rules
-- Issues and PRs welcome: <https://github.com/mashbean/pocket-polis/issues>
+- Issues and PRs welcome: <https://github.com/audreyt/pocket-polis/issues>
 
 ## Honest limitations
 
 - **Weak sybil resistance**: participant identity is a random UUID in localStorage. Fine for communities, classrooms, and workshops with basic trust; not for adversarial public consultations — use official pol.is there.
 - **Scale**: math recomputes synchronously inside a single Durable Object; designed for hundreds to low thousands of participants and hundreds of statements.
 
-Created and maintained by [mashbean](https://github.com/mashbean).
+Maintained at [audreyt/pocket-polis](https://github.com/audreyt/pocket-polis); originally created by [mashbean](https://github.com/mashbean/pocket-polis).

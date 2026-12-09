@@ -2,7 +2,7 @@
 
 **讓你可以隨時發起審議的口袋工具（A pocket tool for deliberation, anytime）——由 AI Agent 設計打造的輕量版 [Polis](https://compdemocracy.org/polis/)，在單一 Cloudflare Worker 上走完完整的一輪意見調查，沒有伺服器要維護。**
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/mashbean/pocket-polis)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/audreyt/pocket-polis)
 
 線上：**<https://polis.tw>** · Demo：[【模擬】國防軍購特別預算公投](https://polis.tw/r/o56v53wbwv)（113 位虛構立委的模擬樣本，見 [docs/demo-legislature-sim.md](docs/demo-legislature-sim.md)）· English: [README.md](README.md)
 
@@ -50,12 +50,12 @@ npm run deploy     # 部署到你的 Cloudflare 帳號
 
 把這段貼給 Claude Code / Cursor 等 coding agent（你只需自己完成 `wrangler login` 的瀏覽器登入）：
 
-> 請照 https://github.com/mashbean/pocket-polis/blob/main/AGENT.md 的說明，把 Pocket Polis 部署到我的 Cloudflare 帳號（wrangler login 那一步我自己完成），部署完成後用 API 幫我建立第一場討論。
+> 請照 https://github.com/audreyt/pocket-polis/blob/main/AGENT.md 的說明，把 Pocket Polis 部署到我的 Cloudflare 帳號（wrangler login 那一步我自己完成），部署完成後用 API 幫我建立第一場討論。
 
 完整的 agent 操作手冊在 [AGENT.md](AGENT.md)；Claude Code 使用者可安裝 skill：
 
 ```bash
-npx --yes github:mashbean/pocket-polis install-skill
+npx --yes github:audreyt/pocket-polis install-skill
 ```
 
 ## 演算法忠實度
@@ -70,11 +70,11 @@ npx --yes github:mashbean/pocket-polis install-skill
 ## 社群
 
 - [行為準則](CODE_OF_CONDUCT.md)——含示範站的下架規範
-- Issue 與 PR 歡迎：<https://github.com/mashbean/pocket-polis/issues>
+- Issue 與 PR 歡迎：<https://github.com/audreyt/pocket-polis/issues>
 
 ## 使用上的限制
 
 - **防灌票是弱的**：參與者身分是瀏覽器 localStorage 裡的隨機 UUID。適合信任圈內的社群、課堂、工作坊；高對抗性的公共諮詢請用官方 pol.is。
 - **規模**：數學在單一 Durable Object 內同步重算，設計目標是數百～低千位參與者、數百句意見。
 
-Created and maintained by [mashbean](https://github.com/mashbean).
+由 [audreyt/pocket-polis](https://github.com/audreyt/pocket-polis) 維護，原創作者為 [mashbean](https://github.com/mashbean/pocket-polis)。

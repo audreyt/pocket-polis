@@ -6,10 +6,10 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/mashbean/pocket-polis.git"
+    "url": "git+https://github.com/audreyt/pocket-polis.git"
   },
-  "bugs": "https://github.com/mashbean/pocket-polis/issues",
-  "homepage": "https://polis.mashbean.net/",
+  "bugs": "https://github.com/audreyt/pocket-polis/issues",
+  "homepage": "https://polis.tw/",
   "bin": {
     "pocket-polis": "./scripts/cli.mjs"
   },

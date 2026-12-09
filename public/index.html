@@ -121,7 +121,7 @@
   <h2>示範：【模擬】國防軍購特別預算公投</h2>
   <div class="card">
     <p>113 位<strong>虛構</strong>立法委員（化名取自台灣物種與地景，非真實個人）依政黨席次結構由程式模擬投票。地圖分成 62:51 兩群，在「兩岸對話 vs 軍購嚇阻」上針鋒相對；即使如此，<strong>透明、監督、全民防衛韌性</strong>等五句意見仍然拿到 67–83% 的跨群共識。</p>
-    <p class="muted">討論開放中：你的每一票都會即時改變地圖。模擬方法見<a href="https://github.com/mashbean/pocket-polis/blob/main/docs/demo-legislature-sim.md">案例說明</a>。English demo: <a href="/r/hc4jr84mya?lang=en">simulated defense-budget referendum</a>.</p>
+    <p class="muted">討論開放中：你的每一票都會即時改變地圖。模擬方法見<a href="https://github.com/audreyt/pocket-polis/blob/main/docs/demo-legislature-sim.md">案例說明</a>。English demo: <a href="/r/hc4jr84mya?lang=en">simulated defense-budget referendum</a>.</p>
     <div class="actions">
       <a class="button primary" href="/c/o56v53wbwv">加入投票</a>
       <a class="button" href="/r/o56v53wbwv">看意見地圖與共識</a>
@@ -175,14 +175,14 @@
       <li>把下面這段話貼給 Claude Code、Cursor 等 AI 程式助手。</li>
       <li>過程中它會請你在瀏覽器按一次「登入 Cloudflare」，這是唯一需要你動手的一步。</li>
     </ol>
-    <pre id="agent-prompt">請照 https://github.com/mashbean/pocket-polis/blob/main/AGENT.md 的說明，把 Pocket Polis 部署到我的 Cloudflare 帳號（wrangler login 那一步我自己完成），部署完成後用 API 幫我建立第一場討論。</pre>
+    <pre id="agent-prompt">請照 https://github.com/audreyt/pocket-polis/blob/main/AGENT.md 的說明，把 Pocket Polis 部署到我的 Cloudflare 帳號（wrangler login 那一步我自己完成），部署完成後用 API 幫我建立第一場討論。</pre>
     <div class="actions">
       <button type="button" data-copy="agent-prompt">複製這段話</button>
-      <a class="button" href="https://github.com/mashbean/pocket-polis/blob/main/AGENT.md">給 AI 的說明書</a>
+      <a class="button" href="https://github.com/audreyt/pocket-polis/blob/main/AGENT.md">給 AI 的說明書</a>
     </div>
     <details class="plain-box">
       <summary>習慣終端機？六行指令也可以</summary>
-      <pre id="manual-steps">git clone https://github.com/mashbean/pocket-polis.git
+      <pre id="manual-steps">git clone https://github.com/audreyt/pocket-polis.git
 cd pocket-polis
 npm install
 npx wrangler login
@@ -197,7 +197,7 @@ npm run deploy</pre>
   <h2>常見問題</h2>
   <details class="faq">
     <summary>真的不用架伺服器嗎？</summary>
-    <p>對。「無伺服器」的意思是：<strong>沒有一台你需要照顧的機器</strong>。不用租主機、不用備份資料庫、不用半夜重開機。程式放在 Cloudflare 的雲端服務上，有人投票才運轉，平常不耗資源也不收費。完整的技術說明（包括我們比較過哪些替代方案）在<a href="https://github.com/mashbean/pocket-polis/blob/main/docs/is-this-serverless.md">這份文件</a>。</p>
+    <p>對。「無伺服器」的意思是：<strong>沒有一台你需要照顧的機器</strong>。不用租主機、不用備份資料庫、不用半夜重開機。程式放在 Cloudflare 的雲端服務上，有人投票才運轉，平常不耗資源也不收費。完整的技術說明（包括我們比較過哪些替代方案）在<a href="https://github.com/audreyt/pocket-polis/blob/main/docs/is-this-serverless.md">這份文件</a>。</p>
   </details>
   <details class="faq">
     <summary>參與的人會被記名嗎？</summary>
@@ -217,14 +217,14 @@ npm run deploy</pre>
   </details>
   <details class="faq">
     <summary>示範站有使用規範嗎？</summary>
-    <p>有。出現騷擾、仇恨言論、違法內容、洩露個資、灌票操弄等情況時，站方（mashbean）有權下架相關討論，詳見<a href="https://github.com/mashbean/pocket-polis/blob/main/CODE_OF_CONDUCT.md">行為準則</a>。自架的站點由部署者自訂規範。</p>
+    <p>有。出現騷擾、仇恨言論、違法內容、洩露個資、灌票操弄等情況時，站方有權下架相關討論，詳見<a href="https://github.com/audreyt/pocket-polis/blob/main/CODE_OF_CONDUCT.md">行為準則</a>。自架的站點由部署者自訂規範。</p>
   </details>
 </main>
 <footer>
   <div class="inner">
-    <p><a href="/guide">實務指南</a> · <a href="https://github.com/mashbean/pocket-polis">原始碼</a>（MIT）· <a href="https://github.com/mashbean/pocket-polis/blob/main/CODE_OF_CONDUCT.md">行為準則</a> · <a href="/en">English</a><br>
+    <p><a href="/guide">實務指南</a> · <a href="https://github.com/audreyt/pocket-polis">原始碼</a>（MIT）· <a href="https://github.com/audreyt/pocket-polis/blob/main/CODE_OF_CONDUCT.md">行為準則</a> · <a href="/en">English</a><br>
     Pocket Polis（口袋審議）依 Polis 公開文獻重新實作，與 The Computational Democracy Project 的 pol.is 無隸屬關係。驗證資料：compdemocracy openData（CC BY 4.0）。</p>
-    <p class="credit">Created and maintained by <a href="https://github.com/mashbean">mashbean</a></p>
+    <p class="credit">Created and maintained by <a href="https://github.com/audreyt/pocket-polis">audreyt</a> · upstream by <a href="https://github.com/mashbean/pocket-polis">mashbean</a></p>
   </div>
 </footer>
 <script type="module" src="/js/create.js"></script>

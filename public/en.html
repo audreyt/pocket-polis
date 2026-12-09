@@ -121,7 +121,7 @@
   <h2>Demo: a simulated defense-budget referendum</h2>
   <div class="card">
     <p>113 <strong>fictional</strong> legislators (pseudonyms from Taiwanese wildlife and landscapes — no real names) were simulated according to Taiwan's actual party-seat structure. The map splits 60:53 along the "dialogue vs. deterrence" fault line — yet statements about <strong>transparency, oversight, and civil resilience</strong> reach broad cross-group consensus.</p>
-    <p class="muted">The conversation is open: your votes change the map in real time. Method notes in the <a href="https://github.com/mashbean/pocket-polis/blob/main/docs/demo-legislature-sim.md">case write-up</a>.</p>
+    <p class="muted">The conversation is open: your votes change the map in real time. Method notes in the <a href="https://github.com/audreyt/pocket-polis/blob/main/docs/demo-legislature-sim.md">case write-up</a>.</p>
     <div class="actions">
       <a class="button primary" href="/c/hc4jr84mya?lang=en">Join the voting</a>
       <a class="button" href="/r/hc4jr84mya?lang=en">See the map &amp; consensus</a>
@@ -175,14 +175,14 @@
       <li>Paste the prompt below to Claude Code, Cursor, or any coding assistant.</li>
       <li>It will ask you to complete one browser login to Cloudflare — the only step you do yourself.</li>
     </ol>
-    <pre id="agent-prompt">Follow https://github.com/mashbean/pocket-polis/blob/main/AGENT.md to deploy Pocket Polis to my Cloudflare account (I will complete the wrangler login step myself), then create my first conversation via the API.</pre>
+    <pre id="agent-prompt">Follow https://github.com/audreyt/pocket-polis/blob/main/AGENT.md to deploy Pocket Polis to my Cloudflare account (I will complete the wrangler login step myself), then create my first conversation via the API.</pre>
     <div class="actions">
       <button type="button" data-copy="agent-prompt">Copy this prompt</button>
-      <a class="button" href="https://github.com/mashbean/pocket-polis/blob/main/AGENT.md">Read AGENT.md</a>
+      <a class="button" href="https://github.com/audreyt/pocket-polis/blob/main/AGENT.md">Read AGENT.md</a>
     </div>
     <details class="plain-box">
       <summary>Prefer a terminal? Six commands</summary>
-      <pre id="manual-steps">git clone https://github.com/mashbean/pocket-polis.git
+      <pre id="manual-steps">git clone https://github.com/audreyt/pocket-polis.git
 cd pocket-polis
 npm install
 npx wrangler login
@@ -197,7 +197,7 @@ npm run deploy</pre>
   <h2>FAQ</h2>
   <details class="faq">
     <summary>Really no server?</summary>
-    <p>Really. "Serverless" means <strong>no machine you have to look after</strong> — no hosting to rent, no database to back up, nothing to reboot at 3am. The code runs on Cloudflare's cloud, works only when someone votes, and costs nothing at rest. The full technical discussion (including the alternatives we weighed) is in <a href="https://github.com/mashbean/pocket-polis/blob/main/docs/is-this-serverless.md">this document</a> (zh).</p>
+    <p>Really. "Serverless" means <strong>no machine you have to look after</strong> — no hosting to rent, no database to back up, nothing to reboot at 3am. The code runs on Cloudflare's cloud, works only when someone votes, and costs nothing at rest. The full technical discussion (including the alternatives we weighed) is in <a href="https://github.com/audreyt/pocket-polis/blob/main/docs/is-this-serverless.md">this document</a> (zh).</p>
   </details>
   <details class="faq">
     <summary>Are participants identified?</summary>
@@ -217,14 +217,14 @@ npm run deploy</pre>
   </details>
   <details class="faq">
     <summary>Does the demo site have rules?</summary>
-    <p>Yes. Conversations involving harassment, hate speech, illegal content, personal-data exposure, or coordinated manipulation may be taken down by the site operator (mashbean) — see the <a href="https://github.com/mashbean/pocket-polis/blob/main/CODE_OF_CONDUCT.md">Code of Conduct</a>. Self-hosted instances set their own rules.</p>
+    <p>Yes. Conversations involving harassment, hate speech, illegal content, personal-data exposure, or coordinated manipulation may be taken down by the site operator — see the <a href="https://github.com/audreyt/pocket-polis/blob/main/CODE_OF_CONDUCT.md">Code of Conduct</a>. Self-hosted instances set their own rules.</p>
   </details>
 </main>
 <footer>
   <div class="inner">
-    <p><a href="/en/guide">Facilitator guide</a> · <a href="https://github.com/mashbean/pocket-polis">Source</a> (MIT) · <a href="https://github.com/mashbean/pocket-polis/blob/main/CODE_OF_CONDUCT.md">Code of Conduct</a> · <a href="/">中文</a><br>
+    <p><a href="/en/guide">Facilitator guide</a> · <a href="https://github.com/audreyt/pocket-polis">Source</a> (MIT) · <a href="https://github.com/audreyt/pocket-polis/blob/main/CODE_OF_CONDUCT.md">Code of Conduct</a> · <a href="/">中文</a><br>
     Pocket Polis reimplements the clustering method from the published Polis literature; not affiliated with The Computational Democracy Project's pol.is. Validation data: compdemocracy openData (CC BY 4.0).</p>
-    <p class="credit">Created and maintained by <a href="https://github.com/mashbean">mashbean</a></p>
+    <p class="credit">Created and maintained by <a href="https://github.com/audreyt/pocket-polis">audreyt</a> · upstream by <a href="https://github.com/mashbean/pocket-polis">mashbean</a></p>
   </div>
 </footer>
 <script type="module" src="/js/create.js"></script>
