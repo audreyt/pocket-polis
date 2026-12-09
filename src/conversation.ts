@@ -2074,7 +2074,9 @@ export class Conversation extends DurableObject<Env> {
         }
         if (targetStatus === "approved") {
           this.markDirty(now, true);
-          this.clearSynthesisForModeration();
+          // 新增公開陳述不會讓既有綜整引用遭撤銷內容：保留 synthesis_data 與多語翻譯直到下次冷卻期滿自動刷新，
+          // 避免在冷卻期間清空快取而退回 deterministic 統計摘要。
+          this.setMeta(SYNTHESIS_ENQUEUED_REVISION_KEY, "");
         }
         return { ok: true, status: targetStatus, sid: insertedSid, originalLang: stmtLang };
       },
@@ -3959,7 +3961,7 @@ export class Conversation extends DurableObject<Env> {
     }
     this.migrate();
     const now = Date.now();
-    const prevSynthesisRev = this.readReadySynthesis()?.generatedAt ?? null;
+    const prevSynthesisRev = status === "rejected" ? (this.readReadySynthesis()?.generatedAt ?? null) : null;
     const translatedLangsBefore = this.sql()
       .exec(`SELECT lang FROM statement_translations WHERE sid = ?`, sid)
       .toArray()
@@ -3976,9 +3978,14 @@ export class Conversation extends DurableObject<Env> {
         bumpedCloseGen = this.bumpCloseGeneration();
       }
       this.markDirty(now, true);
-      // 審核狀態變更會立即影響 publicStatements()，但舊綜整的 prose / citations 仍可能引用已撤銷內容：
-      // 不應走 24 小時 stale 快取，直接失效並讓下次 GET 依當前公開結果重建（確定性或重送）。
-      this.clearSynthesisForModeration();
+      if (status === "rejected") {
+        // 撤銷陳述會使舊綜整的 prose / citations 可能引用已下架內容：
+        // 立即清除綜整與翻譯快取，不走冷卻期 stale。
+        this.clearSynthesisForModeration();
+      } else {
+        // 核准新陳述不會讓既有綜整引用遭撤銷內容：保留現有 AI 綜整與多語翻譯直到下次冷卻期滿刷新。
+        this.setMeta(SYNTHESIS_ENQUEUED_REVISION_KEY, "");
+      }
     });
     if (bumpedCloseGen !== null) {
       await this.pushCloseGenerationToShards(bumpedCloseGen);
@@ -4088,7 +4095,11 @@ export class Conversation extends DurableObject<Env> {
       }
       if (updated > 0) {
         this.markDirty(now, true);
-        this.clearSynthesisForModeration();
+        if (rejectedAny) {
+          this.clearSynthesisForModeration();
+        } else {
+          this.setMeta(SYNTHESIS_ENQUEUED_REVISION_KEY, "");
+        }
       }
     });
 
@@ -4106,7 +4117,7 @@ export class Conversation extends DurableObject<Env> {
       langs,
       approvedSids,
       translatedPairs,
-      synthesisRev: prevSynthesisRev,
+      synthesisRev: rejectedAny ? prevSynthesisRev : null,
     };
   }
 
@@ -4131,7 +4142,6 @@ export class Conversation extends DurableObject<Env> {
       return { ok: false, error: "approved statement limit reached" };
     }
     this.migrate();
-    const prevSynthesisRev = this.readReadySynthesis()?.generatedAt ?? null;
     const stmtLang =
       inferSourceLanguage(trimmed, "", [{ text: trimmed }]) === "zh"
         ? "zh-TW"
@@ -4149,12 +4159,12 @@ export class Conversation extends DurableObject<Env> {
         .one();
       insertedSid = Number(inserted.sid);
       this.markDirty(now, true);
-      // 新增公開陳述同樣影響 synthesis citations / 主題，應立即失效而非走 24 小時 stale
-      this.clearSynthesisForModeration();
+      // 新增種子陳述不會讓既有綜整引用遭撤銷內容：保留現有 AI 綜整與多語翻譯直到下次冷卻期滿刷新。
+      this.setMeta(SYNTHESIS_ENQUEUED_REVISION_KEY, "");
     });
     await this.scheduleMathAlarmIfNeeded(now);
     const langs = this.getAvailableLanguages(this.getOriginalLang(settings));
-    return { ok: true, sid: insertedSid, langs, synthesisRev: prevSynthesisRev };
+    return { ok: true, sid: insertedSid, langs, synthesisRev: null };
   }
 
   async forceSynthesisRefresh(

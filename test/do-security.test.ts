@@ -1580,4 +1580,155 @@ describe("C-F5 & C-F6: Post-await revalidation on translations and pre-claim/pre
     }
     expect(aiRun).toHaveBeenCalledTimes(1);
   });
+
+  it("approving or adding statements during cooldown preserves AI synthesis and translations (isStale: true), while rejecting clears them immediately", async () => {
+    const h = createDoHarness({ SYNTHESIS_COOLDOWN_MS: "120000" });
+    const now = Date.UTC(2026, 11, 9, 16, 42, 0);
+    const { id, token, conv, sql } = await h.initPoll(
+      "synpres001",
+      { autoApprove: true, allowSubmissions: true },
+      ["Seed statement one.", "Seed statement two.", "Seed statement three."],
+      now,
+    );
+
+    const readyAi: SensemakingSynthesis = {
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      generationMode: "ai",
+      model: "meta/muse-ember-1.1",
+      generatedAt: now,
+      mathRevision: now - 1000,
+      lang: "en",
+      overview: {
+        summary: "AI synthesis covering all initial groups.",
+        participantContext: "20 participants voted.",
+        citedStatementIds: [1, 2],
+      },
+      themes: [
+        {
+          id: "t1",
+          title: "Governance pace",
+          description: "Key theme.",
+          primaryStatementIds: [1, 2],
+          secondaryStatementIds: [],
+          statementIds: [1, 2],
+        },
+      ],
+      commonGround: { summary: "Broad agreement on transparency.", keyPoints: [] },
+      groupPortraits: [
+        { groupId: 0, groupLabel: "A", size: 10, title: "Group A", summary: "A view.", keyStances: [], citedStatementIds: [1] },
+        { groupId: 1, groupLabel: "B", size: 10, title: "Group B", summary: "B view.", keyStances: [], citedStatementIds: [2] },
+      ],
+      tensions: [],
+      provenance: {
+        generatedAt: now,
+        mathRevision: now - 1000,
+        participantCount: 20,
+        clusteredCount: 20,
+        statementCount: 3,
+        voteCount: 60,
+        groupCount: 2,
+      },
+    };
+    const seedAiAndTranslation = () => {
+      (conv as any).setMeta("synthesis_data", JSON.stringify(readyAi));
+      (conv as any).setMeta(SYNTHESIS_AI_CLAIM_KEY, JSON.stringify({ claimedAt: now, jobId: "job-ai" }));
+      sql.exec(
+        `INSERT OR REPLACE INTO synthesis_translations (generated_at, lang, payload_json, source, updated_at)
+         VALUES (?, 'zh-TW', ?, 'ai-ember', ?)`,
+        now,
+        JSON.stringify({ ...readyAi, translated: true, translatedLang: "zh-TW" }),
+        now,
+      );
+    };
+    seedAiAndTranslation();
+
+    let mathRev = now;
+    vi.spyOn(conv, "getResults").mockImplementation(async () => ({
+      result: {
+        conversationId: id,
+        computedAt: ++mathRev,
+        nParticipantsTotal: 20,
+        nParticipantsClustered: 20,
+        nVotes: 60,
+        nStatements: 4,
+        inclusionThreshold: 2,
+        k: 2,
+        silhouette: 0.7,
+        points: [],
+        groups: [
+          { id: 0, label: "A", size: 10, center: [1, 0], representative: [], statementStats: [] },
+          { id: 1, label: "B", size: 10, center: [-1, 0], representative: [], statementStats: [] },
+        ],
+        consensus: { agree: [], disagree: [] },
+        statementStats: [],
+      },
+      you: null,
+    }));
+
+    // 1. Auto-approved submitStatement during active 2-min cooldown must NOT wipe synthesis_data or fall back to deterministic
+    const submitRes = await conv.submitStatement(
+      "00000000-0000-4000-8000-000000000001",
+      "A brand-new approved statement submitted during cooldown.",
+      now + 5_000,
+      "iphash-1",
+    );
+    expect(submitRes).toMatchObject({ ok: true, status: "approved" });
+    expect(sql.exec(`SELECT COUNT(*) AS n FROM synthesis_translations`).one().n).toBe(1);
+    const afterSubmit = await conv.checkOrStartSynthesis(id, now + 6_000);
+    expect(afterSubmit.response.status).toBe("ready");
+    if (afterSubmit.response.status === "ready") {
+      expect(afterSubmit.response.model).toBe("meta/muse-ember-1.1");
+      expect(afterSubmit.response.generationMode).toBe("ai");
+      expect(afterSubmit.response.isStale).toBe(true);
+    }
+
+    // 2. addSeedStatement during cooldown preserves AI synthesis and translations
+    const seedRes = await conv.addSeedStatement(token, "Additional seed statement during cooldown.", now + 7_000);
+    expect(seedRes).toMatchObject({ ok: true, synthesisRev: null });
+    expect(sql.exec(`SELECT COUNT(*) AS n FROM synthesis_translations`).one().n).toBe(1);
+
+    // 3. moderateStatement(approve) and bulkModerateStatements(approve-only) preserve AI synthesis and translations
+    sql.exec(
+      `INSERT INTO statements (text, submitter_pid, status, is_seed, created_at, original_lang)
+       VALUES ('Pending one.', NULL, 'pending', 0, ?, 'en'),
+              ('Pending two.', NULL, 'pending', 0, ?, 'en')`,
+      now + 8_000,
+      now + 8_001,
+    );
+    const pendingSids = sql
+      .exec(`SELECT sid FROM statements WHERE status = 'pending' ORDER BY sid ASC`)
+      .toArray()
+      .map((r) => Number(r.sid));
+    expect(pendingSids).toHaveLength(2);
+
+    const modApprove = await conv.moderateStatement(token, pendingSids[0]!, "approve");
+    expect(modApprove).toMatchObject({ ok: true, synthesisRev: null });
+    expect(sql.exec(`SELECT COUNT(*) AS n FROM synthesis_translations`).one().n).toBe(1);
+
+    const bulkApprove = await conv.bulkModerateStatements(token, [{ sid: pendingSids[1]!, action: "approve" }]);
+    expect(bulkApprove).toMatchObject({ ok: true, updated: 1, synthesisRev: null });
+    expect(sql.exec(`SELECT COUNT(*) AS n FROM synthesis_translations`).one().n).toBe(1);
+
+    const afterApprovals = await conv.checkOrStartSynthesis(id, now + 10_000);
+    expect(afterApprovals.response.status).toBe("ready");
+    if (afterApprovals.response.status === "ready") {
+      expect(afterApprovals.response.model).toBe("meta/muse-ember-1.1");
+      expect(afterApprovals.response.isStale).toBe(true);
+    }
+
+    // 4. Rejecting a statement via moderateStatement MUST clear synthesis_data & synthesis_translations immediately
+    const modReject = await conv.moderateStatement(token, 1, "reject");
+    expect(modReject).toMatchObject({ ok: true, synthesisRev: now });
+    expect((conv as any).getMeta("synthesis_data")).toBe("");
+    expect(sql.exec(`SELECT COUNT(*) AS n FROM synthesis_translations`).one().n).toBe(0);
+
+    // 5. Bulk moderation containing a reject MUST also clear synthesis_data & synthesis_translations immediately
+    seedAiAndTranslation();
+    const bulkReject = await conv.bulkModerateStatements(token, [{ sid: 2, action: "reject" }]);
+    expect(bulkReject).toMatchObject({ ok: true, updated: 1, synthesisRev: now });
+    expect((conv as any).getMeta("synthesis_data")).toBe("");
+    expect(sql.exec(`SELECT COUNT(*) AS n FROM synthesis_translations`).one().n).toBe(0);
+  });
 });
