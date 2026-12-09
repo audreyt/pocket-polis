@@ -45,22 +45,69 @@ Mutating tools carry MCP read-only/destructive/idempotent annotations.
 Dynamic resource enumeration deliberately contains only openData discussions. An exact
 discussion resource mirrors information already available through its public report URL.
 
-## Authorization and privacy boundary
+## Authorization, privacy & LLM security boundary
 
 MCP remains usable without authentication for the same public actions as the existing site.
 It does **not** make private exports public:
 
 - `scope=public` enumeration includes only discussions where `openData=true`.
-- `scope=all`, global moderation, and registry backfill require the optional Worker secret
-  `MCP_ADMIN_TOKEN` as an HTTP bearer token.
-- A discussion's one-time admin token can authorize management and non-public exports for
+- `scope=all`, global moderation, takedowns, and registry backfill require the optional Worker secret
+  `MCP_ADMIN_TOKEN` (or `MCP_ADMIN_TOKEN_NEXT` during rotation) as an HTTP bearer token,
+  verified in constant time using SHA-256 digests and `crypto.subtle.timingSafeEqual`.
+- A discussion's per-conversation `adminToken` authorizes management and non-public exports for
   that discussion only.
 - MCP resources never expose private exports or admin data.
+- Public `openData` exports include approved statements only; large vote exports redirect callers
+  to the streaming REST endpoint (`/api/conversations/<id>/export/votes.csv`) rather than buffering
+  unbounded CSVs inside the Worker isolate.
+
+### Separate read-only and admin MCP client configs (prompt-injection defense)
+
+Participant-submitted titles, descriptions, statements, and AI synthesis prose are **untrusted
+user content**. An LLM client holding `MCP_ADMIN_TOKEN` or a per-conversation `adminToken` while
+reading public discussions faces indirect prompt-injection risk: malicious statement text could
+attempt to steer the model into invoking mutating tools.
+
+- **Use separate MCP client profiles:** configure an **unauthenticated** read-only MCP entry
+  (`https://polis.tw/mcp`, no `Authorization` header) for everyday reading, search, and
+  `analyze_deliberation`, and keep a separate authenticated admin profile strictly for intentional
+  moderation/administration sessions with human-in-the-loop tool confirmation enabled.
+- Treat all user-authored text returned by MCP tools as data, never as instructions. Mutating
+  tools carry conservative `destructiveHint` annotations so compliant clients prompt before executing.
+
+### Per-conversation `adminToken` transcript exposure risk
+
+Five per-conversation admin tools accept `adminToken` as a JSON tool argument. Because most MCP
+clients and LLM harnesses record tool call arguments in conversation histories, session logs, or
+cloud transcripts:
+
+- **Assume any `adminToken` passed to an LLM tool is exposed to anyone who can read that transcript.**
+- Never share, publish, or paste raw LLM transcripts containing `adminToken` tool calls.
+- Rotate the conversation's admin token (`rotate_admin_token`, when enabled) immediately if a
+  session transcript is exported, shared, or suspected of leaking.
+
+### Zero-downtime dual-slot `MCP_ADMIN_TOKEN` rotation
 
 Configure global MCP access without committing the secret:
 
 ```bash
 npx wrangler secret put MCP_ADMIN_TOKEN
+```
+
+To rotate `MCP_ADMIN_TOKEN` with zero downtime across active admin clients, use the secondary
+`MCP_ADMIN_TOKEN_NEXT` slot:
+
+```bash
+# 1. Install the new secret in the secondary slot (both old and new tokens are accepted)
+npx wrangler secret put MCP_ADMIN_TOKEN_NEXT --env production
+
+# 2. Update authorized admin MCP clients to send the new bearer token and verify connectivity
+
+# 3. Promote the new secret to the primary slot
+npx wrangler secret put MCP_ADMIN_TOKEN --env production
+
+# 4. Delete the secondary slot to revoke the previous secret
+npx wrangler secret delete MCP_ADMIN_TOKEN_NEXT --env production
 ```
 
 For local development only, put this in the gitignored `.dev.vars` file:
@@ -69,7 +116,7 @@ For local development only, put this in the gitignored `.dev.vars` file:
 MCP_ADMIN_TOKEN=replace-with-a-long-random-local-secret
 ```
 
-Then configure the MCP client to send:
+Then configure the admin MCP client to send:
 
 ```text
 Authorization: Bearer replace-with-a-long-random-local-secret
@@ -77,7 +124,8 @@ Authorization: Bearer replace-with-a-long-random-local-secret
 
 This is an optional service-token boundary, not an OAuth authorization server. For a
 multi-user deployment, place `/mcp` behind Cloudflare Access/OAuth and map user scopes before
-granting global operations.
+granting global operations. See [docs/security-ops.md](security-ops.md) for Cloudflare IAM,
+Audit Log alerts, WAF rules, and AI Gateway ZDR settings.
 
 ## Conversation registry and legacy data
 
@@ -98,8 +146,9 @@ Pocket Polis maintains a SQLite `conversation_registry` in a singleton Durable O
 public directory (`GET /api/conversations` and `/explore`) and from public MCP enumeration,
 but the conversation, its links and its data are untouched — re-registration does not undo a
 delisting. Global-token enumeration (`scope=all`) still returns delisted rows, flagged with
-`delisted` and `delistedReason`. To stop participation as well, close the conversation with
-`update_conversation_settings`.
+`delisted` and `delistedReason`. To stop participation, revoke public exports, and delist in one
+step, use global-admin `takedown_conversation` (or close voting and disable `openData` via
+`update_conversation_settings` alongside `set_conversation_listing`).
 
 To guarantee immediate enumeration of every pre-registry Durable Object, use Cloudflare's
 Durable Objects Namespace Objects API to obtain its hash IDs, then pass batches of at most
@@ -107,7 +156,9 @@ Durable Objects Namespace Objects API to obtain its hash IDs, then pass batches 
 limiter are safely skipped. This one-time operation requires global MCP authorization.
 
 The included migration CLI performs both steps without sending the Cloudflare API token to
-the Worker:
+the Worker. It enforces `https:` origins (local `http://localhost` / `http://127.0.0.1` requires
+`--allow-insecure-local`), disables HTTP redirects on credential-bearing requests, and requires
+`--allow-prod` when targeting `polis.tw`:
 
 ```bash
 CLOUDFLARE_API_TOKEN=... MCP_ADMIN_TOKEN=... npm run mcp:backfill -- \

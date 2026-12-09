@@ -2,7 +2,7 @@
 // 極簡 CLI：目前只有 install-skill——把 skills/pocket-polis 安裝到
 // ~/.claude/skills/，讓 coding agent（Claude Code 等）可以直接使用。
 //
-//   npx --yes github:mashbean/pocket-polis install-skill [--force]
+//   npx --yes github:audreyt/pocket-polis install-skill [--force]
 import { cpSync, existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -30,6 +30,6 @@ if (command === "install-skill") {
   install-skill [--force]   安裝 agent skill 到 ~/.claude/skills/
 
 部署與 API 說明見 AGENT.md：
-  https://github.com/mashbean/pocket-polis/blob/main/AGENT.md`);
+  https://github.com/audreyt/pocket-polis/blob/main/AGENT.md`);
   if (command) process.exit(1);
 }

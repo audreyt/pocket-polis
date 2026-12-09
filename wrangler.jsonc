@@ -64,7 +64,8 @@
   "observability": {
     "enabled": true,
     "logs": {
-      "head_sampling_rate": 0.1
+      "head_sampling_rate": 0.1,
+      "invocation_logs": false
     }
   },
   // 正式網域只放在 env.production（比照 delib）：Deploy Button 的複製者
@@ -73,10 +74,13 @@
   "env": {
     "production": {
       "name": "polis-serverless-production",
+      "workers_dev": false,
+      "preview_urls": false,
       "limits": {
         "cpu_ms": 30000
       },
       "vars": {
+        "CANONICAL_HOST": "polis.tw",
         "DAILY_NEURON_CEILING": "250000",
         "SYNTHESIS_COOLDOWN_MS": "1800000",
         "VOTE_SHARD_COUNT": "16",

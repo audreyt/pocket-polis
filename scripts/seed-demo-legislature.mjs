@@ -4,14 +4,70 @@
 // **虛構**模擬參與者。化名取自台灣物種與地景，非真實姓名；投票由「黨團基準
 // 機率 + 個人隨機偏移」的模型產生，不代表任何真實個人或黨團的立場。
 //
-//   node scripts/seed-demo-legislature.mjs [base-url]
+//   node scripts/seed-demo-legislature.mjs [base-url] [--lang zh|en] [--allow-prod]
 //
-// 預設打 https://polis.tw。輸出參與/結果/管理連結（管理金鑰只印在
-// 終端，不落地）。同一個 SEED 重跑會產生同樣的投票模式（但會建立新對話）。
+// 預設打本機 http://127.0.0.1:8787；若目標為 polis.tw 必須明確加 --allow-prod。
+// 公開參與/結果連結印至 stdout，敏感管理連結與金鑰只印至 stderr（絕不寫入 stdout 或檔案）。
+// 同一個 SEED 重跑會產生同樣的投票模式（但會建立新對話）。
 
-const args = process.argv.slice(2).filter((a) => a !== "--lang" && a !== "en");
-const LANG = process.argv.includes("en") && process.argv.includes("--lang") ? "en" : "zh";
-const BASE = args[0] ?? "https://polis.tw";
+const HELP = `用法：node scripts/seed-demo-legislature.mjs [base-url] [--lang zh|en] [--allow-prod]
+
+預設目標：http://127.0.0.1:8787
+選項：
+  --lang zh|en    種子語系（預設 zh）
+  --allow-prod    允許對 polis.tw 正式站建立模擬對話
+  --help          顯示說明`;
+
+function parseCli(argv) {
+  let lang = "zh";
+  let allowProd = false;
+  let base = "http://127.0.0.1:8787";
+  let baseSet = false;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--help" || arg === "-h") {
+      console.log(HELP);
+      process.exit(0);
+    } else if (arg === "--allow-prod") {
+      allowProd = true;
+    } else if (arg === "--lang") {
+      const next = argv[++i];
+      if (next !== "zh" && next !== "en") {
+        console.error(`無效的 --lang 值：${next ?? "(空)"}（僅支援 zh 或 en）`);
+        process.exit(1);
+      }
+      lang = next;
+    } else if (arg.startsWith("--")) {
+      console.error(`未知選項：${arg}`);
+      process.exit(1);
+    } else if (!baseSet) {
+      base = arg;
+      baseSet = true;
+    } else {
+      console.error(`多餘的位置參數：${arg}`);
+      process.exit(1);
+    }
+  }
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(base);
+  } catch {
+    console.error(`無效的目標網址：${base}`);
+    process.exit(1);
+  }
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    console.error(`不支援的協定：${parsedUrl.protocol}`);
+    process.exit(1);
+  }
+  const host = parsedUrl.hostname.toLowerCase();
+  if ((host === "polis.tw" || host.endsWith(".polis.tw") || base.toLowerCase().includes("polis.tw")) && !allowProd) {
+    console.error("拒絕執行：目標含 polis.tw。正式站不得未經確認就播種；確定要執行請加 --allow-prod。");
+    process.exit(1);
+  }
+  return { lang, base: base.replace(/\/+$/, "") };
+}
+
+const { lang: LANG, base: BASE } = parseCli(process.argv.slice(2));
 const SEED = 20260901;
 
 // ---- 決定性 PRNG ----
@@ -237,11 +293,12 @@ async function main() {
   const r = results.result;
   console.log(`分群 k=${r.k}，各群人數 [${r.groups.map((g) => g.size).join(", ")}]，silhouette=${r.silhouette}`);
 
-  console.log("\n連結：");
+  console.log("\n公開連結：");
   console.log(`  參與：${BASE}/c/${cid}`);
   console.log(`  結果：${BASE}/r/${cid}`);
-  console.log(`  管理：${BASE}${created.urls.admin}`);
-  console.log("（管理金鑰只顯示這一次，請保存；本腳本不寫入任何檔案。）");
+  console.error("\n敏感管理連結（僅輸出至 stderr，請勿貼入公開紀錄）：");
+  console.error(`  管理：${BASE}${created.urls.admin}`);
+  console.error("（管理金鑰只顯示這一次，請保存；本腳本不寫入任何檔案。）");
 }
 
 main().catch((error) => {

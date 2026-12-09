@@ -52,8 +52,9 @@ English demo（同一模型、英文種子意見，2026-09-03 播種，58:55 分
 ## 重跑或改造
 
 ```bash
-node scripts/seed-demo-legislature.mjs                      # 打 polis.tw（建新對話）
-node scripts/seed-demo-legislature.mjs http://localhost:8788  # 打本機 wrangler dev
+node scripts/seed-demo-legislature.mjs                                 # 預設打本機 http://127.0.0.1:8787
+node scripts/seed-demo-legislature.mjs http://localhost:8788           # 打指定本機 wrangler dev
+node scripts/seed-demo-legislature.mjs https://polis.tw --allow-prod   # 打正式站（需明確 --allow-prod）
 ```
 
-管理金鑰只在執行時印出一次。腳本種子固定（`SEED = 20260901`），同一站點重跑會生出投票模式相同的新對話。
+管理連結與金鑰只在執行時印至 `stderr`（絕不印至 `stdout` 或寫入檔案）。腳本種子固定（`SEED = 20260901`），同一站點重跑會生出投票模式相同的新對話。

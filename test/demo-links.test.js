@@ -4,9 +4,18 @@
 // （repo 內引用 == 文件記載的正式 ID）；存活面由
 // scripts/verify-demo-links.mjs + .github/workflows/demo-links.yml 每天檢查。
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { isNotFoundMessage } from "../public/js/common.js";
 import { STRINGS } from "../public/js/i18n.js";
+import {
+  COMMENTS_HEADER,
+  STATEMENTS_HEADER,
+  validateCommentsCsv,
+  validateDemoArchive,
+  validateStatementsCsv,
+} from "../scripts/validate-demo-archive.mjs";
+import { parseArgs as parseBackfillArgs, validateBaseUrl } from "../scripts/backfill-mcp-registry.mjs";
 import { canonicalDemoIds, checkStatic } from "../scripts/verify-demo-links.mjs";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -73,5 +82,72 @@ describe("討論不存在時的友善訊息", () => {
       expect(js).toContain('t("app.notFound")');
     }
     expect(read("public/js/common.js")).toContain("export function isNotFoundMessage");
+  });
+});
+
+describe("demo 歸檔資料清潔度（M-14）", () => {
+  it("data/demo/ 下所有快照 CSV 均通過格式驗證且不含 pending／rejected 陳述", () => {
+    const demoDir = fileURLToPath(new URL("../data/demo", import.meta.url));
+    const result = validateDemoArchive(demoDir);
+    expect(result.errors).toEqual([]);
+    expect(result.ok).toBe(true);
+    expect(result.dirs.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("validateStatementsCsv 與 validateCommentsCsv 會拒絕未核准列", () => {
+    const pendingStatements = [
+      STATEMENTS_HEADER,
+      "1,Approved statement,approved,1,10,2,1,2026-09-01T00:00:00.000Z",
+      "2,Unapproved draft,pending,0,0,0,0,2026-09-01T00:01:00.000Z",
+    ].join("\n");
+    expect(validateStatementsCsv(pendingStatements)).toEqual([
+      expect.stringContaining('non-approved status "pending"'),
+    ]);
+
+    const rejectedComments = [
+      COMMENTS_HEADER,
+      "1700000000000,2026-09-01T00:00:00.000Z,1,0,10,2,1,Approved",
+      "1700000060000,2026-09-01T00:01:00.000Z,2,1,0,0,-1,Rejected",
+    ].join("\n");
+    expect(validateCommentsCsv(rejectedComments)).toEqual([
+      expect.stringContaining('non-approved moderated="-1"'),
+    ]);
+  });
+});
+
+describe("維運腳本安全護欄（M-43 / C-F2）", () => {
+  it("backfill-mcp-registry 拒絕非 HTTPS、非純 origin、未帶 --allow-prod 的 polis.tw", () => {
+    expect(validateBaseUrl("https://polis.example.com/")).toBe("https://polis.example.com");
+    expect(() => validateBaseUrl("http://polis.example.com")).toThrow(/non-HTTPS/i);
+    expect(() => validateBaseUrl("http://127.0.0.1:8787")).toThrow(/non-HTTPS/i);
+    expect(validateBaseUrl("http://127.0.0.1:8787", { allowInsecureLocal: true })).toBe("http://127.0.0.1:8787");
+    expect(validateBaseUrl("http://localhost:8787", { allowInsecureLocal: true })).toBe("http://localhost:8787");
+    expect(() => validateBaseUrl("http://evil.example", { allowInsecureLocal: true })).toThrow(/non-HTTPS/i);
+    expect(() => validateBaseUrl("https://polis.tw")).toThrow(/--allow-prod/);
+    expect(() => validateBaseUrl("https://sub.polis.tw")).toThrow(/--allow-prod/);
+    expect(validateBaseUrl("https://polis.tw", { allowProd: true })).toBe("https://polis.tw");
+    expect(() => validateBaseUrl("https://user:pass@polis.example.com")).toThrow(/credentials/i);
+    expect(() => validateBaseUrl("https://polis.example.com/extra")).toThrow(/clean origin/i);
+
+    const parsed = parseBackfillArgs([
+      "--base-url",
+      "https://polis.tw",
+      "--account-id",
+      "acct123",
+      "--allow-prod",
+    ]);
+    expect(parsed).toMatchObject({
+      baseUrl: "https://polis.tw",
+      accountId: "acct123",
+      allowProd: true,
+      allowInsecureLocal: false,
+    });
+  });
+
+  it("stress-test-10k 不會把 adminToken 寫進 --json-out 報表", () => {
+    const src = read("scripts/stress-test-10k.mjs");
+    expect(src).not.toMatch(/adminToken:\s*ownConversation/);
+    expect(src).toContain("ADMIN_TOKEN");
+    expect(src).toContain("--token-stdin");
   });
 });

@@ -1,6 +1,6 @@
-# 每天把兩場官方 demo 的公開匿名化資料存進 repo（git 歷史即時間序列），
-# 供日後演算法調校與回歸測試使用。只碰 openData 開啟的官方 demo，
-# 不觸及其他使用者建立的討論。
+# 每天把兩場官方 demo 的公開匿名化資料以 Pull Request 存進 repo（git 歷史即時間序列），
+# 供日後演算法調校與回歸測試使用。只碰 openData 開啟的官方 demo（https://polis.tw），
+# 不觸及其他使用者建立的討論，也不直接推送到 main。
 name: Archive demo data
 
 on:
@@ -8,8 +8,7 @@ on:
     - cron: "0 20 * * *" # 04:00 台北時間
   workflow_dispatch:
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: archive-demo-data
@@ -17,31 +16,103 @@ concurrency:
 
 jobs:
   archive:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - name: Fetch public exports
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Fetch and validate public exports
         run: |
           set -euo pipefail
-          BASE="https://polis.mashbean.net/api/conversations"
-          for conv in 3ovoxq5c6o qx7fc5m3ql; do
-            mkdir -p "data/demo/$conv"
-            curl -fsS --retry 3 "$BASE/$conv/export/votes.csv" -o "data/demo/$conv/votes.csv"
-            curl -fsS --retry 3 "$BASE/$conv/export/statements.csv" -o "data/demo/$conv/statements.csv"
-            # computedAt 每次重算都會變，先拿掉，只有實質變化才會產生 commit
-            curl -fsS --retry 3 "$BASE/$conv/results" | jq '.result | del(.computedAt)' \
-              > "data/demo/$conv/results.json"
+          BASE="https://polis.tw/api/conversations"
+          MAX_CSV_BYTES=20971520   # 20 MiB
+          MAX_JSON_BYTES=5242880   # 5 MiB
+          CURL_COMMON=(--fail --silent --show-error --proto =https --proto-redir =https --max-redirs 0 --connect-timeout 15 --max-time 60 --retry 3)
+
+          STAGE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$STAGE_DIR"' EXIT
+
+          for conv in o56v53wbwv hc4jr84mya; do
+            mkdir -p "$STAGE_DIR/$conv"
+
+            curl "${CURL_COMMON[@]}" --max-filesize "$MAX_CSV_BYTES" \
+              "$BASE/$conv/export/votes.csv" -o "$STAGE_DIR/$conv/votes.csv"
+            curl "${CURL_COMMON[@]}" --max-filesize "$MAX_CSV_BYTES" \
+              "$BASE/$conv/export/statements.csv" -o "$STAGE_DIR/$conv/statements.csv"
+            curl "${CURL_COMMON[@]}" --max-filesize "$MAX_JSON_BYTES" \
+              "$BASE/$conv/results" -o "$STAGE_DIR/$conv/results.raw.json"
+
+            # Enforce hard on-disk byte caps even when Content-Length is omitted (chunked responses)
+            for f in votes.csv statements.csv; do
+              size=$(wc -c < "$STAGE_DIR/$conv/$f")
+              if [ "$size" -eq 0 ] || [ "$size" -gt "$MAX_CSV_BYTES" ]; then
+                echo "Invalid size for $conv/$f: $size bytes" >&2
+                exit 1
+              fi
+            done
+            raw_size=$(wc -c < "$STAGE_DIR/$conv/results.raw.json")
+            if [ "$raw_size" -eq 0 ] || [ "$raw_size" -gt "$MAX_JSON_BYTES" ]; then
+              echo "Invalid size for $conv/results.raw.json: $raw_size bytes" >&2
+              exit 1
+            fi
+
+            # computedAt 每次重算都會變，先拿掉，只有實質變化才會產生 PR
+            jq -e '.result | del(.computedAt)' "$STAGE_DIR/$conv/results.raw.json" \
+              > "$STAGE_DIR/$conv/results.json"
+            rm -f "$STAGE_DIR/$conv/results.raw.json"
           done
 
-      - name: Commit if changed
+          # Validate staged exports BEFORE touching data/demo/
+          node scripts/validate-demo-archive.mjs "$STAGE_DIR"
+
+          for conv in o56v53wbwv hc4jr84mya; do
+            mkdir -p "data/demo/$conv"
+            cp "$STAGE_DIR/$conv/votes.csv" "data/demo/$conv/votes.csv"
+            cp "$STAGE_DIR/$conv/statements.csv" "data/demo/$conv/statements.csv"
+            cp "$STAGE_DIR/$conv/results.json" "data/demo/$conv/results.json"
+          done
+
+          # Validate the complete data/demo/ tree (including historical snapshots)
+          node scripts/validate-demo-archive.mjs data/demo
+
+      - name: Open Pull Request if changed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          git config user.name "pocket-polis-archiver"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          set -euo pipefail
           git add data/demo
           if git diff --cached --quiet; then
             echo "no changes"
             exit 0
           fi
-          git commit -m "chore(data): demo snapshot $(date -u +%F)"
-          git push
+
+          DATE="$(date -u +%F)"
+          BRANCH="chore/demo-snapshot-${DATE}"
+          git config user.name "pocket-polis-archiver"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git commit -m "chore(data): demo snapshot ${DATE}"
+
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)"
+          git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" \
+            push --force origin "HEAD:refs/heads/${BRANCH}"
+
+          EXISTING_PR="$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$EXISTING_PR" ]; then
+            echo "Updated existing PR #${EXISTING_PR} on branch ${BRANCH}"
+          else
+            gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --title "chore(data): demo snapshot ${DATE}" \
+              --body "Automated public demo data snapshot fetched from https://polis.tw and validated by \`scripts/validate-demo-archive.mjs\` (approved statements only, header and schema verified)."
+          fi

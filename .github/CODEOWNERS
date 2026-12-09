@@ -1,0 +1,3 @@
+# Require owner review for all repository changes, including Worker code,
+# Wrangler bindings, dependencies, CI workflows, and security docs.
+* @audreyt

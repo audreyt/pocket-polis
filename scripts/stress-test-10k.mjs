@@ -8,7 +8,7 @@
 // 結束時自動關閉（--keep-open 可保留）。金鑰印在終端。
 // 任一「重大」檢查失敗時 exit 1。
 
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 
 const REQUEST_TIMEOUT_MS = 120_000;
@@ -80,10 +80,11 @@ const HELP = `用法：node scripts/stress-test-10k.mjs <base-url> [users] [vote
   --concurrency <C>       投票／突發階段並發數（預設 300）
   --herd-concurrency <H>  第一階段開頁並發數（預設 min(max(C, 300), 1000)）
   --cid <id>              沿用既有討論，不建立新討論
-  --token <adminToken>    搭配 --cid 的管理金鑰；缺少時略過管理操作與匯出
+  --token-stdin           從 stdin 讀取搭配 --cid 的管理金鑰（或使用環境變數 ADMIN_TOKEN）
+  --token <adminToken>    （不建議，會出現在 ps）搭配 --cid 的管理金鑰；建議改用 ADMIN_TOKEN 或 --token-stdin
   --allow-prod            允許對網址含 polis.tw 的部署執行
   --keep-open             測試結束後不關閉自建的討論
-  --json-out <path>       把摘要寫成 JSON
+  --json-out <path>       把摘要寫成 JSON（絕不寫入 adminToken）
   --help                  顯示本說明
 
 重大檢查（任何 5xx、SQLITE_TOOBIG、result 超過 100KB、濫用探針與金絲雀、CSV 格式）失敗時 exit 1。`;
@@ -91,7 +92,7 @@ const HELP = `用法：node scripts/stress-test-10k.mjs <base-url> [users] [vote
 function parseArgs(argv) {
   const opts = {
     url: null, users: 5000, votes: 18, concurrency: 300, herdConcurrency: null,
-    cid: null, token: null, allowProd: false, keepOpen: false, jsonOut: null, help: false,
+    cid: null, token: null, tokenStdin: false, allowProd: false, keepOpen: false, jsonOut: null, help: false,
   };
   const numbers = { "--users": "users", "--votes": "votes", "--concurrency": "concurrency", "--herd-concurrency": "herdConcurrency" };
   const strings = { "--url": "url", "--cid": "cid", "--token": "token", "--json-out": "jsonOut" };
@@ -101,6 +102,7 @@ function parseArgs(argv) {
     if (arg === "--help") opts.help = true;
     else if (arg === "--allow-prod") opts.allowProd = true;
     else if (arg === "--keep-open") opts.keepOpen = true;
+    else if (arg === "--token-stdin") opts.tokenStdin = true;
     else if (numbers[arg]) opts[numbers[arg]] = Number(argv[++i]);
     else if (strings[arg]) opts[strings[arg]] = argv[++i];
     else if (arg.startsWith("--")) throw new Error(`未知選項：${arg}`);
@@ -114,6 +116,19 @@ function parseArgs(argv) {
   return opts;
 }
 
+function resolveAdminToken(opts) {
+  if (opts.token) {
+    console.error("警告：透過 --token 傳入管理金鑰會暴露於行程清單（ps）；建議改用 ADMIN_TOKEN 環境變數或 --token-stdin。");
+    return opts.token.trim() || null;
+  }
+  if (opts.tokenStdin) {
+    const fromStdin = readFileSync(0, "utf8").trim().split(/\r?\n/)[0]?.trim() ?? "";
+    if (!fromStdin) throw new Error("--token-stdin 未讀到任何金鑰");
+    return fromStdin;
+  }
+  return process.env.ADMIN_TOKEN?.trim() || null;
+}
+
 function finalizeOpts(opts) {
   if (opts.help) {
     console.log(HELP);
@@ -123,14 +138,25 @@ function finalizeOpts(opts) {
     console.error(HELP);
     process.exit(1);
   }
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(opts.url);
+  } catch {
+    throw new Error(`無效的目標網址：${opts.url}`);
+  }
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    throw new Error(`不支援的協定：${parsedUrl.protocol}`);
+  }
   for (const [flag, key] of [["--users", "users"], ["--votes", "votes"], ["--concurrency", "concurrency"], ["--herd-concurrency", "herdConcurrency"]]) {
     if (opts[key] !== null && (!Number.isInteger(opts[key]) || opts[key] < 1)) throw new Error(`${flag} 必須是正整數`);
   }
   // 安全護欄：在任何 HTTP 請求之前檢查
-  if (opts.url.toLowerCase().includes("polis.tw") && !opts.allowProd) {
+  const host = parsedUrl.hostname.toLowerCase();
+  if ((host === "polis.tw" || host.endsWith(".polis.tw") || opts.url.toLowerCase().includes("polis.tw")) && !opts.allowProd) {
     console.error("拒絕執行：網址含 polis.tw。正式站不得壓測；確定要執行請加 --allow-prod。");
     process.exit(1);
   }
+  opts.token = resolveAdminToken(opts);
   opts.url = opts.url.replace(/\/+$/, "");
   if (opts.herdConcurrency === null) {
     const isLoopback = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(opts.url);
@@ -231,6 +257,7 @@ async function call(method, path, bucket, { body, token } = {}) {
   try {
     const response = await fetch(BASE + path, {
       method,
+      redirect: token ? "error" : "follow",
       headers: {
         "Content-Type": "application/json",
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -535,7 +562,11 @@ async function phaseResults(cid, opts, pids) {
 // 逐行串流 CSV（不把整份檔案讀進記憶體）；onRow 收到去掉換行與 \r 的單行
 async function streamCsv(path, token, onRow) {
   const started = performance.now();
-  const response = await fetch(BASE + path, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  const response = await fetch(BASE + path, {
+    redirect: "error",
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
   if (!response.ok) {
     const text = await response.text();
     recordCsv(response.status, started, text.length);
@@ -709,7 +740,7 @@ async function main() {
       adminToken = created.json.adminToken;
       ownConversation = true;
       console.log(`已建立測試討論 ${cid}（${SEED_STATEMENTS.length} 句種子 × ${LOCALES.length} 語系）`);
-      console.log(`管理金鑰：${adminToken}`);
+      console.error(`管理金鑰（僅輸出至 stderr）：${adminToken}`);
       console.log(`已核准 ${await approveSeeds(cid, adminToken)} 句種子`);
     }
 
@@ -731,7 +762,10 @@ async function main() {
   } else {
     phases.cleanup = { closed: false, keptOpen: true };
   }
-  console.log(`\n測試討論：${BASE}/r/${cid}${ownConversation ? `（管理金鑰 ${adminToken}）` : ""}${phases.cleanup.closed ? "，已關閉" : "，保持開啟"}`);
+  console.log(`\n測試討論：${BASE}/r/${cid}${phases.cleanup.closed ? "，已關閉" : "，保持開啟"}`);
+  if (ownConversation) {
+    console.error(`管理連結（僅輸出至 stderr，不寫入 JSON 報告）：${BASE}/a/${cid}#token=${adminToken}`);
+  }
 
   const durationSeconds = (performance.now() - t0) / 1000;
   const failed = assertions.filter((a) => !a.pass);
@@ -748,7 +782,6 @@ async function main() {
     pass,
     baseUrl: BASE,
     conversationId: cid,
-    adminToken: ownConversation ? adminToken : undefined,
     startedAt,
     durationSeconds: round(durationSeconds, 1),
     options: { users: opts.users, votesPerUser: phases.voting?.votesPerUser, concurrency: opts.concurrency, herdConcurrency: opts.herdConcurrency },

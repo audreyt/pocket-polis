@@ -1,17 +1,32 @@
 // 壓力測試：模擬 N 位參與者同時走完整投票流程（每票前先抽題 /next），
 // 期間另開一條線持續拉 /results 模擬主持人盯著結果頁。
 //
-//   node scripts/stress-test.mjs <base-url> [participants=500] [statements=20] [concurrency=100]
+//   node scripts/stress-test.mjs <base-url> [participants=500] [statements=20] [concurrency=100] [--allow-prod]
 //
 // ⚠️ 只能對自己控制的部署執行。會建立一場標題含「壓力測試」的新討論，
-// 結束時自動關閉該討論。金鑰印在終端。
-const BASE = process.argv[2];
-const N_PARTICIPANTS = Number(process.argv[3] ?? 500);
-const N_STATEMENTS = Number(process.argv[4] ?? 20);
-const CONCURRENCY = Number(process.argv[5] ?? 100);
+// 結束時自動關閉該討論。敏感管理金鑰僅印至 stderr。
+const rawArgs = process.argv.slice(2);
+const ALLOW_PROD = rawArgs.includes("--allow-prod");
+const positional = rawArgs.filter((arg) => arg !== "--allow-prod");
+const BASE = positional[0]?.replace(/\/+$/, "");
+const N_PARTICIPANTS = Number(positional[1] ?? 500);
+const N_STATEMENTS = Number(positional[2] ?? 20);
+const CONCURRENCY = Number(positional[3] ?? 100);
 
 if (!BASE) {
-  console.error("usage: node scripts/stress-test.mjs <base-url> [participants] [statements] [concurrency]");
+  console.error("usage: node scripts/stress-test.mjs <base-url> [participants] [statements] [concurrency] [--allow-prod]");
+  process.exit(1);
+}
+let parsedBase;
+try {
+  parsedBase = new URL(BASE);
+} catch {
+  console.error(`無效的目標網址：${BASE}`);
+  process.exit(1);
+}
+const baseHost = parsedBase.hostname.toLowerCase();
+if ((baseHost === "polis.tw" || baseHost.endsWith(".polis.tw") || BASE.toLowerCase().includes("polis.tw")) && !ALLOW_PROD) {
+  console.error("拒絕執行：網址含 polis.tw。正式站不得壓測；確定要執行請加 --allow-prod。");
   process.exit(1);
 }
 
@@ -33,6 +48,7 @@ async function timed(bucket, fn) {
 async function api(path, { method = "GET", body, token } = {}) {
   const response = await fetch(BASE + path, {
     method,
+    redirect: token ? "error" : "follow",
     headers: {
       "Content-Type": "application/json",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -140,7 +156,8 @@ async function main() {
     token: admin,
     body: { status: "closed" },
   });
-  console.log(`測試討論已關閉：${BASE}/r/${cid}（管理金鑰 ${admin}）`);
+  console.log(`測試討論已關閉：${BASE}/r/${cid}`);
+  console.error(`管理金鑰（僅輸出至 stderr）：${admin}`);
 }
 
 main().catch((error) => {

@@ -131,12 +131,13 @@ For a single **10,000-participant × 20-vote** webinar (`200,000` votes):
 
 ### 7.1 Pre-Flight Checklist (T−24h to T−2h)
 
-1. **Confirm production deployment & quotas:**
+1. **Confirm production deployment, types & quotas:**
    ```bash
-   npm run check && node scripts/validate-i18n.mjs
+   npm run check && node scripts/validate-i18n.mjs && npx wrangler types --check
    npm run deploy:production
    npm run demo:verify:live
    ```
+   Also complete the Cloudflare Dashboard controls (Turnstile keys, WAF rate limits, AI Gateway spending cap & ZDR, Audit Log alerts, and dual-slot `MCP_ADMIN_TOKEN` rotation) documented in [docs/security-ops.md](security-ops.md).
 2. **Dry-run and launch the official 30-locale webinar conversation:**
    ```bash
    node data/webinar-humanity-pace/launch-webinar.mjs
