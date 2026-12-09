@@ -110,7 +110,12 @@ export function computeMath(input: PipelineInput): PipelineOutput {
       }
     }
 
-    if (total <= 1e-10 || nCells === 0 || between / total < 0.15 || between / nCells < 0.08) {
+    if (
+      total <= 1e-10 ||
+      nCells === 0 ||
+      between / total < 0.1 ||
+      (total / nCells < 0.15 && between / nCells < 0.08)
+    ) {
       let sumX = 0;
       let sumY = 0;
       for (let i = 0; i < projected.length; i++) {
