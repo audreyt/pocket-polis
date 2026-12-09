@@ -3,7 +3,41 @@ import { applyI18n, initI18n, lang, mountLangSwitch, t } from "./i18n.js";
 import { encodeQrMatrix, qrSvgPath, qrSvgString } from "./qr.js";
 
 const convId = conversationIdFromPath();
-const storageKey = `polis-serverless:admin:${convId}`;
+const storageKey = convId ? `polis-serverless:admin:${convId}` : null;
+
+function extractToken(raw) {
+  const match = String(raw).match(/[0-9a-f]{32}/);
+  return match ? match[0] : null;
+}
+
+function loadToken() {
+  const rawHash = location.hash || "";
+  const fromHash = extractToken(rawHash);
+  if (fromHash || /token=/i.test(rawHash)) {
+    // 在載入多語系前同步把 #token=... 從網址列移除，避免螢幕分享或截圖外洩
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  if (fromHash) {
+    if (storageKey) {
+      try {
+        sessionStorage.setItem(storageKey, fromHash);
+      } catch {
+        /* 無法保存則僅用於本次 */
+      }
+    }
+    return fromHash;
+  }
+  if (!storageKey) return null;
+  try {
+    return sessionStorage.getItem(storageKey);
+  } catch {
+    return null;
+  }
+}
+
+// 同步於模組啟動時即剝除網址列金鑰（早於任何 await initI18n）
+let token = convId ? loadToken() : null;
+
 const panel = document.getElementById("panel");
 const tokenSection = document.getElementById("token-section");
 const loadError = document.getElementById("load-error");
@@ -19,6 +53,9 @@ const bulkRejectBtn = document.getElementById("bulk-reject");
 const qrPreview = document.getElementById("qr-preview");
 const downloadQrBtn = document.getElementById("download-qr");
 const liveVoteOnlyBtn = document.getElementById("live-vote-only-btn");
+const cohostAccessDetails = document.getElementById("cohost-access");
+const revealAdminUrlBtn = document.getElementById("reveal-admin-url");
+const copyAdminUrlBtn = document.getElementById("copy-admin-url");
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 let lastQrUrl = "";
@@ -65,39 +102,70 @@ function syncLiveVoteOnlyButton(allowSubmissions) {
   liveVoteOnlyBtn.classList.toggle("primary", Boolean(allowSubmissions));
 }
 
-let token = null;
 let latestOverview = null;
 let searchQuery = "";
 let selectedSids = new Set();
 let focusedPendingSid = null;
 let autoRefreshTimer = null;
+let adminUrlRevealed = false;
 
 function fail(message) {
   loadError.textContent = isNotFoundMessage(message) ? t("app.notFound") : message;
   show(loadError, true);
 }
 
-function extractToken(raw) {
-  const match = String(raw).match(/[0-9a-f]{32}/);
-  return match ? match[0] : null;
+function getFullAdminUrl() {
+  return convId && token ? `${location.origin}/a/${convId}#token=${token}` : "";
 }
 
-function loadToken() {
-  const fromHash = extractToken(location.hash);
-  if (fromHash) {
-    try {
-      sessionStorage.setItem(storageKey, fromHash);
-    } catch {
-      /* 無法保存則僅用於本次 */
-    }
-    // 把金鑰從網址列拿掉，避免截圖或分享時外洩
-    history.replaceState(null, "", location.pathname);
-    return fromHash;
+function getMaskedAdminUrl() {
+  return convId ? `${location.origin}/a/${convId}#token=${"•".repeat(32)}` : "";
+}
+
+function renderAdminUrlDisplay() {
+  const codeEl = document.getElementById("admin-url");
+  if (codeEl) {
+    codeEl.textContent = adminUrlRevealed ? getFullAdminUrl() : getMaskedAdminUrl();
+    codeEl.classList.toggle("admin-url-masked", !adminUrlRevealed);
   }
+  if (revealAdminUrlBtn) {
+    revealAdminUrlBtn.setAttribute("aria-pressed", String(adminUrlRevealed));
+    revealAdminUrlBtn.textContent = adminUrlRevealed ? t("a.hideAdminLink") : t("a.revealAdminLink");
+  }
+}
+
+async function downloadAdminCsv(endpointName, filename, button) {
+  if (!convId || !token) return;
+  if (button) button.disabled = true;
+  show(loadError, false);
+  let objectUrl = null;
   try {
-    return sessionStorage.getItem(storageKey);
-  } catch {
-    return null;
+    const response = await fetch(`/api/conversations/${convId}/export/${endpointName}`, {
+      method: "GET",
+      headers: authHeaders(),
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      let message = `HTTP ${response.status}`;
+      try {
+        const errData = await response.json();
+        if (errData && errData.error) message = errData.error;
+      } catch {
+        /* non-JSON response */
+      }
+      throw new Error(message);
+    }
+    const blob = await response.blob();
+    objectUrl = URL.createObjectURL(blob);
+    const link = el("a", { href: objectUrl, download: filename, class: "hidden" });
+    document.body.append(link);
+    link.click();
+    link.remove();
+  } catch (error) {
+    fail(t("a.actionFail", { msg: error.message }));
+  } finally {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    if (button) button.disabled = false;
   }
 }
 
@@ -357,7 +425,7 @@ async function refresh() {
   const participateUrl = `${origin}/c/${convId}`;
   document.getElementById("participate-url").textContent = participateUrl;
   document.getElementById("report-url").textContent = `${origin}/r/${convId}`;
-  document.getElementById("admin-url").textContent = `${origin}/a/${convId}#token=${token}`;
+  renderAdminUrlDisplay();
   const mcpUrlEl = document.getElementById("mcp-url");
   if (mcpUrlEl) mcpUrlEl.textContent = `${origin}/mcp`;
   renderShareQr(participateUrl);
@@ -373,13 +441,6 @@ async function refresh() {
 
   renderStatsBar(overview);
   renderStatementsViews();
-
-  document.getElementById("export-comments").href =
-    `/api/conversations/${convId}/export/comments.csv?token=${token}`;
-  document.getElementById("export-statements").href =
-    `/api/conversations/${convId}/export/statements.csv?token=${token}`;
-  document.getElementById("export-votes").href =
-    `/api/conversations/${convId}/export/votes.csv?token=${token}`;
 }
 
 async function moderate(sid, action) {
@@ -582,12 +643,50 @@ panel.addEventListener("click", (event) => {
   copyText(document.getElementById(target.dataset.copy).textContent, target);
 });
 
+revealAdminUrlBtn?.addEventListener("click", () => {
+  adminUrlRevealed = !adminUrlRevealed;
+  renderAdminUrlDisplay();
+});
+
+copyAdminUrlBtn?.addEventListener("click", () => {
+  const fullUrl = getFullAdminUrl();
+  if (!fullUrl) return;
+  copyText(fullUrl, copyAdminUrlBtn, { allowPrompt: false });
+});
+
+cohostAccessDetails?.addEventListener("toggle", () => {
+  if (!cohostAccessDetails.open && adminUrlRevealed) {
+    adminUrlRevealed = false;
+    renderAdminUrlDisplay();
+  }
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && adminUrlRevealed) {
+    adminUrlRevealed = false;
+    renderAdminUrlDisplay();
+  }
+});
+
+for (const [btnId, endpointName, filename] of [
+  ["export-comments", "comments.csv", "comments.csv"],
+  ["export-statements", "statements.csv", "statements.csv"],
+  ["export-votes", "votes.csv", "votes.csv"],
+]) {
+  const btn = document.getElementById(btnId);
+  btn?.addEventListener("click", (event) => {
+    event.preventDefault();
+    downloadAdminCsv(endpointName, filename, btn);
+  });
+}
+
 document.getElementById("token-save").addEventListener("click", async () => {
   const candidate = extractToken(document.getElementById("token-input").value);
   if (!candidate) return fail(t("a.badToken"));
   token = candidate;
+  adminUrlRevealed = false;
   try {
-    sessionStorage.setItem(storageKey, token);
+    if (storageKey) sessionStorage.setItem(storageKey, token);
   } catch {
     /* ignore */
   }
@@ -616,7 +715,6 @@ async function start() {
   mountLangSwitch(document.getElementById("lang-switch"));
 
   if (!convId) return fail(t("app.badUrl"));
-  token = loadToken();
   if (!token) {
     show(tokenSection, true);
     return;

@@ -1,5 +1,6 @@
 import {
   api,
+  applyAltBanner,
   conversationIdFromPath,
   el,
   formatNumber,
@@ -1071,10 +1072,7 @@ async function refresh(options = {}) {
     document.getElementById("conv-description").textContent = info.description;
     document.title = `${info.title} · ${t("r.title")} — Pocket Polis`;
     document.getElementById("participate-link").href = `/c/${convId}`;
-    if (info.altUrl) {
-      document.getElementById("alt-link").href = info.altUrl;
-      show(document.getElementById("alt-banner"), true);
-    }
+    applyAltBanner(document.getElementById("alt-banner"), document.getElementById("alt-link"), info.altUrl);
     // 主持人開啟「公開資料下載」時才出現 comments.csv 入口（伺服器端另有把關）
     if (info.openData) {
       document.getElementById("export-comments").href = `/api/conversations/${convId}/export/comments.csv`;

@@ -1,4 +1,16 @@
-import { api, conversationIdFromPath, formatNumber, getPid, isNotFoundMessage, show } from "./common.js";
+import {
+  api,
+  applyAltBanner,
+  conversationIdFromPath,
+  el,
+  formatNumber,
+  getPid,
+  isNotFoundMessage,
+  isValidPendingVoteEntry,
+  sanitizeLocalVotes,
+  sanitizePendingVotes,
+  show,
+} from "./common.js";
 import { applyI18n, initI18n, lang, mountLangSwitch, t } from "./i18n.js";
 import { createOpinionMapController, projectLocalParticipant } from "./opinion-map.js";
 
@@ -6,9 +18,20 @@ const convId = conversationIdFromPath();
 const pid = convId ? getPid(convId) : null;
 const votesStorageKey = convId ? `polis-serverless:votes:${convId}` : null;
 const queueStorageKey = convId ? `polis-serverless:pending-votes:${convId}` : null;
+const admissionStorageKey = convId && pid ? `polis-serverless:admission:${convId}:${pid}` : null;
+const TURNSTILE_SCRIPT_SRC = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+const ADMISSION_EXPIRY_MARGIN_MS = 60_000;
 
 const titleNode = document.getElementById("conv-title");
 const descNode = document.getElementById("conv-description");
+const altBanner = document.getElementById("alt-banner");
+const altLink = document.getElementById("alt-link");
+const openDataBanner = document.getElementById("open-data-banner");
+const admissionSection = document.getElementById("admission-section");
+const admissionMessage = document.getElementById("admission-message");
+const turnstileContainer = document.getElementById("turnstile-container");
+const clearLocalVotesBtn = document.getElementById("clear-local-votes");
+const clearLocalVotesStatus = document.getElementById("clear-local-votes-status");
 const loadError = document.getElementById("load-error");
 const voteSection = document.getElementById("vote-section");
 const doneSection = document.getElementById("done-section");
@@ -65,10 +88,227 @@ function writeStorageJson(key, value) {
   }
 }
 
-let localVotes = readStorageJson(votesStorageKey, {});
-if (!localVotes || typeof localVotes !== "object" || Array.isArray(localVotes)) localVotes = {};
-let pendingQueue = readStorageJson(queueStorageKey, []);
-if (!Array.isArray(pendingQueue)) pendingQueue = [];
+function removeStorageKey(key) {
+  if (!key) return;
+  memStore.delete(key);
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    /* ignore */
+  }
+}
+
+let localVotes = sanitizeLocalVotes(readStorageJson(votesStorageKey, {}));
+const rawPendingQueue = readStorageJson(queueStorageKey, []);
+let pendingQueue = sanitizePendingVotes(rawPendingQueue);
+if (Array.isArray(rawPendingQueue) && pendingQueue.length !== rawPendingQueue.length) {
+  writeStorageJson(queueStorageKey, pendingQueue);
+}
+
+let cachedAdmission = null;
+let turnstileSiteKey = null;
+let turnstileScriptPromise = null;
+let turnstileWidgetId = null;
+let inflightAdmission = null;
+let clearVotesConfirmTimer = null;
+let clearVotesStatusTimer = null;
+
+function normalizeExpiryMs(rawExpiry) {
+  const num = Number(rawExpiry);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return num < 1e12 ? num * 1000 : num;
+}
+
+function readAdmissionCache() {
+  const now = Date.now();
+  if (cachedAdmission && cachedAdmission.token && cachedAdmission.expiresAt > now + ADMISSION_EXPIRY_MARGIN_MS) {
+    return cachedAdmission;
+  }
+  cachedAdmission = null;
+  if (!admissionStorageKey) return null;
+  try {
+    const raw = sessionStorage.getItem(admissionStorageKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const token = typeof parsed?.token === "string" ? parsed.token.trim() : "";
+    const expiresAt = normalizeExpiryMs(parsed?.expiresAt);
+    if (token && expiresAt > now + ADMISSION_EXPIRY_MARGIN_MS) {
+      cachedAdmission = { token, expiresAt };
+      return cachedAdmission;
+    }
+    sessionStorage.removeItem(admissionStorageKey);
+  } catch {
+    /* sessionStorage unavailable or corrupted */
+  }
+  return null;
+}
+
+function writeAdmissionCache(token, expiresAt) {
+  const expMs = normalizeExpiryMs(expiresAt) || Date.now() + 23 * 60 * 60 * 1000;
+  cachedAdmission = { token, expiresAt: expMs };
+  if (!admissionStorageKey) return;
+  try {
+    sessionStorage.setItem(admissionStorageKey, JSON.stringify(cachedAdmission));
+  } catch {
+    /* keep in-memory cache in private mode */
+  }
+}
+
+function clearAdmissionCache() {
+  cachedAdmission = null;
+  if (!admissionStorageKey) return;
+  try {
+    sessionStorage.removeItem(admissionStorageKey);
+  } catch {
+    /* ignore */
+  }
+}
+
+function loadTurnstileScript() {
+  if (window.turnstile && typeof window.turnstile.render === "function") {
+    return Promise.resolve(window.turnstile);
+  }
+  if (turnstileScriptPromise) return turnstileScriptPromise;
+  turnstileScriptPromise = new Promise((resolve, reject) => {
+    const waitForGlobal = () => {
+      const deadline = Date.now() + 3000;
+      const poll = () => {
+        if (window.turnstile && typeof window.turnstile.render === "function") {
+          resolve(window.turnstile);
+        } else if (Date.now() >= deadline) {
+          turnstileScriptPromise = null;
+          reject(new Error("turnstile_unavailable"));
+        } else {
+          setTimeout(poll, 50);
+        }
+      };
+      poll();
+    };
+    const existing = document.querySelector(`script[src="${TURNSTILE_SCRIPT_SRC}"]`);
+    if (existing) {
+      waitForGlobal();
+      return;
+    }
+    const script = el("script", { src: TURNSTILE_SCRIPT_SRC, async: "", defer: "" });
+    script.addEventListener("load", waitForGlobal, { once: true });
+    script.addEventListener(
+      "error",
+      () => {
+        turnstileScriptPromise = null;
+        reject(new Error("turnstile_load_failed"));
+      },
+      { once: true },
+    );
+    document.head.append(script);
+  });
+  return turnstileScriptPromise;
+}
+
+async function obtainTurnstileToken(siteKey) {
+  if (!admissionSection || !turnstileContainer) {
+    throw new Error("turnstile_container_missing");
+  }
+  if (admissionMessage) {
+    admissionMessage.textContent = t("p.verifyPrompt");
+    admissionMessage.classList.remove("error");
+  }
+  show(admissionSection, true);
+  const turnstile = await loadTurnstileScript();
+  if (turnstileWidgetId !== null) {
+    try {
+      turnstile.remove(turnstileWidgetId);
+    } catch {
+      /* ignore */
+    }
+    turnstileWidgetId = null;
+  }
+  turnstileContainer.replaceChildren();
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    turnstileWidgetId = turnstile.render(turnstileContainer, {
+      sitekey: siteKey,
+      theme: "auto",
+      callback: (tsToken) => {
+        if (settled) return;
+        settled = true;
+        show(admissionSection, false);
+        resolve(tsToken);
+      },
+      "error-callback": () => {
+        if (settled) return;
+        settled = true;
+        if (admissionMessage) {
+          admissionMessage.textContent = t("p.verifyFailed");
+          admissionMessage.classList.add("error");
+        }
+        reject(new Error("turnstile_failed"));
+      },
+      "expired-callback": () => {
+        if (settled) return;
+        if (admissionMessage) {
+          admissionMessage.textContent = t("p.verifyExpired");
+          admissionMessage.classList.remove("error");
+        }
+        try {
+          if (turnstileWidgetId !== null) turnstile.reset(turnstileWidgetId);
+        } catch {
+          /* ignore */
+        }
+      },
+    });
+  });
+}
+
+async function requestAdmissionFromServer(turnstileToken) {
+  const body = turnstileToken ? { pid, turnstileToken } : { pid };
+  const res = await api(`/api/conversations/${convId}/admit`, {
+    method: "POST",
+    retries: turnstileToken ? 1 : 2,
+    body,
+  });
+  if (!res || typeof res.admissionToken !== "string" || !res.admissionToken.trim()) {
+    throw new Error("invalid_admission_response");
+  }
+  const token = res.admissionToken.trim();
+  writeAdmissionCache(token, res.expiresAt);
+  if (admissionSection) show(admissionSection, false);
+  return token;
+}
+
+async function ensureAdmissionToken(options = {}) {
+  const { forceRefresh = false } = options;
+  if (!convId || !pid) throw new Error("missing_conversation_or_pid");
+  if (!forceRefresh) {
+    const cached = readAdmissionCache();
+    if (cached) return cached.token;
+  } else {
+    clearAdmissionCache();
+  }
+  if (inflightAdmission) return inflightAdmission;
+  inflightAdmission = (async () => {
+    if (turnstileSiteKey) {
+      const tsToken = await obtainTurnstileToken(turnstileSiteKey);
+      return await requestAdmissionFromServer(tsToken);
+    }
+    try {
+      return await requestAdmissionFromServer(null);
+    } catch (error) {
+      const siteKeyFromError =
+        typeof error?.data?.turnstileSiteKey === "string" && error.data.turnstileSiteKey.trim()
+          ? error.data.turnstileSiteKey.trim()
+          : null;
+      if (error?.status === 403 && siteKeyFromError) {
+        turnstileSiteKey = siteKeyFromError;
+        const tsToken = await obtainTurnstileToken(turnstileSiteKey);
+        return await requestAdmissionFromServer(tsToken);
+      }
+      throw error;
+    }
+  })().finally(() => {
+    inflightAdmission = null;
+  });
+  return inflightAdmission;
+}
 
 let statements = [];
 let current = null;
@@ -242,13 +482,39 @@ async function flushVoteQueue() {
   let hadSync = false;
   try {
     while (pendingQueue.length > 0) {
-      if (retryFailures === 0 && !pendingQueue[0]?.unavailableRetries) {
+      const item = pendingQueue[0];
+      if (!isValidPendingVoteEntry(item)) {
+        pendingQueue.shift();
+        writeStorageJson(queueStorageKey, pendingQueue);
+        continue;
+      }
+      if (retryFailures === 0 && !item.unavailableRetries) {
         setSyncState("syncing", pendingQueue.length);
       }
-      const item = pendingQueue[0];
+      let admissionToken;
+      try {
+        admissionToken = await ensureAdmissionToken();
+      } catch (admitError) {
+        const admitCode = String(admitError?.code || "").toLowerCase();
+        if (admitError?.status === 400 && /conversation closed/i.test(String(admitError?.message || ""))) {
+          refreshStatements({ force: true }).catch(() => {});
+          return;
+        }
+        if (admitCode === "conversation_closed") {
+          refreshStatements({ force: true }).catch(() => {});
+          return;
+        }
+        retryFailures++;
+        if (retryFailures >= 2) {
+          setSyncState("retrying");
+        }
+        scheduleQueueRetry();
+        return;
+      }
       try {
         await api(`/api/conversations/${convId}/votes`, {
           method: "POST",
+          headers: { "X-Polis-Admission": admissionToken },
           body: { pid, sid: item.sid, value: item.value, skipNext: true },
         });
         if (pendingQueue[0] && pendingQueue[0].sid === item.sid && pendingQueue[0].ts === item.ts) {
@@ -259,6 +525,31 @@ async function flushVoteQueue() {
         hadSync = true;
       } catch (error) {
         const msg = String(error.message || "");
+        const code = String(error.code || "").toLowerCase();
+        if (error.status === 403 && (code === "admission_required" || /admission/i.test(msg))) {
+          clearAdmissionCache();
+          if (!item.admissionRetried) {
+            item.admissionRetried = true;
+            try {
+              await ensureAdmissionToken({ forceRefresh: true });
+            } catch {
+              retryFailures++;
+              if (retryFailures >= 2) {
+                setSyncState("retrying");
+              }
+              scheduleQueueRetry();
+              return;
+            }
+            continue;
+          }
+          item.admissionRetried = false;
+          retryFailures++;
+          if (retryFailures >= 2) {
+            setSyncState("retrying");
+          }
+          scheduleQueueRetry();
+          return;
+        }
         if (error.status === 400 && /statement not available/i.test(msg)) {
           item.unavailableRetries = (item.unavailableRetries || 0) + 1;
           if (item.unavailableRetries <= 2) {
@@ -365,6 +656,18 @@ function scheduleLiveMapRefresh() {
 
 function applyConversationState(info) {
   if (!info) return;
+  if (openDataBanner && typeof info.openData === "boolean") {
+    show(openDataBanner, info.openData);
+  }
+  if (Object.prototype.hasOwnProperty.call(info, "turnstileSiteKey")) {
+    turnstileSiteKey =
+      typeof info.turnstileSiteKey === "string" && info.turnstileSiteKey.trim()
+        ? info.turnstileSiteKey.trim()
+        : null;
+  }
+  if (Object.prototype.hasOwnProperty.call(info, "altUrl")) {
+    applyAltBanner(altBanner, altLink, info.altUrl);
+  }
   const isOpen = info.status === "open";
   const wasOpen = convOpen;
   convOpen = isOpen;
@@ -453,6 +756,55 @@ document.querySelector(".vote-buttons").addEventListener("click", (event) => {
 
 document.getElementById("check-again").addEventListener("click", () => {
   refreshStatements({ force: true }).catch((e) => fail(e.message));
+});
+
+function resetClearVotesConfirm() {
+  if (clearVotesConfirmTimer) {
+    clearTimeout(clearVotesConfirmTimer);
+    clearVotesConfirmTimer = null;
+  }
+  if (!clearLocalVotesBtn) return;
+  clearLocalVotesBtn.dataset.confirming = "false";
+  clearLocalVotesBtn.classList.remove("confirming");
+  clearLocalVotesBtn.setAttribute("aria-pressed", "false");
+  clearLocalVotesBtn.textContent = t("p.clearLocalVotes");
+}
+
+clearLocalVotesBtn?.addEventListener("click", () => {
+  if (clearLocalVotesBtn.dataset.confirming !== "true") {
+    clearLocalVotesBtn.dataset.confirming = "true";
+    clearLocalVotesBtn.classList.add("confirming");
+    clearLocalVotesBtn.setAttribute("aria-pressed", "true");
+    clearLocalVotesBtn.textContent = t("p.clearLocalVotesConfirm");
+    if (clearVotesConfirmTimer) clearTimeout(clearVotesConfirmTimer);
+    clearVotesConfirmTimer = setTimeout(resetClearVotesConfirm, 5000);
+    return;
+  }
+  resetClearVotesConfirm();
+  localVotes = {};
+  pendingQueue = [];
+  removeStorageKey(votesStorageKey);
+  removeStorageKey(queueStorageKey);
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+  retryFailures = 0;
+  setSyncState("hidden");
+  const progress = getProgress();
+  renderProgress(progress);
+  if (convOpen) {
+    showNext(pickNextStatement(), progress);
+  }
+  liveMap.updateYou(localVotes);
+  if (clearLocalVotesStatus) {
+    clearLocalVotesStatus.textContent = t("p.clearLocalVotesDone");
+    show(clearLocalVotesStatus, true);
+    if (clearVotesStatusTimer) clearTimeout(clearVotesStatusTimer);
+    clearVotesStatusTimer = setTimeout(() => {
+      show(clearLocalVotesStatus, false);
+    }, 4000);
+  }
 });
 
 submitButton.addEventListener("click", async () => {
@@ -571,10 +923,7 @@ window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change"
     titleNode.textContent = info.title;
     descNode.textContent = info.description;
     document.title = `${info.title} — Pocket Polis`;
-    if (info.altUrl) {
-      document.getElementById("alt-link").href = info.altUrl;
-      show(document.getElementById("alt-banner"), true);
-    }
+    applyAltBanner(altBanner, altLink, info.altUrl);
     const reportUrl = `/r/${convId}`;
     document.getElementById("report-link").href = reportUrl;
     document.getElementById("footer-report").href = reportUrl;
@@ -587,7 +936,11 @@ window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change"
     if (convOpen) {
       showNext(pickNextStatement(), getProgress());
       scheduleStatementsRefresh();
-      if (pendingQueue.length > 0) flushVoteQueue();
+      if (pendingQueue.length > 0) {
+        flushVoteQueue();
+      } else if (!readAdmissionCache()) {
+        ensureAdmissionToken().catch(() => {});
+      }
     }
     refreshLiveMap().catch(() => {});
   } catch (error) {

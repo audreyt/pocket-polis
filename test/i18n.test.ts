@@ -1,5 +1,5 @@
 import { describe, expect, it, afterEach } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   STRINGS,
@@ -13,6 +13,12 @@ import {
   applyI18n,
   mountLangSwitch,
 } from "../public/js/i18n.js";
+import {
+  applyAltBanner,
+  parseSafeAltUrl,
+  sanitizeLocalVotes,
+  sanitizePendingVotes,
+} from "../public/js/common.js";
 import { validateI18n, EXPECTED_LOCALES, EXPECTED_RTL } from "../scripts/validate-i18n.mjs";
 
 const origDoc = globalThis.document;
@@ -227,5 +233,195 @@ describe("initI18n, t(), applyI18n, and mountLangSwitch", () => {
     expect(nativeNames).toContain("العربية");
     expect(nativeNames).toContain("Kiswahili");
     expect(nativeNames).toContain("አማርኛ");
+  });
+
+  it("does not expand $-replacement patterns such as $& or $$ in t() interpolation (M-67)", async () => {
+    const doc = makeMockDoc();
+    (globalThis as Record<string, unknown>).document = doc;
+    await initI18n("en");
+    const payload = "$& $$ $` $' $1";
+    const rendered = t("x.totalFiltered", { n: 2, q: payload });
+    expect(rendered).toContain(payload);
+    expect(rendered).not.toContain("{q}");
+
+    await initI18n("zh-TW");
+    const renderedZh = t("x.totalFiltered", { n: 3, q: "$&" });
+    expect(renderedZh).toBe("符合「$&」的有 3 場");
+  });
+});
+
+describe("frontend security helpers & static invariants", () => {
+  it("parseSafeAltUrl rejects protocol-relative, backslash, non-https, and userinfo URLs, and flags external hosts (M-24)", () => {
+    const origin = "https://polis.tw";
+    expect(parseSafeAltUrl("//evil.example/phish", origin)).toBeNull();
+    expect(parseSafeAltUrl("/\\evil.example/phish", origin)).toBeNull();
+    expect(parseSafeAltUrl("\\evil.example", origin)).toBeNull();
+    expect(parseSafeAltUrl("javascript:alert(1)", origin)).toBeNull();
+    expect(parseSafeAltUrl("http://evil.example/c/1234567890", origin)).toBeNull();
+    expect(parseSafeAltUrl("https://polis.tw@evil.example/c/1234567890", origin)).toBeNull();
+    expect(parseSafeAltUrl("/c/abc 123", origin)).toBeNull();
+    expect(parseSafeAltUrl("", origin)).toBeNull();
+    expect(parseSafeAltUrl(null as unknown as string, origin)).toBeNull();
+
+    expect(parseSafeAltUrl("/c/hc4jr84mya?lang=en", origin)).toEqual({
+      href: "/c/hc4jr84mya?lang=en",
+      hostname: "polis.tw",
+      isExternal: false,
+    });
+    expect(parseSafeAltUrl("https://polis.tw/c/hc4jr84mya?lang=en", origin)).toEqual({
+      href: "https://polis.tw/c/hc4jr84mya?lang=en",
+      hostname: "polis.tw",
+      isExternal: false,
+    });
+    expect(parseSafeAltUrl("https://other.example.org/c/abc1234567", origin)).toEqual({
+      href: "https://other.example.org/c/abc1234567",
+      hostname: "other.example.org",
+      isExternal: true,
+    });
+  });
+
+  it("applyAltBanner displays external hostname and hides unsafe altUrl (M-24)", async () => {
+    await initI18n("en");
+    const makeMockBanner = () => ({
+      hidden: true,
+      classList: {
+        toggle(_cls: string, force: boolean) {
+          banner.hidden = force;
+        },
+      },
+    });
+    const banner = makeMockBanner();
+    const link = {
+      href: "",
+      textContent: "",
+      attrs: {} as Record<string, string>,
+      setAttribute(k: string, v: string) {
+        this.attrs[k] = v;
+      },
+      removeAttribute(k: string) {
+        delete this.attrs[k];
+        if (k === "href") this.href = "";
+      },
+    };
+
+    expect(applyAltBanner(banner as unknown as HTMLElement, link as unknown as HTMLAnchorElement, "//evil.example", "https://polis.tw")).toBe(false);
+    expect(banner.hidden).toBe(true);
+    expect(link.href).toBe("");
+
+    expect(applyAltBanner(banner as unknown as HTMLElement, link as unknown as HTMLAnchorElement, "https://partner.example.org/c/abc", "https://polis.tw")).toBe(true);
+    expect(banner.hidden).toBe(false);
+    expect(link.href).toBe("https://partner.example.org/c/abc");
+    expect(link.textContent).toContain("partner.example.org");
+    expect(link.attrs.rel).toBe("noopener noreferrer");
+
+    expect(applyAltBanner(banner as unknown as HTMLElement, link as unknown as HTMLAnchorElement, "/c/abc1234567", "https://polis.tw")).toBe(true);
+    expect(banner.hidden).toBe(false);
+    expect(link.href).toBe("/c/abc1234567");
+    expect(link.textContent).toBe(STRINGS["app.altBanner"][1]);
+    expect(link.attrs.rel).toBeUndefined();
+  });
+
+  it("sanitizePendingVotes and sanitizeLocalVotes strip null and malformed entries (M-67)", () => {
+    const sanitized = sanitizePendingVotes([
+      null,
+      undefined,
+      "bad",
+      42,
+      [],
+      { sid: 0, value: 1, ts: 100 },
+      { sid: -3, value: 1, ts: 100 },
+      { sid: 1.5, value: 1, ts: 100 },
+      { sid: "2", value: 1, ts: 100 },
+      { sid: 2, value: 2, ts: 100 },
+      { sid: 3, value: "1", ts: 100 },
+      { sid: 4, value: 1, ts: 1234 },
+      { sid: 5, value: -1, ts: 5678, unavailableRetries: 1 },
+      { sid: 6, value: 0 },
+    ]);
+    expect(sanitized).toHaveLength(3);
+    expect(sanitized[0]).toEqual({ sid: 4, value: 1, ts: 1234 });
+    expect(sanitized[1]).toEqual({ sid: 5, value: -1, ts: 5678, unavailableRetries: 1 });
+    expect(sanitized[2].sid).toBe(6);
+    expect(sanitized[2].value).toBe(0);
+    expect(Number.isFinite(sanitized[2].ts)).toBe(true);
+
+    expect(sanitizePendingVotes(null)).toEqual([]);
+    expect(sanitizePendingVotes({ sid: 1, value: 1 })).toEqual([]);
+
+    expect(
+      sanitizeLocalVotes({
+        "1": 1,
+        "2": -1,
+        "3": 0,
+        "0": 1,
+        "-1": 1,
+        "01": 1,
+        bad: 1,
+        "4": 2,
+        "5": "1",
+      }),
+    ).toEqual({ "1": 1, "2": -1, "3": 0 });
+  });
+
+  it("enforces zero innerHTML, zero inline style:, zero ?token=, and required security assets", () => {
+    const root = process.cwd();
+    const jsDir = resolve(root, "public/js");
+    for (const file of readdirSync(jsDir).filter((f) => f.endsWith(".js"))) {
+      const src = readFileSync(resolve(jsDir, file), "utf8");
+      expect(src, `${file} must not use innerHTML`).not.toContain("innerHTML");
+      expect(
+        /el\(\s*["'][a-z0-9]+["']\s*,\s*\{[^}]*\bstyle\s*:/i.test(src),
+        `${file} must not pass inline style: to el()`,
+      ).toBe(false);
+    }
+
+    const publicDir = resolve(root, "public");
+    for (const file of readdirSync(publicDir).filter((f) => f.endsWith(".html"))) {
+      const html = readFileSync(resolve(publicDir, file), "utf8");
+      expect(html, `${file} must not contain inline style= attributes`).not.toMatch(/\sstyle\s*=/i);
+    }
+
+    // M-21 & M-42: admin.js strips #token synchronously before initI18n, masks admin link, uses Bearer + Blob CSVs
+    const adminJs = readFileSync(resolve(root, "public/js/admin.js"), "utf8");
+    const adminHtml = readFileSync(resolve(root, "public/admin.html"), "utf8");
+    expect(adminJs).not.toContain("?token=");
+    expect(adminHtml).not.toContain("?token=");
+    expect(adminJs.indexOf("loadToken()")).toBeLessThan(adminJs.indexOf("await initI18n()"));
+    expect(adminJs).toContain("history.replaceState");
+    expect(adminJs).toContain("URL.createObjectURL");
+    expect(adminJs).toContain("URL.revokeObjectURL");
+    expect(adminJs).toContain("authHeaders()");
+    expect(adminHtml).toContain('id="reveal-admin-url"');
+    expect(adminHtml).toContain('id="copy-admin-url"');
+    expect(adminHtml).toContain('id="cohost-access"');
+
+    // H1, M-15, M-66: participate.js admission + Turnstile + openData banner + clear local votes
+    const participateJs = readFileSync(resolve(root, "public/js/participate.js"), "utf8");
+    const participateHtml = readFileSync(resolve(root, "public/participate.html"), "utf8");
+    expect(participateJs).toContain("polis-serverless:admission:");
+    expect(participateJs).toContain("/admit");
+    expect(participateJs).toContain("X-Polis-Admission");
+    expect(participateJs).toContain("admission_required");
+    expect(participateJs).toContain("https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit");
+    expect(participateHtml).toContain('id="open-data-banner"');
+    expect(participateHtml).toContain('id="clear-local-votes"');
+    expect(participateHtml).toContain('id="turnstile-container"');
+
+    // M-48 & M-50: _headers and .assetsignore
+    const headersPath = resolve(root, "public/_headers");
+    const ignorePath = resolve(root, "public/.assetsignore");
+    expect(existsSync(headersPath)).toBe(true);
+    expect(existsSync(ignorePath)).toBe(true);
+    const headersTxt = readFileSync(headersPath, "utf8");
+    expect(headersTxt).toContain("X-Content-Type-Options: nosniff");
+    expect(headersTxt).toContain("Referrer-Policy: no-referrer");
+    expect(headersTxt).toContain("X-Frame-Options: DENY");
+    expect(headersTxt).toContain("Content-Security-Policy:");
+    expect(headersTxt).toContain("https://challenges.cloudflare.com");
+    const ignoreTxt = readFileSync(ignorePath, "utf8");
+    expect(ignoreTxt).toContain("*.md");
+    expect(ignoreTxt).toContain("**/*.md");
+    expect(ignoreTxt).toContain("*.map");
+    expect(ignoreTxt).toContain(".DS_Store");
   });
 });

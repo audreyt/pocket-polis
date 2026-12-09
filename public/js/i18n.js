@@ -51,6 +51,10 @@ export const STRINGS = {
   ],
   "nav.zhName": ["口袋審議", ""],
   "app.altBanner": ["這場討論有另一個語言版本，點此前往", "This conversation is also available in another language. Open it"],
+  "app.altBannerExternal": [
+    "這場討論有另一個語言版本（外部網站：{host}），點此前往",
+    "This conversation is also available in another language (external site: {host}). Open it",
+  ],
   "app.switchLang": ["切換語言", "Switch language"],
   "app.copyManual": ["請手動複製：", "Copy manually:"],
 
@@ -85,9 +89,19 @@ export const STRINGS = {
   "p.voteFail": ["投票失敗：{msg}", "Vote failed: {msg}"],
   "p.closed": ["這場討論已結束，結果仍然可以看。", "This conversation has ended; the results remain viewable."],
   "p.footerAnon": [
-    "匿名參與：瀏覽器只保存一個隨機代號，避免重複計票。",
-    "Participation is anonymous: your browser keeps only a random code to prevent double counting.",
+    "匿名參與：瀏覽器的 localStorage 會保存你的隨機代號、本機投票紀錄與待同步的離線投票，用來避免重複計票與計算即時地圖位置。",
+    "Participation is anonymous: your browser's localStorage stores a random code, your local vote history, and queued offline votes to prevent double counting and place you on the live map.",
   ],
+  "p.openDataNotice": [
+    "本場討論已開啟公開資料：你的匿名投票紀錄與已核准意見將開放任何人下載（不含個人身分資訊）。",
+    "Public data export is enabled: your anonymized votes and approved statements will be publicly downloadable (without personal identity).",
+  ],
+  "p.verifyPrompt": ["請先完成人機驗證以送出投票。", "Please complete the verification check to submit your votes."],
+  "p.verifyFailed": ["驗證未完成，請重試。", "Verification didn't complete. Please try again."],
+  "p.verifyExpired": ["驗證已逾時，請重新驗證。", "Verification expired. Please verify again."],
+  "p.clearLocalVotes": ["清除本機投票紀錄", "Clear local votes"],
+  "p.clearLocalVotesConfirm": ["再次點擊以確認清除", "Click again to confirm clearing"],
+  "p.clearLocalVotesDone": ["已清除此瀏覽器的本機投票紀錄。", "Cleared local vote history from this browser."],
   "p.footerReport": ["結果頁", "Results"],
   "p.showOriginal": ["顯示原文", "Show original"],
   "p.showTranslation": ["顯示譯文", "Show translation"],
@@ -296,6 +310,15 @@ export const STRINGS = {
   "a.participateLink": ["參與連結", "Participation link"],
   "a.reportLink": ["結果頁", "Results page"],
   "a.adminLink": ["管理連結（含金鑰，只給共同主持人）", "Admin link (includes the key — co-hosts only)"],
+  "a.cohostAccessTitle": ["共同主持人管理連結（含金鑰）", "Co-host admin link (contains secret key)"],
+  "a.cohostAccessHint": ["預設遮蔽，避免螢幕分享時外洩", "Hidden by default to stay safe during screen sharing"],
+  "a.adminLinkMaskNote": [
+    "可先直接點「複製」而不顯示金鑰；僅在未投影或未分享螢幕時才點「顯示」。",
+    "You can copy the admin link without revealing the key on screen. Only reveal it when you are not projecting or screen-sharing.",
+  ],
+  "a.revealAdminLink": ["顯示金鑰連結", "Reveal link"],
+  "a.hideAdminLink": ["隱藏金鑰連結", "Hide link"],
+  "a.copyAdminLink": ["複製管理連結", "Copy admin link"],
   "a.copy": ["複製", "Copy"],
   "a.copied": ["已複製", "Copied"],
   "a.statusTitle": ["討論狀態", "Conversation status"],
@@ -545,7 +568,8 @@ export function t(key, vars = {}) {
     }
   }
   for (const [name, value] of Object.entries(vars)) {
-    text = text.replaceAll(`{${name}}`, String(value));
+    const replacement = String(value);
+    text = text.replaceAll(`{${name}}`, () => replacement);
   }
   return text;
 }

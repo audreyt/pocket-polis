@@ -25,7 +25,13 @@
   <h1 id="conv-title" data-i18n="app.loading">載入中⋯</h1>
   <p id="conv-description" class="muted"></p>
   <p class="notice hidden" id="alt-banner"><a id="alt-link" href="#" data-i18n="app.altBanner">這場討論有另一個語言版本，點此前往</a> <span class="rtl-flip" aria-hidden="true">→</span></p>
+  <p class="notice open-data-banner hidden" id="open-data-banner" data-i18n="p.openDataNotice">本場討論已開啟公開資料：你的匿名投票紀錄與已核准意見將開放任何人下載（不含個人身分資訊）。</p>
   <p id="load-error" class="error hidden"></p>
+
+  <section id="admission-section" class="card admission-card hidden" aria-live="polite">
+    <p id="admission-message" class="muted" data-i18n="p.verifyPrompt">請先完成人機驗證以送出投票。</p>
+    <div id="turnstile-container" class="turnstile-container"></div>
+  </section>
 
   <section id="vote-section" class="hidden">
     <div class="card statement-card">
@@ -89,8 +95,12 @@
 </main>
 <footer>
   <div class="inner narrow">
-  <p><span data-i18n="p.footerAnon">參與是匿名的：你的瀏覽器只保存一個隨機代號，用來避免重複計票。</span>
+  <p><span data-i18n="p.footerAnon">匿名參與：瀏覽器的 localStorage 會保存你的隨機代號、本機投票紀錄與待同步的離線投票，用來避免重複計票與計算即時地圖位置。</span>
   <a id="footer-report" href="#" data-i18n="p.footerReport">結果頁</a> · <a href="https://github.com/audreyt/pocket-polis" data-i18n="app.sourceLink">原始碼</a></p>
+  <div class="footer-local-controls">
+    <button type="button" class="pill-toggle" id="clear-local-votes" data-i18n="p.clearLocalVotes">清除本機投票紀錄</button>
+    <span class="muted hidden" id="clear-local-votes-status" aria-live="polite"></span>
+  </div>
   </div>
 </footer>
 <script type="module" src="/js/participate.js"></script>

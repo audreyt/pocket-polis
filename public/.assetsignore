@@ -1,0 +1,13 @@
+# Exclude local docs, sourcemaps, OS metadata, and scratch files from Cloudflare Assets
+*.md
+**/*.md
+*.map
+**/*.map
+.DS_Store
+**/.DS_Store
+*.tmp
+*.bak
+*.swp
+*.orig
+*~
+.env*

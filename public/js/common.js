@@ -134,17 +134,22 @@ export function isNotFoundMessage(message) {
   return typeof message === "string" && /not found/i.test(message);
 }
 
-export async function copyText(text, button) {
+export async function copyText(text, button, options = {}) {
+  const { allowPrompt = true } = options;
   try {
     await navigator.clipboard.writeText(text);
-    if (!button) return;
+    if (!button) return true;
     const original = button.textContent;
     button.textContent = t("a.copied");
     setTimeout(() => {
       button.textContent = original;
     }, 1200);
+    return true;
   } catch {
-    prompt(t("app.copyManual"), text);
+    if (allowPrompt) {
+      prompt(t("app.copyManual"), text);
+    }
+    return false;
   }
 }
 
@@ -210,4 +215,101 @@ export function statementRowAttrs(sid, options = {}) {
     attrs.tabindex = "-1";
   }
   return attrs;
+}
+
+export function parseSafeAltUrl(raw, baseOrigin = typeof location !== "undefined" ? location.origin : "https://polis.tw") {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\x00-\x1f\x7f\s]/.test(trimmed)) return null;
+  if (trimmed.startsWith("//") || trimmed.startsWith("/\\") || trimmed.startsWith("\\")) {
+    return null;
+  }
+  let originUrl;
+  try {
+    originUrl = new URL(baseOrigin);
+  } catch {
+    originUrl = new URL("https://polis.tw");
+  }
+  if (/^\/(?!\/|\\)\S*$/.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed, originUrl.origin);
+      if (parsed.origin !== originUrl.origin) return null;
+      return { href: trimmed, hostname: originUrl.hostname, isExternal: false };
+    } catch {
+      return null;
+    }
+  }
+  if (!/^https:\/\/\S+$/i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" || !parsed.hostname) return null;
+    if (parsed.username || parsed.password) return null;
+    const isExternal = parsed.origin !== originUrl.origin;
+    return { href: parsed.href, hostname: parsed.hostname, isExternal };
+  } catch {
+    return null;
+  }
+}
+
+export function applyAltBanner(bannerEl, linkEl, rawAltUrl, baseOrigin) {
+  if (!bannerEl || !linkEl) return false;
+  const safe = parseSafeAltUrl(rawAltUrl, baseOrigin);
+  if (!safe) {
+    linkEl.removeAttribute("href");
+    linkEl.removeAttribute("rel");
+    show(bannerEl, false);
+    return false;
+  }
+  linkEl.href = safe.href;
+  if (safe.isExternal) {
+    linkEl.textContent = t("app.altBannerExternal", { host: safe.hostname });
+    linkEl.setAttribute("rel", "noopener noreferrer");
+  } else {
+    linkEl.textContent = t("app.altBanner");
+    linkEl.removeAttribute("rel");
+  }
+  show(bannerEl, true);
+  return true;
+}
+
+const VALID_VOTE_VALUES = new Set([-1, 0, 1]);
+
+export function isValidPendingVoteEntry(item) {
+  return Boolean(
+    item &&
+      typeof item === "object" &&
+      !Array.isArray(item) &&
+      Number.isInteger(item.sid) &&
+      item.sid > 0 &&
+      VALID_VOTE_VALUES.has(item.value),
+  );
+}
+
+export function sanitizePendingVotes(raw) {
+  if (!Array.isArray(raw)) return [];
+  const cleaned = [];
+  for (const entry of raw) {
+    if (!isValidPendingVoteEntry(entry)) continue;
+    const item = {
+      sid: entry.sid,
+      value: entry.value,
+      ts: Number.isFinite(entry.ts) ? entry.ts : Date.now(),
+    };
+    if (Number.isInteger(entry.unavailableRetries) && entry.unavailableRetries > 0) {
+      item.unavailableRetries = entry.unavailableRetries;
+    }
+    cleaned.push(item);
+  }
+  return cleaned;
+}
+
+export function sanitizeLocalVotes(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const cleaned = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!/^[1-9]\d*$/.test(k)) continue;
+    if (!VALID_VOTE_VALUES.has(v)) continue;
+    cleaned[k] = v;
+  }
+  return cleaned;
 }
