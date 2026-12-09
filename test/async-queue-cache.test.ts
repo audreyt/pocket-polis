@@ -679,7 +679,7 @@ describe("Async Queue & 24小時預算快取生命週期", () => {
     expect(data.status).toBe("unavailable");
   });
 
-  it.each([undefined, 2, 3, 4, 5])("舊版 mathCache（schemaVersion: %s）立即重算，持久化 schemaVersion: 6 與 group statementStats 且不存 pidPoints", async (schemaVersion) => {
+  it.each([undefined, 2, 3, 4, 5, 6])("舊版 mathCache（schemaVersion: %s）立即重算，持久化 schemaVersion: 7 與 group statementStats 且不存 pidPoints", async (schemaVersion) => {
     const sqlStorage = new MockSqlStorage();
     sqlStorage.statements = [
       { sid: 1, text: "s1", status: "approved" },
@@ -743,11 +743,11 @@ describe("Async Queue & 24小時預算快取生命週期", () => {
     expect(results?.result.groups[0].statementStats).toBeDefined();
     expect(results?.result.groups[0].statementStats.length).toBeGreaterThan(0);
 
-    // 驗證 SQLite meta 中實際持久化了 schemaVersion: 6 的結構且不存 pidPoints（防止 SQLITE_TOOBIG）
+    // 驗證 SQLite meta 中實際持久化了 schemaVersion: 7 的結構且不存 pidPoints（防止 SQLITE_TOOBIG）
     const storedRaw = sqlStorage.exec("SELECT value FROM meta WHERE key = ?", "mathCache").one()?.value;
     expect(storedRaw).toBeDefined();
     const storedCache = JSON.parse(storedRaw!);
-    expect(storedCache.schemaVersion).toBe(6);
+    expect(storedCache.schemaVersion).toBe(7);
     expect(storedCache.pidPoints).toBeUndefined();
     expect(storedCache.publicResult.bridging).toBeDefined();
     expect(storedCache.publicResult.groups.every((g: any) => Array.isArray(g.statementStats) && g.statementStats.length > 0)).toBe(true);

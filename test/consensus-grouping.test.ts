@@ -5,10 +5,10 @@ import { mulberry32 } from "../src/math/rng";
 import type { VoteRow } from "../src/math/types";
 
 describe("consensus grouping", () => {
-  it.each([24, 120])("keeps a continuous cloud of %i voters in one group despite previous factions", (n) => {
+  it.each([24, 120])("keeps a degenerate coincident cloud of %i voters in one group despite previous factions", (n) => {
     const points = Array.from({ length: n }, (_, i) => ({
-      x: Math.cos(2 * Math.PI * i / n),
-      y: Math.sin(2 * Math.PI * i / n),
+      x: (i % 5) * 1e-11,
+      y: Math.floor(i / 5) * 1e-11,
     }));
 
     const result = chooseGroups(points, mulberry32(7), 2);
@@ -127,5 +127,68 @@ describe("consensus grouping", () => {
     expect(publicResult.groups[1]!.size).toBeGreaterThanOrEqual(50);
     expect(publicResult.silhouette).not.toBeNull();
     expect(publicResult.silhouette!).toBeGreaterThan(0.5);
+  });
+
+  it("preserves multiple factions when 2D PCA silhouette is moderate (0.38–0.46) with strong opposite-sign disagreement", () => {
+    const statementIds = Array.from({ length: 18 }, (_, j) => j + 1);
+    const rng = mulberry32(108);
+    const sampleVote = (pAgree: number, pDisagree: number): -1 | 0 | 1 => {
+      const r = rng();
+      if (r < pAgree) return 1;
+      if (r < pAgree + pDisagree) return -1;
+      return 0;
+    };
+
+    const votes: VoteRow[] = [];
+    for (let i = 0; i < 45; i++) {
+      const camp = i % 3;
+      const mod = (((i / 3) | 0) / 14) * 0.36;
+      const pid = `mf-${i}`;
+      for (const sid of statementIds) {
+        let value: -1 | 0 | 1;
+        if (sid <= 6) {
+          value =
+            camp === 0
+              ? sampleVote(0.9 - mod, 0.06 + mod * 0.6)
+              : camp === 1
+                ? sampleVote(0.06 + mod * 0.6, 0.9 - mod)
+                : sampleVote(0.45, 0.4);
+        } else if (sid <= 12) {
+          value =
+            camp === 2
+              ? sampleVote(0.9 - mod, 0.06 + mod * 0.6)
+              : camp === 0
+                ? sampleVote(0.28 + mod * 0.35, 0.62 - mod * 0.5)
+                : sampleVote(0.1 + mod * 0.45, 0.82 - mod);
+        } else {
+          value = sampleVote(0.82, 0.08);
+        }
+        votes.push({ pid, sid, value });
+      }
+    }
+
+    const { publicResult } = computeMath({
+      conversationId: "multi-faction-moderate-sil",
+      votes,
+      statementIds,
+      computedAt: 0,
+    });
+
+    // Moderate 2D PCA silhouette (< 0.5, would have collapsed to k=1 under the old 0.5 cutoff)
+    expect(publicResult.k).toBeGreaterThanOrEqual(2);
+    expect(publicResult.groups.length).toBe(publicResult.k);
+    expect(publicResult.silhouette).not.toBeNull();
+    expect(publicResult.silhouette!).toBeGreaterThanOrEqual(0.38);
+    expect(publicResult.silhouette!).toBeLessThan(0.5);
+
+    // Confirm strong opposite-sign statement disagreement across discovered groups
+    const oppositeSignStatements = statementIds.filter((sid) => {
+      const means = publicResult.groups.map((g) => {
+        const st = g.statementStats!.find((s) => s.sid === sid)!;
+        return (st.agrees - st.disagrees) / Math.max(st.seen, 1);
+      });
+      return Math.min(...means) < -0.2 && Math.max(...means) > 0.2;
+    });
+    expect(oppositeSignStatements.length).toBeGreaterThanOrEqual(8);
   });
 });

@@ -455,8 +455,8 @@ function refineAssignments(
  * - <= 100 人：直接對參與者分群
  * - 101..2000 人：先做 k=100 的 base clustering，再對加權 base center 評估 k=2..5
  * - > 2000 人：先以自適應 2D 空間分箱壓縮為 <=1024 微群，再執行 k=100 base clustering 與最終 Voronoi 對齊
- * 只有 silhouette >= 0.5 且每群至少兩人的候選才視為可區分的群，
- * 否則保留一個大群；k-smoothing 亦不得保留弱分群。
+ * 只有 silhouette >= 0.25（Kaufman & Rousseeuw 無結構下限）且每群至少兩人的候選才視為可區分的群，
+ * 否則保留一個大群；k-smoothing 亦不得保留弱分群（完整投票空間的組間變異守衛另由 computeMath() 把關）。
  */
 export function chooseGroups(
   points: Point[],
@@ -515,7 +515,7 @@ export function chooseGroups(
     result.assignments.forEach((group, i) => {
       sizes[group]! += baseWeights[i]!;
     });
-    if (sil >= 0.5 && sizes.every((size) => size >= 2)) candidates.push({ k, result, sil });
+    if (sil >= 0.25 && sizes.every((size) => size >= 2)) candidates.push({ k, result, sil });
   }
   if (candidates.length === 0) {
     return {

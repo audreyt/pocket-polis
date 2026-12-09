@@ -333,7 +333,7 @@ function aiClaimBlocksAttempt(raw: string | null, now: number, cooldownMs = AI_A
 }
 /** 已為此 revision 送過 Queue 訊息（送件失敗時清除）。防止逾時任務被同一 revision 重複送件。 */
 const SYNTHESIS_ENQUEUED_REVISION_KEY = "synthesis_enqueued_revision";
-const MATH_CACHE_SCHEMA_VERSION = 6;
+const MATH_CACHE_SCHEMA_VERSION = 7;
 
 function isTranslatedSynthesisComplete(
   cached: SensemakingSynthesis,
