@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createMcpHandler } from "agents/mcp/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as cacheMod from "../src/cache";
 import {
   CANONICAL_LOCALES,
   clearHotMetaCache,
@@ -897,7 +898,7 @@ describe("M-04: Schema hardening and input complexity bounds", () => {
 });
 
 describe("M-05: create_conversation forwards ipHash and trusted flag", () => {
-  it("passes non-null ipHash and trusted: false for anonymous MCP callers, and trusted: true for global admins", async () => {
+  it("computes the exact REST shared creation IP hash (default and ADMISSION_SECRET salts) and passes trusted: true for global admins", async () => {
     const createSpy = vi.spyOn(serviceMod, "createConversationFromInput").mockResolvedValue({
       ok: true,
       value: {
@@ -911,6 +912,8 @@ describe("M-05: create_conversation forwards ipHash and trusted flag", () => {
       },
     });
     const env = makeConversationEnv({});
+    const utcDay = new Date().toISOString().slice(0, 10);
+    const expectedDefaultIpHash = (await serviceMod.sha256Hex(`pocket-polis-create:${utcDay}:203.0.113.9`)).slice(0, 32);
 
     const anonRes = await mcpRpc(
       env,
@@ -925,7 +928,26 @@ describe("M-05: create_conversation forwards ipHash and trusted flag", () => {
     expect(createSpy).toHaveBeenLastCalledWith(
       env,
       expect.objectContaining({ title: "Anonymous Topic" }),
-      { ipHash: expect.stringMatching(/^[0-9a-f]{32}$/), trusted: false },
+      { ipHash: expectedDefaultIpHash, trusted: false },
+    );
+
+    // Custom ADMISSION_SECRET salt matches edge-http REST creation hash; missing clientIp hashes mcp-anon.
+    const envWithSalt = makeConversationEnv({}, { ADMISSION_SECRET: "shared-deploy-salt" } as Partial<Env>);
+    const expectedSaltedAnonHash = (await serviceMod.sha256Hex(`shared-deploy-salt:${utcDay}:mcp-anon`)).slice(0, 32);
+    const anonNoIpRes = await mcpRpc(
+      envWithSalt,
+      { globalAdmin: false, clientIp: null },
+      "tools/call",
+      {
+        name: "create_conversation",
+        arguments: { title: "Anonymous No-IP Topic" },
+      },
+    );
+    expect(anonNoIpRes.result?.isError).not.toBe(true);
+    expect(createSpy).toHaveBeenLastCalledWith(
+      envWithSalt,
+      expect.objectContaining({ title: "Anonymous No-IP Topic" }),
+      { ipHash: expectedSaltedAnonHash, trusted: false },
     );
 
     const adminRes = await mcpRpc(
@@ -1022,8 +1044,11 @@ describe("M-35, M-37, M-38: takedown_conversation, rotate_admin_token, destructi
     }
   });
 
-  it("enforces globalAdmin on takedown_conversation and closes/disables openData/delists with fallback", async () => {
-    const updateSettings = vi.fn().mockResolvedValue({ ok: true, settings: { status: "closed", openData: false } });
+  it("enforces globalAdmin on takedown_conversation, closes/disables openData/delists with fallback, and passes M-09/M-54 purge hints", async () => {
+    const invalidateSpy = vi.spyOn(cacheMod, "invalidateConversationPublicCache").mockResolvedValue(undefined);
+    const updateSettings = vi
+      .fn()
+      .mockResolvedValue({ ok: true, settings: { status: "closed", openData: false }, synthesisRev: 1700000123 });
     const setConversationListing = vi.fn().mockResolvedValue({ ok: true, delisted: true });
     const env = makeConversationEnv({
       "conversation-registry": { setConversationListing },
@@ -1036,26 +1061,31 @@ describe("M-35, M-37, M-38: takedown_conversation, rotate_admin_token, destructi
     // Non-global-admin rejected
     const denied = await mcpRpc(
       env,
-      { globalAdmin: false },
+      { globalAdmin: false, origin: "https://polis.tw" },
       "tools/call",
       { name: "takedown_conversation", arguments: { conversationId: VALID_CONV_ID, reason: "CoC violation" } },
     );
     expect(denied.result?.isError).toBe(true);
     expect(updateSettings).not.toHaveBeenCalled();
 
-    // Global admin succeeds via updateSettings + setConversationListing fallback
+    // Global admin succeeds via updateSettings + setConversationListing fallback and passes synthesisRev + purgePages + purgeDirectory
     const ok = await mcpRpc(
       env,
-      { globalAdmin: true },
+      { globalAdmin: true, origin: "https://polis.tw" },
       "tools/call",
       { name: "takedown_conversation", arguments: { conversationId: VALID_CONV_ID, reason: "CoC violation" } },
     );
     expect(ok.result?.isError).not.toBe(true);
     expect(updateSettings).toHaveBeenCalledWith("", { status: "closed", openData: false, allowSubmissions: false }, true);
     expect(setConversationListing).toHaveBeenCalledWith(VALID_CONV_ID, true, "CoC violation", expect.any(Number));
+    expect(invalidateSpy).toHaveBeenLastCalledWith("https://polis.tw", VALID_CONV_ID, {
+      synthesisRev: 1700000123,
+      purgePages: true,
+      purgeDirectory: true,
+    });
 
-    // When stub exposes takedownConversation, prefer it directly.
-    const takedownConversation = vi.fn().mockResolvedValue({ ok: true, delisted: true });
+    // When stub exposes takedownConversation, prefer it directly and forward its synthesisRev + purgePages + purgeDirectory.
+    const takedownConversation = vi.fn().mockResolvedValue({ ok: true, delisted: true, synthesisRev: 1700000999 });
     const envNative = makeConversationEnv({
       [`conv:${VALID_CONV_ID}`]: {
         isConversation: vi.fn().mockResolvedValue(true),
@@ -1064,12 +1094,42 @@ describe("M-35, M-37, M-38: takedown_conversation, rotate_admin_token, destructi
     });
     const okNative = await mcpRpc(
       envNative,
-      { globalAdmin: true },
+      { globalAdmin: true, origin: "https://polis.tw" },
       "tools/call",
       { name: "takedown_conversation", arguments: { conversationId: VALID_CONV_ID, reason: "spam" } },
     );
     expect(okNative.result?.isError).not.toBe(true);
     expect(takedownConversation).toHaveBeenCalledWith("spam", expect.any(Number));
+    expect(invalidateSpy).toHaveBeenLastCalledWith("https://polis.tw", VALID_CONV_ID, {
+      synthesisRev: 1700000999,
+      purgePages: true,
+      purgeDirectory: true,
+    });
+
+    // update_conversation_settings passes purgePages + purgeDirectory + synthesisRev; set_conversation_listing passes purgeDirectory
+    const settingsRes = await mcpRpc(
+      env,
+      { globalAdmin: true, origin: "https://polis.tw" },
+      "tools/call",
+      { name: "update_conversation_settings", arguments: { conversationId: VALID_CONV_ID, status: "closed" } },
+    );
+    expect(settingsRes.result?.isError).not.toBe(true);
+    expect(invalidateSpy).toHaveBeenLastCalledWith("https://polis.tw", VALID_CONV_ID, {
+      synthesisRev: 1700000123,
+      purgePages: true,
+      purgeDirectory: true,
+    });
+
+    const listingRes = await mcpRpc(
+      env,
+      { globalAdmin: true, origin: "https://polis.tw" },
+      "tools/call",
+      { name: "set_conversation_listing", arguments: { conversationId: VALID_CONV_ID, delisted: true, reason: "spam" } },
+    );
+    expect(listingRes.result?.isError).not.toBe(true);
+    expect(invalidateSpy).toHaveBeenLastCalledWith("https://polis.tw", VALID_CONV_ID, {
+      purgeDirectory: true,
+    });
   });
 
   it("rotates per-conversation adminToken via rotate_admin_token with transcript warning (M-38)", async () => {

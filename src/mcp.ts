@@ -225,7 +225,15 @@ type InvalidateCacheExtraExt = {
   sids?: number[];
   translatedPairs?: Array<{ sid: number; lang: string }>;
   synthesisRev?: number | null;
+  purgePages?: boolean;
+  purgeDirectory?: boolean;
 };
+
+type InvalidateConversationPublicCacheExt = (
+  origin: string,
+  conversationId: string,
+  extra?: InvalidateCacheExtraExt,
+) => Promise<void>;
 
 type MutationCacheHints = {
   langs?: string[];
@@ -237,6 +245,7 @@ type MutationCacheHints = {
 function buildCacheInvalidationExtra(
   result: MutationCacheHints,
   fallbackSid?: number,
+  flags?: { purgePages?: boolean; purgeDirectory?: boolean },
 ): InvalidateCacheExtraExt | undefined {
   const translatedPairs =
     result.translatedPairs ??
@@ -244,12 +253,24 @@ function buildCacheInvalidationExtra(
       ? result.translatedLangs.map((lang) => ({ sid: fallbackSid, lang }))
       : undefined);
   const hasSynthesisRev = typeof result.synthesisRev === "number";
-  if (!result.langs && !translatedPairs && !hasSynthesisRev) return undefined;
+  const purgePages = flags?.purgePages === true;
+  const purgeDirectory = flags?.purgeDirectory === true;
+  if (!result.langs && !translatedPairs && !hasSynthesisRev && !purgePages && !purgeDirectory) return undefined;
   return {
     ...(result.langs ? { langs: result.langs } : {}),
     ...(translatedPairs ? { translatedPairs } : {}),
     ...(hasSynthesisRev ? { synthesisRev: result.synthesisRev } : {}),
+    ...(purgePages ? { purgePages: true } : {}),
+    ...(purgeDirectory ? { purgeDirectory: true } : {}),
   };
+}
+
+function invalidatePublicCache(
+  origin: string,
+  conversationId: string,
+  extra?: InvalidateCacheExtraExt,
+): Promise<void> {
+  return (invalidateConversationPublicCache as InvalidateConversationPublicCacheExt)(origin, conversationId, extra);
 }
 
 // ---- Bounded isolate rate-limit buckets for anonymous MCP cast_vote (H1/M-01 defense) ----
@@ -500,7 +521,7 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
     },
     async (args) => {
       const now = Date.now();
-      const ipHash = await computeCreationIpHash(access, now);
+      const ipHash = await computeCreationIpHash(env, access, now);
       const result = await (createConversationFromInput as CreateConversationWithOptions)(env, args, {
         ipHash,
         trusted: access.globalAdmin,
@@ -815,7 +836,7 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
       if (result.ok) {
         clearHotMetaCache(conversationId);
         if (access.origin) {
-          await invalidateConversationPublicCache(
+          await invalidatePublicCache(
             access.origin,
             conversationId,
             buildCacheInvalidationExtra(result as MutationCacheHints, statementId),
@@ -849,7 +870,7 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
       if (result.ok) {
         clearHotMetaCache(conversationId);
         if (access.origin) {
-          await invalidateConversationPublicCache(
+          await invalidatePublicCache(
             access.origin,
             conversationId,
             buildCacheInvalidationExtra(result as MutationCacheHints),
@@ -889,10 +910,13 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
       if (result.ok) {
         clearHotMetaCache(conversationId);
         if (access.origin) {
-          await invalidateConversationPublicCache(
+          await invalidatePublicCache(
             access.origin,
             conversationId,
-            buildCacheInvalidationExtra(result as MutationCacheHints),
+            buildCacheInvalidationExtra(result as MutationCacheHints, undefined, {
+              purgePages: true,
+              purgeDirectory: true,
+            }),
           );
         }
       }
@@ -991,10 +1015,10 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
       if (result.ok) {
         clearHotMetaCache(conversationId);
         if (access.origin) {
-          await invalidateConversationPublicCache(
+          await invalidatePublicCache(
             access.origin,
             conversationId,
-            buildCacheInvalidationExtra(result as MutationCacheHints),
+            buildCacheInvalidationExtra(result as MutationCacheHints, undefined, { purgeDirectory: true }),
           );
         }
       }
@@ -1027,11 +1051,13 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
       const trimmedReason = reason.trim().slice(0, 300);
       const stubExt = stub as unknown as ExtendedConversationStub;
       let delisted = false;
+      let takedownHints: MutationCacheHints = {};
 
       if (typeof stubExt.takedownConversation === "function") {
         const res = await stubExt.takedownConversation(trimmedReason, now);
         if (!res.ok) return toolError(res.error ?? "takedown failed");
         delisted = res.delisted === true;
+        takedownHints = res as MutationCacheHints;
       } else {
         const updated = await stub.updateSettings(
           "",
@@ -1039,6 +1065,7 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
           true,
         );
         if (!updated.ok) return toolError(updated.error);
+        takedownHints = updated as MutationCacheHints;
       }
 
       if (!delisted) {
@@ -1056,7 +1083,11 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
 
       clearHotMetaCache(conversationId);
       if (access.origin) {
-        await invalidateConversationPublicCache(access.origin, conversationId);
+        await invalidatePublicCache(
+          access.origin,
+          conversationId,
+          buildCacheInvalidationExtra(takedownHints, undefined, { purgePages: true, purgeDirectory: true }),
+        );
       }
 
       return toolResult({
@@ -1438,7 +1469,7 @@ async function exportVotesBounded(
       return false;
     }
     const updatedAt = coarsenTimestamps
-      ? Math.floor(row.updatedAt / 3_600_000) * 3_600_000
+      ? Math.floor(row.updatedAt / 86_400_000) * 86_400_000
       : row.updatedAt;
     const line = formatVotesCsvRows([{ ...row, updatedAt }]);
     const lineBytes = utf8ByteLength(line);
@@ -1576,12 +1607,13 @@ async function computeConversationIpHash(
   return (await sha256Hex(`${salt}:${ipSubject}`)).slice(0, 32);
 }
 
-async function computeCreationIpHash(access: PocketPolisMcpAccess, now: number): Promise<string | null> {
+async function computeCreationIpHash(env: Env, access: PocketPolisMcpAccess, now: number): Promise<string | null> {
   const trimmedIp = access.clientIp?.trim() || "";
   if (access.globalAdmin && !trimmedIp) return null;
   const ipSubject = trimmedIp || MCP_ANON_IP_SENTINEL;
   const utcDay = new Date(now).toISOString().slice(0, 10);
-  return (await sha256Hex(`create:${utcDay}:${ipSubject}`)).slice(0, 32);
+  const salt = (env as Env & { ADMISSION_SECRET?: string }).ADMISSION_SECRET?.trim() || "pocket-polis-create";
+  return (await sha256Hex(`${salt}:${utcDay}:${ipSubject}`)).slice(0, 32);
 }
 
 function resolvePerPollModerationCeiling(env: Env): number {
