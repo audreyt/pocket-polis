@@ -13,7 +13,12 @@ vi.mock("cloudflare:workers", () => ({
 
 import worker, { type SensemakingQueueMessage } from "../src/index";
 import { AI_ATTEMPT_WINDOW_MS, SYNTHESIS_AI_CLAIM_KEY } from "../src/ai-budget";
-import { Conversation, orderedSynthesisPrewarmLocales } from "../src/conversation";
+import {
+  Conversation,
+  SYNTHESIS_PREWARM_IMMEDIATE_COUNT,
+  SYNTHESIS_PREWARM_TAIL_DELAY_SECONDS,
+  orderedSynthesisPrewarmLocales,
+} from "../src/conversation";
 import { NeuronCoordinator } from "../src/neuron-coordinator";
 import { DETERMINISTIC_MODEL, SENSEMAKING_MODEL, SYNTHESIS_PRIVACY_VERSION } from "../src/sensemaking";
 
@@ -1414,17 +1419,36 @@ describe("Per-conversation AI claim and deployment coordinator", () => {
     const res = await conv.processSensemakingJob(42, "job-1", 1000);
     expect(res).toEqual({ ok: true });
 
-    // Source synthesis is zh (seedSynthesisReady uses Chinese title/desc) -> skips zh-TW, enqueues 29 locales in 2 batches (25 + 4)
+    // Source synthesis is zh (seedSynthesisReady uses Chinese title/desc) -> skips zh-TW,
+    // enqueues 29 locales in 2 priority tiers: 8 immediate (no delaySeconds) + 21 delayed (delaySeconds: 10)
     expect(sendBatch).toHaveBeenCalledTimes(2);
-    expect(sendBatch.mock.calls[0]![0]).toHaveLength(25);
-    expect(sendBatch.mock.calls[1]![0]).toHaveLength(4);
+    const immediateBatch = sendBatch.mock.calls[0]![0];
+    const delayedBatch = sendBatch.mock.calls[1]![0];
+    expect(immediateBatch).toHaveLength(SYNTHESIS_PREWARM_IMMEDIATE_COUNT);
+    expect(delayedBatch).toHaveLength(29 - SYNTHESIS_PREWARM_IMMEDIATE_COUNT);
+    for (const item of immediateBatch) {
+      expect(item.delaySeconds).toBeUndefined();
+      expect("delaySeconds" in item).toBe(false);
+    }
+    for (const item of delayedBatch) {
+      expect(item.delaySeconds).toBe(SYNTHESIS_PREWARM_TAIL_DELAY_SECONDS);
+    }
     const allBodies = [
-      ...sendBatch.mock.calls[0]![0].map((m: any) => m.body),
-      ...sendBatch.mock.calls[1]![0].map((m: any) => m.body),
+      ...immediateBatch.map((m: any) => m.body),
+      ...delayedBatch.map((m: any) => m.body),
     ];
     expect(allBodies).toHaveLength(29);
     expect(allBodies.map((b: any) => b.lang)).toEqual(orderedSynthesisPrewarmLocales("zh"));
-    expect(allBodies.map((b: any) => b.lang).slice(0, 7)).toEqual(["en", "es", "fr", "de", "ja", "ko", "ar"]);
+    expect(immediateBatch.map((m: any) => m.body.lang)).toEqual([
+      "en",
+      "es",
+      "fr",
+      "de",
+      "ja",
+      "ko",
+      "ar",
+      "zh-CN",
+    ]);
     expect(allBodies.map((b: any) => b.lang)).not.toContain("zh-TW");
     for (const body of allBodies) {
       expect(body).toEqual({
@@ -1435,12 +1459,41 @@ describe("Per-conversation AI claim and deployment coordinator", () => {
       });
     }
 
-    // English synthesis skips "en" and puts "zh-TW" first
+    // English synthesis skips "en" and puts "zh-TW" first in the immediate 8-locale tier
     const enOrder = orderedSynthesisPrewarmLocales("en");
     expect(enOrder).toHaveLength(29);
     expect(enOrder).not.toContain("en");
-    expect(enOrder.slice(0, 8)).toEqual(["zh-TW", "es", "fr", "de", "ja", "ko", "ar", "zh-CN"]);
+    expect(enOrder.slice(0, SYNTHESIS_PREWARM_IMMEDIATE_COUNT)).toEqual([
+      "zh-TW",
+      "es",
+      "fr",
+      "de",
+      "ja",
+      "ko",
+      "ar",
+      "zh-CN",
+    ]);
     expect(infoSpy).toHaveBeenCalled();
+
+    // Fallback queue.send path also passes delaySeconds only for the 21 tail locales
+    const { ctx: sendCtx } = convCtx();
+    const sendCoord = makeCoordinator();
+    const send = vi.fn().mockResolvedValue(undefined);
+    const sendConv = new Conversation(sendCtx, {
+      AI: { run: topicAi() },
+      NEURON_COORDINATOR: { getByName: () => sendCoord },
+      SENSEMAKING_QUEUE: { send },
+    } as any);
+    seedSynthesisReady(sendConv, sendCtx, 1500);
+    const sendRes = await sendConv.processSensemakingJob(42, "job-1", 1500);
+    expect(sendRes).toEqual({ ok: true });
+    expect(send).toHaveBeenCalledTimes(29);
+    for (let i = 0; i < SYNTHESIS_PREWARM_IMMEDIATE_COUNT; i++) {
+      expect(send.mock.calls[i]!).toHaveLength(1);
+    }
+    for (let i = SYNTHESIS_PREWARM_IMMEDIATE_COUNT; i < 29; i++) {
+      expect(send.mock.calls[i]![1]).toEqual({ delaySeconds: SYNTHESIS_PREWARM_TAIL_DELAY_SECONDS });
+    }
   });
 
   it("processSensemakingJob succeeds and preserves ready synthesis even when SENSEMAKING_QUEUE.sendBatch fails", async () => {

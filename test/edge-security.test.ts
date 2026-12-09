@@ -1635,6 +1635,97 @@ describe("Edge HTTP Security Hardening", () => {
       expect(infoSpy).toHaveBeenCalled();
       expect(warnSpy).toHaveBeenCalled();
     });
+
+    it("runs sensemaking before translate_synthesis and processes translate_synthesis messages concurrently", async () => {
+      const deleteSpy = vi.fn().mockResolvedValue(true);
+      vi.stubGlobal("caches", { default: { delete: deleteSpy, match: vi.fn(), put: vi.fn() } });
+      vi.spyOn(console, "info").mockImplementation(() => {});
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      const rev = 1700009999999;
+      const timeline: string[] = [];
+      let sensemakingFinished = false;
+      let inFlight = 0;
+      let maxInFlight = 0;
+      const resolvers: Array<() => void> = [];
+
+      const processSensemakingJob = vi.fn(async () => {
+        timeline.push("sensemaking:start");
+        await Promise.resolve();
+        sensemakingFinished = true;
+        timeline.push("sensemaking:end");
+        return { ok: true as const };
+      });
+
+      const translateSynthesis = vi.fn(async (lang: string) => {
+        // Must never begin until sensemaking in the same batch has completed
+        expect(sensemakingFinished).toBe(true);
+        timeline.push(`translate:start:${lang}`);
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+
+        // Barrier: only release once all 4 translate_synthesis calls are concurrently in flight.
+        // If execution were serial, this would never advance.
+        await new Promise<void>((resolve) => {
+          resolvers.push(resolve);
+          if (resolvers.length === 4) {
+            for (const fn of resolvers) fn();
+          }
+        });
+
+        inFlight -= 1;
+        timeline.push(`translate:end:${lang}`);
+        if (lang === "de") {
+          throw new Error("simulated single-locale timeout");
+        }
+        return {
+          ok: true as const,
+          result: {
+            status: "ready" as const,
+            generatedAt: rev,
+            translated: true,
+            translatedLang: lang,
+            translationSource: "ai-ember",
+            cached: false,
+          },
+        };
+      });
+
+      const env = {
+        CONVERSATION: {
+          getByName: vi.fn().mockReturnValue({
+            processSensemakingJob,
+            translateSynthesis,
+          }),
+        },
+        CANONICAL_HOST: "polis.tw",
+      } as any;
+
+      // Intentionally interleave sensemaking AFTER two translate_synthesis messages
+      const messages = [
+        { body: { kind: "translate_synthesis", conversationId: VALID_CID, generatedAt: rev, lang: "zh-TW" }, ack: vi.fn(), retry: vi.fn() },
+        { body: { kind: "translate_synthesis", conversationId: VALID_CID, generatedAt: rev, lang: "es" }, ack: vi.fn(), retry: vi.fn() },
+        { body: { kind: "sensemaking", conversationId: VALID_CID, sourceRevision: 42, jobId: "job-42" }, ack: vi.fn(), retry: vi.fn() },
+        { body: { kind: "translate_synthesis", conversationId: VALID_CID, generatedAt: rev, lang: "de" }, ack: vi.fn(), retry: vi.fn() },
+        { body: { kind: "translate_synthesis", conversationId: VALID_CID, generatedAt: rev, lang: "ja" }, ack: vi.fn(), retry: vi.fn() },
+      ];
+
+      await worker.queue({ messages } as any, env, makeExecCtx());
+
+      expect(processSensemakingJob).toHaveBeenCalledTimes(1);
+      expect(translateSynthesis).toHaveBeenCalledTimes(4);
+      expect(maxInFlight).toBe(4);
+      expect(timeline.slice(0, 2)).toEqual(["sensemaking:start", "sensemaking:end"]);
+
+      // 3 succeeded with translated=true -> 2 cache deletes each = 6 deletes; failed "de" skipped cache purge
+      expect(deleteSpy).toHaveBeenCalledTimes(6);
+
+      // All 5 messages ack cleanly even though "de" threw
+      for (const m of messages) {
+        expect(m.ack).toHaveBeenCalledTimes(1);
+        expect(m.retry).not.toHaveBeenCalled();
+      }
+    });
   });
 
   // ---- 17. C-F7: Streaming votes.csv revocation & headers ----

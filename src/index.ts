@@ -395,7 +395,18 @@ export default {
     const canonicalHost = asEdgeEnv(env).CANONICAL_HOST?.trim().toLowerCase() || "";
     const canonicalHostname = canonicalHost ? canonicalHost.split(":")[0]! : "";
 
+    const sequentialMessages: Message<WorkerQueueMessage>[] = [];
+    const translateSynthesisMessages: Message<WorkerQueueMessage>[] = [];
     for (const msg of batch.messages) {
+      const body: unknown = msg.body;
+      if (isRecord(body) && body.kind === "translate_synthesis") {
+        translateSynthesisMessages.push(msg);
+      } else {
+        sequentialMessages.push(msg);
+      }
+    }
+
+    for (const msg of sequentialMessages) {
       try {
         const body: unknown = msg.body;
         if (!isRecord(body)) {
@@ -486,106 +497,6 @@ export default {
           continue;
         }
 
-        if (kind === "translate_synthesis") {
-          const generatedAt = body.generatedAt;
-          if (
-            typeof generatedAt !== "number" ||
-            !Number.isSafeInteger(generatedAt) ||
-            generatedAt <= 0
-          ) {
-            logEvent("warn", "queue.drop_message", {
-              kind: "translate_synthesis",
-              conversationId,
-              reason: "invalid_generated_at",
-            });
-            msg.ack();
-            continue;
-          }
-          const rawLang = body.lang;
-          const lang =
-            typeof rawLang === "string" && rawLang.length <= 16
-              ? canonicalizeLocale(rawLang)
-              : null;
-          if (!lang || lang !== rawLang) {
-            logEvent("warn", "queue.drop_message", {
-              kind: "translate_synthesis",
-              conversationId,
-              reason: "invalid_lang",
-            });
-            msg.ack();
-            continue;
-          }
-          let validOrigin: string | null = null;
-          if (body.origin !== undefined) {
-            validOrigin = parseSafeQueueOrigin(body.origin, canonicalHostname);
-            if (!validOrigin) {
-              logEvent("warn", "queue.drop_message", {
-                kind: "translate_synthesis",
-                conversationId,
-                reason: "invalid_origin",
-              });
-              msg.ack();
-              continue;
-            }
-          } else if (canonicalHost) {
-            validOrigin = `https://${canonicalHost}`;
-          }
-
-          const stub = env.CONVERSATION.getByName(`conv:${conversationId}`) as ExtendedConvStub;
-          try {
-            const res = await stub.translateSynthesis(lang, Date.now(), generatedAt);
-            if (!res.ok) {
-              logEvent("info", "queue.translate_synthesis_skipped", {
-                conversationId,
-                generatedAt,
-                lang,
-                status: res.status,
-                reason: res.error,
-              });
-            } else if (res.result.translated === true) {
-              recordSynthesisRev(conversationId, generatedAt);
-              if (validOrigin) {
-                const cache = typeof caches !== "undefined" && caches.default ? caches.default : null;
-                if (cache) {
-                  const encoded = encodeURIComponent(lang);
-                  const base = `${validOrigin}/api/conversations/${conversationId}/synthesis/translate`;
-                  await Promise.all([
-                    cache
-                      .delete(new Request(`${base}?lang=${encoded}&rev=${generatedAt}`, { method: "GET" }))
-                      .catch(() => false),
-                    cache
-                      .delete(new Request(`${base}?lang=${encoded}`, { method: "GET" }))
-                      .catch(() => false),
-                  ]);
-                }
-              }
-              logEvent("info", "queue.translate_synthesis_done", {
-                conversationId,
-                generatedAt,
-                lang,
-                cached: res.result.cached,
-                source: res.result.translationSource,
-              });
-            } else {
-              logEvent("warn", "queue.translate_synthesis_fallback", {
-                conversationId,
-                generatedAt,
-                lang,
-                fallback: res.fallback === true,
-              });
-            }
-          } catch (error) {
-            logEvent("warn", "queue.translate_synthesis_error", {
-              conversationId,
-              generatedAt,
-              lang,
-              error,
-            });
-          }
-          msg.ack();
-          continue;
-        }
-
         if (kind === undefined || kind === "sensemaking") {
           const sourceRevision = body.sourceRevision;
           const jobId = body.jobId;
@@ -628,6 +539,126 @@ export default {
         logEvent("error", "queue.worker_error", { error });
         msg.retry();
       }
+    }
+
+    if (translateSynthesisMessages.length > 0) {
+      await Promise.all(
+        translateSynthesisMessages.map(async (msg) => {
+          try {
+            const body: unknown = msg.body;
+            if (!isRecord(body)) {
+              logEvent("warn", "queue.drop_message", { reason: "non_object" });
+              msg.ack();
+              return;
+            }
+            const conversationId = body.conversationId;
+            if (typeof conversationId !== "string" || !CONVERSATION_ID_PATTERN.test(conversationId)) {
+              logEvent("warn", "queue.drop_message", { reason: "invalid_conversation_id" });
+              msg.ack();
+              return;
+            }
+            const generatedAt = body.generatedAt;
+            if (
+              typeof generatedAt !== "number" ||
+              !Number.isSafeInteger(generatedAt) ||
+              generatedAt <= 0
+            ) {
+              logEvent("warn", "queue.drop_message", {
+                kind: "translate_synthesis",
+                conversationId,
+                reason: "invalid_generated_at",
+              });
+              msg.ack();
+              return;
+            }
+            const rawLang = body.lang;
+            const lang =
+              typeof rawLang === "string" && rawLang.length <= 16
+                ? canonicalizeLocale(rawLang)
+                : null;
+            if (!lang || lang !== rawLang) {
+              logEvent("warn", "queue.drop_message", {
+                kind: "translate_synthesis",
+                conversationId,
+                reason: "invalid_lang",
+              });
+              msg.ack();
+              return;
+            }
+            let validOrigin: string | null = null;
+            if (body.origin !== undefined) {
+              validOrigin = parseSafeQueueOrigin(body.origin, canonicalHostname);
+              if (!validOrigin) {
+                logEvent("warn", "queue.drop_message", {
+                  kind: "translate_synthesis",
+                  conversationId,
+                  reason: "invalid_origin",
+                });
+                msg.ack();
+                return;
+              }
+            } else if (canonicalHost) {
+              validOrigin = `https://${canonicalHost}`;
+            }
+
+            const stub = env.CONVERSATION.getByName(`conv:${conversationId}`) as ExtendedConvStub;
+            try {
+              const res = await stub.translateSynthesis(lang, Date.now(), generatedAt);
+              if (!res.ok) {
+                logEvent("info", "queue.translate_synthesis_skipped", {
+                  conversationId,
+                  generatedAt,
+                  lang,
+                  status: res.status,
+                  reason: res.error,
+                });
+              } else if (res.result.translated === true) {
+                recordSynthesisRev(conversationId, generatedAt);
+                if (validOrigin) {
+                  const cache = typeof caches !== "undefined" && caches.default ? caches.default : null;
+                  if (cache) {
+                    const encoded = encodeURIComponent(lang);
+                    const base = `${validOrigin}/api/conversations/${conversationId}/synthesis/translate`;
+                    await Promise.all([
+                      cache
+                        .delete(new Request(`${base}?lang=${encoded}&rev=${generatedAt}`, { method: "GET" }))
+                        .catch(() => false),
+                      cache
+                        .delete(new Request(`${base}?lang=${encoded}`, { method: "GET" }))
+                        .catch(() => false),
+                    ]);
+                  }
+                }
+                logEvent("info", "queue.translate_synthesis_done", {
+                  conversationId,
+                  generatedAt,
+                  lang,
+                  cached: res.result.cached,
+                  source: res.result.translationSource,
+                });
+              } else {
+                logEvent("warn", "queue.translate_synthesis_fallback", {
+                  conversationId,
+                  generatedAt,
+                  lang,
+                  fallback: res.fallback === true,
+                });
+              }
+            } catch (error) {
+              logEvent("warn", "queue.translate_synthesis_error", {
+                conversationId,
+                generatedAt,
+                lang,
+                error,
+              });
+            }
+            msg.ack();
+          } catch (error) {
+            logEvent("error", "queue.worker_error", { error });
+            msg.retry();
+          }
+        }),
+      );
     }
   },
 } satisfies ExportedHandler<Env, WorkerQueueMessage>;

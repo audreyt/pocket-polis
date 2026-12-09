@@ -378,6 +378,8 @@ function synthesisCitesUnapprovedStatements(synthesis: SensemakingSynthesis, app
 const SYNTHESIS_ENQUEUED_REVISION_KEY = "synthesis_enqueued_revision";
 const MATH_CACHE_SCHEMA_VERSION = 7;
 const SYNTHESIS_PREWARM_BATCH_SIZE = 25;
+export const SYNTHESIS_PREWARM_IMMEDIATE_COUNT = 8;
+export const SYNTHESIS_PREWARM_TAIL_DELAY_SECONDS = 10;
 const CONVERSATION_ID_RE = /^[a-z0-9]{10}$/;
 
 /** High-traffic webinar locales first, covering all 30 canonical locales. */
@@ -2943,14 +2945,31 @@ export class Conversation extends DurableObject<Env> {
       lang,
     }));
 
+    const immediate = payloads.slice(0, SYNTHESIS_PREWARM_IMMEDIATE_COUNT);
+    const tail = payloads.slice(SYNTHESIS_PREWARM_IMMEDIATE_COUNT);
+    const tiers = [
+      { items: immediate, delaySeconds: 0 },
+      { items: tail, delaySeconds: SYNTHESIS_PREWARM_TAIL_DELAY_SECONDS },
+    ];
+
     try {
-      for (let i = 0; i < payloads.length; i += SYNTHESIS_PREWARM_BATCH_SIZE) {
-        const chunk = payloads.slice(i, i + SYNTHESIS_PREWARM_BATCH_SIZE);
-        if (typeof queue.sendBatch === "function") {
-          await queue.sendBatch(chunk.map((body) => ({ body })));
-        } else if (typeof queue.send === "function") {
-          for (const body of chunk) {
-            await queue.send(body);
+      for (const tier of tiers) {
+        for (let i = 0; i < tier.items.length; i += SYNTHESIS_PREWARM_BATCH_SIZE) {
+          const chunk = tier.items.slice(i, i + SYNTHESIS_PREWARM_BATCH_SIZE);
+          if (typeof queue.sendBatch === "function") {
+            await queue.sendBatch(
+              chunk.map((body) =>
+                tier.delaySeconds > 0 ? { body, delaySeconds: tier.delaySeconds } : { body },
+              ),
+            );
+          } else if (typeof queue.send === "function") {
+            for (const body of chunk) {
+              if (tier.delaySeconds > 0) {
+                await queue.send(body, { delaySeconds: tier.delaySeconds });
+              } else {
+                await queue.send(body);
+              }
+            }
           }
         }
       }
@@ -2958,6 +2977,9 @@ export class Conversation extends DurableObject<Env> {
         conversationId,
         generatedAt: synthesis.generatedAt,
         count: payloads.length,
+        immediateCount: immediate.length,
+        delayedCount: tail.length,
+        tailDelaySeconds: SYNTHESIS_PREWARM_TAIL_DELAY_SECONDS,
       });
     } catch (error) {
       logEvent("warn", "conversation.synthesis_prewarm_enqueue_error", {

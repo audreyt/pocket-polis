@@ -41,8 +41,8 @@
     "consumers": [
       {
         "queue": "pocket-polis-sensemaking",
-        "max_batch_size": 1,
-        "max_batch_timeout": 5,
+        "max_batch_size": 8,
+        "max_batch_timeout": 2,
         "max_retries": 1
       }
     ]
@@ -123,8 +123,8 @@
         "consumers": [
           {
             "queue": "pocket-polis-sensemaking-production",
-            "max_batch_size": 1,
-            "max_batch_timeout": 5,
+            "max_batch_size": 8,
+            "max_batch_timeout": 2,
             "max_retries": 1
           }
         ]
