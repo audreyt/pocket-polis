@@ -58,6 +58,7 @@ const liveMap = createOpinionMapController({
   onCitationClick: null,
 });
 const liveSynthesisTransCache = new Map();
+let currentLiveSynthesis = null;
 let liveMapRefreshTimer = null;
 let lastLiveMapFetchAt = 0;
 
@@ -731,6 +732,18 @@ async function flushVoteQueue() {
   }
 }
 
+function isOlderReadySynthesis(candidate, current) {
+  return Boolean(
+    candidate &&
+      candidate.status === "ready" &&
+      current &&
+      current.status === "ready" &&
+      Number.isFinite(candidate.generatedAt) &&
+      Number.isFinite(current.generatedAt) &&
+      candidate.generatedAt < current.generatedAt,
+  );
+}
+
 async function resolveLocalizedSynthesis(synthesis) {
   if (!synthesis || synthesis.status !== "ready" || !synthesis.overview) return synthesis;
   if ((synthesis.lang === "en" && lang === "en") || (synthesis.lang === "zh" && lang === "zh-TW")) {
@@ -793,7 +806,7 @@ async function fillLiveMapStatementTranslations(result) {
 async function refreshLiveMap(options = {}) {
   if (!convId || !liveMapSection) return;
   lastLiveMapFetchAt = Date.now();
-  const fetchOptions = { retries: 1, ...(options.force ? { cache: "no-store" } : {}) };
+  const fetchOptions = { retries: 1, cache: "no-store" };
   const [resultsRes, synthesisRes] = await Promise.allSettled([
     api(`/api/conversations/${convId}/results`, fetchOptions),
     api(`/api/conversations/${convId}/synthesis?lang=${encodeURIComponent(lang)}`, fetchOptions),
@@ -809,8 +822,13 @@ async function refreshLiveMap(options = {}) {
     fillLiveMapStatementTranslations(result).catch(() => {});
   }
   if (synthesisRes.status === "fulfilled" && synthesisRes.value) {
-    const resolved = await resolveLocalizedSynthesis(synthesisRes.value);
-    liveMap.setSynthesis(resolved);
+    if (!isOlderReadySynthesis(synthesisRes.value, currentLiveSynthesis)) {
+      const resolved = await resolveLocalizedSynthesis(synthesisRes.value);
+      if (!isOlderReadySynthesis(resolved, currentLiveSynthesis)) {
+        currentLiveSynthesis = resolved;
+        liveMap.setSynthesis(resolved);
+      }
+    }
   }
 }
 
@@ -870,7 +888,7 @@ function applyConversationState(info) {
 }
 
 async function refreshStatements(options = {}) {
-  const fetchOptions = options.force ? { cache: "no-store" } : {};
+  const fetchOptions = { cache: "no-store" };
   const [info, data] = await Promise.all([
     api(`/api/conversations/${convId}?lang=${encodeURIComponent(lang)}`, fetchOptions),
     api(`/api/conversations/${convId}/statements-public?lang=${encodeURIComponent(lang)}`, fetchOptions),
@@ -1086,8 +1104,8 @@ window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change"
   if (!convId) return fail(t("app.badUrl"));
   try {
     const [info, statementsData] = await Promise.all([
-      api(`/api/conversations/${convId}?lang=${encodeURIComponent(lang)}`),
-      api(`/api/conversations/${convId}/statements-public?lang=${encodeURIComponent(lang)}`),
+      api(`/api/conversations/${convId}?lang=${encodeURIComponent(lang)}`, { cache: "no-store" }),
+      api(`/api/conversations/${convId}/statements-public?lang=${encodeURIComponent(lang)}`, { cache: "no-store" }),
     ]);
 
     titleNode.textContent = info.title;

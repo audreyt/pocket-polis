@@ -869,9 +869,28 @@ describe("即時互動意見地圖與本地投影（#live-map-section / opinion-
     expect(STRINGS["r.aiStaleNotice"][0]).not.toMatch(/24/);
     expect(STRINGS["r.aiStaleNotice"][1]).not.toMatch(/24/);
 
-    // 參與頁強制刷新傳遞 cache: "no-store" 至即時地圖 /results 與 /synthesis
+    // 即時輪詢端點一律帶 cache: "no-store" 繞過舊瀏覽器磁碟快取（邊緣快取不受影響），且具備單調 generatedAt 防回退
     expect(participateJs).toContain("refreshLiveMap({ force: options.force })");
-    expect(participateJs).toMatch(/function refreshLiveMap\(options = \{\}\)[\s\S]*?cache:\s*"no-store"/);
+    expect(participateJs).toMatch(/function refreshLiveMap\(options = \{\}\)[\s\S]*?const fetchOptions = \{ retries: 1, cache: "no-store" \};/);
+    expect(participateJs).toMatch(/function refreshStatements\(options = \{\}\)[\s\S]*?const fetchOptions = \{ cache: "no-store" \};/);
+    expect(participateJs).toMatch(/api\(`\/api\/conversations\/\$\{convId\}\?lang=\$\{encodeURIComponent\(lang\)\}`, \{ cache: "no-store" \}\)/);
+    expect(participateJs).toMatch(/api\(`\/api\/conversations\/\$\{convId\}\/statements-public\?lang=\$\{encodeURIComponent\(lang\)\}`, \{ cache: "no-store" \}\)/);
+    expect(participateJs).toContain("function isOlderReadySynthesis(");
+    expect(participateJs).toContain("isOlderReadySynthesis(synthesisRes.value, currentLiveSynthesis)");
+    expect(participateJs).toContain("isOlderReadySynthesis(resolved, currentLiveSynthesis)");
+
+    expect(reportJs).toMatch(/function schedulePendingPoll\(\)[\s\S]*?\/synthesis\?lang=\$\{encodeURIComponent\(lang\)\}`[\s\S]*?cache:\s*"no-store"/);
+    expect(reportJs).toMatch(/function loadStatementTexts\(fetchOptions = \{\}\)[\s\S]*?\{\s*cache:\s*"no-store",\s*\.\.\.fetchOptions\s*\}/);
+    expect(reportJs).toMatch(/function refresh\(options = \{\}\)[\s\S]*?:\s*\{\s*cache:\s*"no-store"\s*\};/);
+    expect(reportJs).toContain("function isOlderReadySynthesis(");
+    expect(reportJs).toContain("isOlderReadySynthesis(res, currentSynthesis)");
+    expect(reportJs).toContain("isOlderReadySynthesis(synthesisRes.value, currentSynthesis)");
+
+    // 不可變翻譯鍵（/translate?sid= 與 /synthesis/translate?lang=...&rev=...）維持瀏覽器可快取
+    expect(reportJs).toMatch(/\/translate\?sid=\$\{item\.sid\}&lang=\$\{encodeURIComponent\(lang\)\}`,\s*\{\s*retries:\s*1\s*\}/);
+    expect(reportJs).toMatch(/\/synthesis\/translate\?lang=\$\{encodeURIComponent\(lang\)\}&rev=\$\{encodeURIComponent\(baseSynthesis\.generatedAt\)\}`,\s*\{\s*retries:\s*1\s*\}/);
+    expect(participateJs).toMatch(/\/translate\?sid=\$\{stmt\.sid\}&lang=\$\{encodeURIComponent\(lang\)\}`,\s*\{\s*retries:\s*1,\s*\}/);
+    expect(participateJs).toMatch(/\/synthesis\/translate\?lang=\$\{encodeURIComponent\(lang\)\}&rev=\$\{encodeURIComponent\(synthesis\.generatedAt\)\}`,\s*\{\s*retries:\s*1\s*\}/);
 
     // 罕見共識卡片癒合舊快取之 50 字截斷標題（deterministic 或前綴截斷改顯示完整陳述）
     const opinionMapJs = read("public/js/opinion-map.js");
