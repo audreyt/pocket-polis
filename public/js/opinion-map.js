@@ -393,7 +393,7 @@ export function createOpinionMapController(options) {
       },
       [
         el("span", { class: "pill-spark", text: "✦" }),
-        tf("m.uncommonGround", "Uncommon ground · 非尋常共識", "Uncommon ground"),
+        tf("m.uncommonGround", "Uncommon ground · 罕見共識", "Uncommon ground"),
       ],
     );
     uncommonBtn.addEventListener("click", () => selectGroup(null));
@@ -428,7 +428,7 @@ export function createOpinionMapController(options) {
     const header = el("div", { class: "map-inspector-header" }, [
       el("div", {}, [
         el("h3", {
-          text: `✦ ${tf("m.uncommonGround", "Uncommon ground · 非尋常共識", "Uncommon ground")}`,
+          text: `✦ ${tf("m.uncommonGround", "Uncommon ground · 罕見共識", "Uncommon ground")}`,
         }),
         el("p", {
           class: "muted map-inspector-sub",
@@ -515,7 +515,7 @@ export function createOpinionMapController(options) {
     const backBtn = el("button", {
       type: "button",
       class: "pill-toggle",
-      text: tf("m.backToUncommon", "回到跨群共識", "Show uncommon ground"),
+      text: tf("m.backToUncommon", "回到罕見共識", "Show uncommon ground"),
     });
     backBtn.addEventListener("click", () => selectGroup(null));
 

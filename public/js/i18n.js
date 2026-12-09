@@ -219,15 +219,15 @@ export const STRINGS = {
   "m.liveTitle": ["即時意見地圖", "Live opinion map"],
   "m.fullReport": ["完整報告", "Full report"],
   "m.interactHint": [
-    "點選群組查看該群摘要；點選群外空白處查看跨群共識（Uncommon ground）。",
+    "點選群組查看該群摘要；點選群外空白處查看罕見共識（Uncommon ground）。",
     "Click any cluster to see its group summary; click outside to see uncommon ground.",
   ],
-  "m.uncommonGround": ["Uncommon ground · 非尋常共識", "Uncommon ground"],
+  "m.uncommonGround": ["Uncommon ground · 罕見共識", "Uncommon ground"],
   "m.uncommonHint": [
     "不同立場群組之間依然共同認同的原則與意見。",
     "Principles and statements shared across otherwise divided groups.",
   ],
-  "m.backToUncommon": ["回到跨群共識", "Show uncommon ground"],
+  "m.backToUncommon": ["回到罕見共識", "Show uncommon ground"],
   "m.yourGroup": ["你的群組", "Your group"],
   "m.voteToAppear": [
     "投下第一票後，地圖會即時顯示「你」所在的位置。",
