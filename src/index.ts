@@ -384,7 +384,9 @@ export type WorkerQueueMessage =
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    return handleFetchWithCache(request, env, ctx);
+    const response = await handleFetchWithCache(request, env, ctx);
+    // Applied after cache reads and cache.put, so cached public bodies never carry a per-origin grant.
+    return withPublicReadCors(request, response);
   },
 
   async queue(
@@ -1092,6 +1094,34 @@ async function rewritePageMeta(response: Response, env: Env, url: URL): Promise<
     }
   }
   return rewriter.transform(response);
+}
+
+const AUDREYT_DECK_ORIGIN = "https://audreyt.org";
+const AUDREYT_PUBLIC_READ_PATH = /^\/api\/conversations\/[a-z0-9]{10}(?:\/(?:results|statements-public|synthesis(?:\/translate)?))?$/;
+
+/** Read-only, anonymous public report data for the audreyt.org presentation deck. */
+function withPublicReadCors(request: Request, response: Response): Response {
+  const url = new URL(request.url);
+  const isAnonymousPublicRead =
+    request.method === "GET" &&
+    request.headers.get("Origin") === AUDREYT_DECK_ORIGIN &&
+    AUDREYT_PUBLIC_READ_PATH.test(url.pathname) &&
+    !url.searchParams.has("pid") &&
+    !request.headers.has("Authorization") &&
+    !request.headers.has("X-Participant-Id") &&
+    !request.headers.has("Cookie");
+  if (!isAnonymousPublicRead) return response;
+
+  const headers = new Headers(response.headers);
+  headers.set("Access-Control-Allow-Origin", AUDREYT_DECK_ORIGIN);
+  headers.set("Access-Control-Allow-Methods", "GET");
+  const varyTokens = (headers.get("Vary") || "").split(",").map(token => token.trim().toLowerCase());
+  if (!varyTokens.includes("origin")) headers.append("Vary", "Origin");
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 function withSecurityHeaders(
@@ -3235,6 +3265,7 @@ export const _internal = {
   signAdmissionToken,
   verifyAdmissionTokenLocal,
   withSecurityHeaders,
+  withPublicReadCors,
   publicCacheKeyUrl,
   buildMcpAccess,
   createModerationBudget,

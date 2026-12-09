@@ -1378,6 +1378,65 @@ describe("Edge HTTP Security Hardening", () => {
     });
   });
 
+  describe("audreyt.org public report CORS", () => {
+    it("allows anonymous deck reads without opening personalized, write, or other-origin responses", () => {
+      for (const suffix of ["", "/results", "/statements-public?lang=en", "/synthesis?lang=en", "/synthesis/translate?lang=en&rev=123"]) {
+        const request = new Request(`https://polis.tw/api/conversations/${VALID_CID}${suffix}`, {
+          headers: { Origin: "https://audreyt.org" },
+        });
+        const response = _internal.withPublicReadCors(request, new Response("{}"));
+        expect(response.headers.get("Access-Control-Allow-Origin")).toBe("https://audreyt.org");
+        expect(response.headers.get("Access-Control-Allow-Methods")).toBe("GET");
+        expect(response.headers.get("Vary")).toContain("Origin");
+      }
+
+      const existingVary = _internal.withPublicReadCors(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, { headers: { Origin: "https://audreyt.org" } }),
+        new Response("{}", { headers: { Vary: "Accept-Encoding, origin" } }),
+      );
+      expect(existingVary.headers.get("Vary")?.toLowerCase().split(",").map(token => token.trim())).toEqual(["accept-encoding", "origin"]);
+
+      const deniedRequests = [
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, {
+          headers: { Origin: "https://evil.example" },
+        }),
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results?pid=${VALID_PID}`, {
+          headers: { Origin: "https://audreyt.org" },
+        }),
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, {
+          headers: { Origin: "https://audreyt.org", Authorization: "Bearer private" },
+        }),
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, {
+          headers: { Origin: "https://audreyt.org", "X-Participant-Id": VALID_PID },
+        }),
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, {
+          headers: { Origin: "https://audreyt.org", Cookie: "session=private" },
+        }),
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, {
+          method: "POST",
+          headers: { Origin: "https://audreyt.org" },
+        }),
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, {
+          method: "OPTIONS",
+          headers: { Origin: "https://audreyt.org" },
+        }),
+        new Request("https://polis.tw/api/conversations/not-valid/results", {
+          headers: { Origin: "https://audreyt.org" },
+        }),
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results/extra`, {
+          headers: { Origin: "https://audreyt.org" },
+        }),
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/votes`, {
+          headers: { Origin: "https://audreyt.org" },
+        }),
+      ];
+      for (const request of deniedRequests) {
+        const response = _internal.withPublicReadCors(request, new Response("{}"));
+        expect(response.headers.get("Access-Control-Allow-Origin")).toBeNull();
+      }
+    });
+  });
+
   // ---- 13. M-41 + M-49: Per-route CSP framing, Turnstile CSP, localized /c/* & /r/* cache keys ----
   describe("M-41 + M-49: Per-route CSP frame-ancestors, X-Frame-Options, Turnstile CSP, and localized page cache keys", () => {
     it("allows Delib framing only on /c/* and /r/* and enforces 'none' + DENY on /a/*, /, /en, /explore, /guide", async () => {
