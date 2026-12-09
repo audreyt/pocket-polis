@@ -1050,7 +1050,10 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
           bridgingQuestion: `${prefix} ${tn.bridgingQuestion}`,
         })),
       };
-      if (model === DEFAULT_TRANSLATION_MODEL) return { output_text: JSON.stringify(translated) };
+      if (model === DEFAULT_TRANSLATION_MODEL) {
+        expect(inputs.reasoning).toEqual({ effort: "max" });
+        return { output_text: JSON.stringify(translated) };
+      }
       if (model === HYDROGEN_TRANSLATION_MODEL) {
         return { candidates: [{ content: { parts: [{ text: JSON.stringify(translated) }] } }] };
       }

@@ -86,7 +86,7 @@
         "TRANSLATION_REASONING_EFFORT": "max",
         "SENSEMAKING_MODEL": "meta/muse-ember-1.1",
         "SENSEMAKING_FALLBACK_MODEL": "google/gemini-4-hydrogen",
-        "SENSEMAKING_REASONING_EFFORT": "low"
+        "SENSEMAKING_REASONING_EFFORT": "max"
       },
       "durable_objects": {
         "bindings": [

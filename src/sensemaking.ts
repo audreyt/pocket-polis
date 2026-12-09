@@ -23,7 +23,7 @@ export const SENSEMAKING_MODEL = "@cf/google/gemma-4-26b-a4b-it" as const;
 export const SENSEMAKING_PRIMARY_MODEL = "meta/muse-ember-1.1" as const;
 export const SENSEMAKING_BACKUP_MODEL = "google/gemini-4-hydrogen" as const;
 export const SENSEMAKING_INKLING_MODEL = "@cf/thinkingmachines/inkling-2-small" as const;
-export const SENSEMAKING_TIER_TIMEOUT_MS = 45_000;
+export const SENSEMAKING_TIER_TIMEOUT_MS = 90_000;
 export const DETERMINISTIC_MODEL = "deterministic" as const;
 export interface StatementItem {
   sid: number;
@@ -1849,7 +1849,7 @@ function buildGatewaySensemakingPayload(
         { role: "user", content: userPrompt },
       ],
       reasoning: { effort },
-      max_output_tokens: Math.max(maxTokens * 2, 4096),
+      max_output_tokens: Math.max(maxTokens * 4, 16384),
     };
   }
   if (model.startsWith("google/gemini-")) {
@@ -1930,7 +1930,7 @@ async function runAiModel(
   const gatewayId = aiCtx.gatewayId;
   const primaryModel = aiCtx.primaryModel || SENSEMAKING_PRIMARY_MODEL;
   const backupModel = aiCtx.backupModel || SENSEMAKING_BACKUP_MODEL;
-  const effort = aiCtx.reasoningEffort || "low";
+  const effort = aiCtx.reasoningEffort || "max";
 
   const tiers: Array<{
     model: string;

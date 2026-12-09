@@ -1293,6 +1293,7 @@ describe("4-tier Sensemaking Cascade (Muse Ember 1.1 Max -> Gemini 4 Hydrogen ->
     const aiEmber = vi.fn(async (model: string, payload: Record<string, unknown>, opts?: { gateway?: { id: string } }) => {
       expect(model).toBe(SENSEMAKING_PRIMARY_MODEL);
       expect(opts?.gateway?.id).toBe("default");
+      expect(payload.reasoning).toEqual({ effort: "max" });
       const jsonText = phaseJsonResponse(promptFromPayload(payload));
       return {
         output: [
