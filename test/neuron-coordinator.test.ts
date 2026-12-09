@@ -3,8 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { GENERATION_NEURON_CEILING } from "../src/ai-budget";
 import {
   NeuronCoordinator,
+  normalizeScopeMetaKey,
   parseDailyNeuronState,
   tryReserveDailyNeurons,
+  tryReserveScopedDailyNeurons,
   utcDayKey,
 } from "../src/neuron-coordinator";
 
@@ -196,6 +198,78 @@ describe("NeuronCoordinator.reserve", () => {
     );
     expect(await coord.reserve(10000)).toBe(true);
     expect(await coord.reserve(5000)).toBe(true);
+    expect(await coord.reserve(1)).toBe(false);
+  });
+
+  it("M-12: atomically enforces global + per-conversation daily cap (both succeed or neither commits)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(noon);
+    const sql = new MockSqlStorage();
+    const coord = new NeuronCoordinator(
+      { storage: { sql, transactionSync: <T>(fn: () => T): T => fn() } },
+      { DAILY_NEURON_CEILING: "1000" } as Env,
+    );
+
+    // Poll A has a 500-neuron per-poll cap under the 1000-neuron global cap.
+    expect(await coord.reserve(400, "conv:pollA", 500)).toBe(true);
+    // Exceeding Poll A's cap by 100 must fail WITHOUT charging global "day" (remains 400).
+    expect(await coord.reserve(200, "conv:pollA", 500)).toBe(false);
+    expect(await coord.reserve(100, "conv:pollA", 500)).toBe(true);
+    expect(await coord.reserve(1, "conv:pollA", 500)).toBe(false);
+
+    // Poll B can still spend the remaining 500 global neurons (proves denied Poll A reserve did not leak global quota).
+    expect(await coord.reserve(400, "conv:pollB", 500)).toBe(true);
+    // Global now has 100 left; asking for 200 on Poll B fails WITHOUT charging Poll B's scope counter.
+    expect(await coord.reserve(200, "conv:pollB", 500)).toBe(false);
+    expect(await coord.reserve(100, "conv:pollB", 500)).toBe(true);
+    expect(await coord.reserve(1, "conv:pollB", 500)).toBe(false);
+
+    // UTC rollover resets both global and per-poll ledgers.
+    vi.setSystemTime(noon + 24 * 60 * 60 * 1000);
+    expect(await coord.reserve(500, "conv:pollA", 500)).toBe(true);
+    expect(await coord.reserve(500, "conv:pollB", 500)).toBe(true);
+    expect(await coord.reserve(1, "conv:pollC", 500)).toBe(false);
+  });
+
+  it("M-12: scoped reserve fails closed on malformed state, bad scope keys, bad ceilings, and avoids 'day' collision", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(noon);
+
+    // Pure helper atomicity & malformed checks
+    expect(tryReserveScopedDailyNeurons(null, "{bad", 10, noon, 1000, 500).ok).toBe(false);
+    expect(tryReserveScopedDailyNeurons("{bad", null, 10, noon, 1000, 500).ok).toBe(false);
+    expect(tryReserveScopedDailyNeurons(null, null, 10, noon, 1000, 0).ok).toBe(false);
+    expect(tryReserveScopedDailyNeurons(null, null, 10, noon, 1000, 1e20).ok).toBe(false);
+    expect(normalizeScopeMetaKey("day")).toBe("scope:day");
+    expect(normalizeScopeMetaKey("")).toBeNull();
+    expect(normalizeScopeMetaKey("bad key")).toBeNull();
+
+    // Corrupted scope key fails closed for that poll WITHOUT mutating global or breaking another poll
+    const sql = new MockSqlStorage();
+    sql.exec("INSERT INTO meta (key, value) VALUES (?, ?)", "scope:conv:broken", "{corrupt");
+    const coord = new NeuronCoordinator(
+      { storage: { sql, transactionSync: <T>(fn: () => T): T => fn() } },
+      { DAILY_NEURON_CEILING: "1000", PER_POLL_DAILY_NEURON_CEILING: "300" } as any,
+    );
+
+    expect(await coord.reserve(100, "conv:broken", 500)).toBe(false);
+    // Invalid scope keys and missing scopeKey with scopeCeiling fail closed
+    expect(await coord.reserve(10, "", 500)).toBe(false);
+    expect(await coord.reserve(10, "has spaces", 500)).toBe(false);
+    expect(await coord.reserve(10, "conv:ok", 0)).toBe(false);
+    expect(await coord.reserve(10, "conv:ok", Number.NaN)).toBe(false);
+    expect(await coord.reserve(10, undefined, 500)).toBe(false);
+
+    // Unrelated poll uses PER_POLL_DAILY_NEURON_CEILING env default (300) when scopeCeiling omitted
+    expect(await coord.reserve(300, "conv:healthy")).toBe(true);
+    expect(await coord.reserve(1, "conv:healthy")).toBe(false);
+
+    // Scope key literally named "day" never collides with global "day"
+    expect(await coord.reserve(300, "day")).toBe(true);
+    expect(await coord.reserve(1, "day")).toBe(false);
+
+    // Global spent exactly 600 (300 + 300), leaving 400
+    expect(await coord.reserve(400)).toBe(true);
     expect(await coord.reserve(1)).toBe(false);
   });
 });

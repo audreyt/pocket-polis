@@ -6,6 +6,7 @@ import {
   CATEGORIZE_BATCH_SIZE,
   CATEGORIZE_MAX_OUTPUT_TOKENS,
   CHAT_TEMPLATE_OVERHEAD_TOKENS,
+  DEFAULT_PER_POLL_DAILY_NEURON_CEILING,
   DEFAULT_VOTE_SHARD_COUNT,
   DISCOVER_MAX_OUTPUT_TOKENS,
   DISCOVERY_PROMPT_MAX_BYTES,
@@ -14,21 +15,26 @@ import {
   GENERATION_NEURON_CEILING,
   inputTokenUpperBound,
   MAX_CONSENSUS_PROMPT_STATEMENTS,
+  MAX_DAILY_NEURON_CEILING,
   MAX_TENSION_PROMPT_STATEMENTS,
   NEURONS_PER_M_INPUT,
   NEURONS_PER_M_OUTPUT,
   NeuronLedger,
   neuronsForCall,
+  neuronsForModelPrompts,
+  neuronsForModerationPayload,
   neuronsForPrompts,
   QUEUE_MAX_RETRIES,
   QUEUE_OPS_UPPER_BOUND_ONE_REVISION,
   resolveDailyNeuronCeiling,
+  resolvePerPollDailyNeuronCeiling,
   resolveSynthesisCooldownMs,
   resolveVoteShardCount,
   shardIndexForPid,
   SYNTHESIS_MAX_OUTPUT_TOKENS,
   SYNTHESIS_PROMPT_MAX_BYTES,
   synthesisPhaseHoldNeurons,
+  toWellFormedUtf16,
   truncateUtf8,
   utf8ByteLength,
   voteShardName,
@@ -433,5 +439,76 @@ describe("configurable scaling & budget env resolvers", () => {
     expect(fnv1a("test-pid")).toBe(fnv1a("test-pid"));
     expect(shardIndexForPid("test-pid", 16)).toBe(shardIndexForPid("test-pid", 16));
     expect(voteShardName("conv123456", 3)).toBe("shard:conv123456:3");
+  });
+
+  it("M-63: resolveDailyNeuronCeiling rejects 1e20, floats/fractions like 0.5, non-safe integers, and out-of-range values", () => {
+    for (const bad of [
+      undefined,
+      "",
+      "   ",
+      "0",
+      "-1",
+      "-10",
+      "0.5",
+      "0.999",
+      "9000.5",
+      "9000.0",
+      "1e20",
+      "1e5",
+      "9007199254740993",
+      String(MAX_DAILY_NEURON_CEILING + 1),
+      "Infinity",
+      "-Infinity",
+      "NaN",
+      "0x100",
+      "+1000",
+      "10_000",
+      "invalid",
+    ]) {
+      expect(resolveDailyNeuronCeiling(bad)).toBe(GENERATION_NEURON_CEILING);
+    }
+
+    expect(resolveDailyNeuronCeiling("1")).toBe(1);
+    expect(resolveDailyNeuronCeiling(" 250000 ")).toBe(250_000);
+    expect(resolveDailyNeuronCeiling(String(MAX_DAILY_NEURON_CEILING))).toBe(MAX_DAILY_NEURON_CEILING);
+  });
+
+  it("M-12: resolvePerPollDailyNeuronCeiling enforces bounded positive ints and clamps to globalCeiling", () => {
+    expect(resolvePerPollDailyNeuronCeiling(undefined)).toBe(DEFAULT_PER_POLL_DAILY_NEURON_CEILING);
+    expect(resolvePerPollDailyNeuronCeiling(undefined, 250_000)).toBe(
+      DEFAULT_PER_POLL_DAILY_NEURON_CEILING,
+    );
+    expect(resolvePerPollDailyNeuronCeiling(undefined, 9_000)).toBe(9_000);
+    expect(resolvePerPollDailyNeuronCeiling("5000", 250_000)).toBe(5_000);
+    expect(resolvePerPollDailyNeuronCeiling("500000", 250_000)).toBe(250_000);
+    expect(resolvePerPollDailyNeuronCeiling("0.5", 250_000)).toBe(
+      DEFAULT_PER_POLL_DAILY_NEURON_CEILING,
+    );
+    expect(resolvePerPollDailyNeuronCeiling("1e20", 250_000)).toBe(
+      DEFAULT_PER_POLL_DAILY_NEURON_CEILING,
+    );
+    expect(resolvePerPollDailyNeuronCeiling("0", 9_000)).toBe(9_000);
+    expect(resolvePerPollDailyNeuronCeiling("-100", 9_000)).toBe(9_000);
+  });
+
+  it("model-tier neuron pricing differentiates Gemma, Inkling, Muse, Hydrogen, and meters moderation by UTF-8 bytes", () => {
+    const sys = "System prompt";
+    const user = "User prompt";
+    const gemma = neuronsForModelPrompts("@cf/google/gemma-4-26b-a4b-it", sys, user, 1024);
+    const inkling = neuronsForModelPrompts("@cf/thinkingmachines/inkling-2-small", sys, user, 1024);
+    const muse = neuronsForModelPrompts("meta/muse-ember-1.1", sys, user, 4096);
+    const hydrogen = neuronsForModelPrompts("google/gemini-4-hydrogen", sys, user, 4096);
+    expect(gemma).toBe(neuronsForPrompts(sys, user, 1024));
+    expect(inkling).toBeGreaterThan(gemma * 3);
+    expect(muse).toBeGreaterThan(gemma);
+    expect(hydrogen).toBeGreaterThan(muse);
+
+    const asciiMod = neuronsForModerationPayload("google/gemini-decision-1", ["a".repeat(100)]);
+    const cjkMod = neuronsForModerationPayload("google/gemini-decision-1", ["測".repeat(100)]);
+    expect(asciiMod).toBeGreaterThan(1);
+    expect(cjkMod).toBeGreaterThan(asciiMod);
+
+    expect(toWellFormedUtf16("valid 🤖 text")).toBe("valid 🤖 text");
+    expect(toWellFormedUtf16("lone \uD800 surrogate")).toBe("lone \uFFFD surrogate");
   });
 });
