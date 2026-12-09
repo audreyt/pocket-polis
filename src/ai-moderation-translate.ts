@@ -1539,6 +1539,7 @@ export async function translateSynthesisPayload(
     targetLang: CanonicalLocale;
     topic?: string;
     conversationId?: string;
+    shouldContinue?: () => boolean;
   },
 ): Promise<{ synthesis: SensemakingSynthesis; source: TranslationProviderSource } | null> {
   if (!env.AI) return null;
@@ -1608,6 +1609,7 @@ export async function translateSynthesisPayload(
   }
 
   for (const model of gatewayModels) {
+    if (input.shouldContinue && !input.shouldContinue()) return null;
     const { payload, maxOutputTokens } = buildGatewaySynthesisTranslationPayload(
       model,
       systemPrompt,
@@ -1689,6 +1691,7 @@ export async function translateSynthesisPayload(
   ];
 
   for (const tier of workersTiers) {
+    if (input.shouldContinue && !input.shouldContinue()) return null;
     const granted = await reserveTranslationAttempt(
       env,
       tier.model,

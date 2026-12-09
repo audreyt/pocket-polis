@@ -20,6 +20,7 @@ const votesStorageKey = convId ? `polis-serverless:votes:${convId}` : null;
 const queueStorageKey = convId ? `polis-serverless:pending-votes:${convId}` : null;
 const admissionStorageKey = convId && pid ? `polis-serverless:admission:${convId}:${pid}` : null;
 const TURNSTILE_SCRIPT_SRC = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+const TURNSTILE_LOAD_TIMEOUT_MS = 15_000;
 const ADMISSION_EXPIRY_MARGIN_MS = 60_000;
 
 const titleNode = document.getElementById("conv-title");
@@ -170,36 +171,95 @@ function loadTurnstileScript() {
   }
   if (turnstileScriptPromise) return turnstileScriptPromise;
   turnstileScriptPromise = new Promise((resolve, reject) => {
+    let done = false;
+    let pollTimer = null;
+    let loadTimer = null;
+    let scriptEl = null;
+
+    const cleanup = () => {
+      if (pollTimer !== null) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+      if (loadTimer !== null) {
+        clearTimeout(loadTimer);
+        loadTimer = null;
+      }
+    };
+
+    const succeed = (apiObj) => {
+      if (done) return;
+      done = true;
+      cleanup();
+      resolve(apiObj);
+    };
+
+    const failLoad = (code, removeScript = false) => {
+      if (done) return;
+      done = true;
+      cleanup();
+      if (removeScript && scriptEl) {
+        try {
+          scriptEl.remove();
+        } catch {
+          /* ignore */
+        }
+      }
+      turnstileScriptPromise = null;
+      reject(new Error(code));
+    };
+
     const waitForGlobal = () => {
+      if (done) return;
       const deadline = Date.now() + 3000;
       const poll = () => {
+        if (done) return;
         if (window.turnstile && typeof window.turnstile.render === "function") {
-          resolve(window.turnstile);
+          succeed(window.turnstile);
         } else if (Date.now() >= deadline) {
-          turnstileScriptPromise = null;
-          reject(new Error("turnstile_unavailable"));
+          failLoad("turnstile_unavailable", true);
         } else {
-          setTimeout(poll, 50);
+          pollTimer = setTimeout(poll, 50);
         }
       };
       poll();
     };
+
     const existing = document.querySelector(`script[src="${TURNSTILE_SCRIPT_SRC}"]`);
     if (existing) {
-      waitForGlobal();
-      return;
+      if (existing.dataset?.turnstileState === "loaded") {
+        scriptEl = existing;
+        waitForGlobal();
+        return;
+      }
+      // Remove stale/failed script tags so subsequent retries can cleanly re-fetch Turnstile.
+      try {
+        existing.remove();
+      } catch {
+        /* ignore */
+      }
     }
-    const script = el("script", { src: TURNSTILE_SCRIPT_SRC, async: "", defer: "" });
-    script.addEventListener("load", waitForGlobal, { once: true });
-    script.addEventListener(
-      "error",
+
+    scriptEl = el("script", { src: TURNSTILE_SCRIPT_SRC, async: "", defer: "" });
+    loadTimer = setTimeout(() => {
+      failLoad("turnstile_load_timeout", true);
+    }, TURNSTILE_LOAD_TIMEOUT_MS);
+    scriptEl.addEventListener(
+      "load",
       () => {
-        turnstileScriptPromise = null;
-        reject(new Error("turnstile_load_failed"));
+        if (scriptEl.dataset) scriptEl.dataset.turnstileState = "loaded";
+        waitForGlobal();
       },
       { once: true },
     );
-    document.head.append(script);
+    scriptEl.addEventListener(
+      "error",
+      () => {
+        failLoad("turnstile_load_failed", true);
+      },
+      { once: true },
+    );
+    document.head.append(scriptEl);
   });
   return turnstileScriptPromise;
 }
@@ -208,12 +268,22 @@ async function obtainTurnstileToken(siteKey) {
   if (!admissionSection || !turnstileContainer) {
     throw new Error("turnstile_container_missing");
   }
+  let turnstile;
+  try {
+    turnstile = await loadTurnstileScript();
+  } catch (err) {
+    if (pendingQueue.length > 0 && admissionMessage) {
+      admissionMessage.textContent = t("p.verifyFailed");
+      admissionMessage.classList.add("error");
+      show(admissionSection, true);
+    }
+    throw err;
+  }
   if (admissionMessage) {
     admissionMessage.textContent = t("p.verifyPrompt");
     admissionMessage.classList.remove("error");
   }
   show(admissionSection, true);
-  const turnstile = await loadTurnstileScript();
   if (turnstileWidgetId !== null) {
     try {
       turnstile.remove(turnstileWidgetId);
@@ -225,37 +295,67 @@ async function obtainTurnstileToken(siteKey) {
   turnstileContainer.replaceChildren();
   return new Promise((resolve, reject) => {
     let settled = false;
-    turnstileWidgetId = turnstile.render(turnstileContainer, {
-      sitekey: siteKey,
-      theme: "auto",
-      callback: (tsToken) => {
-        if (settled) return;
-        settled = true;
-        show(admissionSection, false);
-        resolve(tsToken);
-      },
-      "error-callback": () => {
-        if (settled) return;
-        settled = true;
-        if (admissionMessage) {
-          admissionMessage.textContent = t("p.verifyFailed");
-          admissionMessage.classList.add("error");
-        }
-        reject(new Error("turnstile_failed"));
-      },
-      "expired-callback": () => {
-        if (settled) return;
-        if (admissionMessage) {
-          admissionMessage.textContent = t("p.verifyExpired");
-          admissionMessage.classList.remove("error");
-        }
-        try {
-          if (turnstileWidgetId !== null) turnstile.reset(turnstileWidgetId);
-        } catch {
-          /* ignore */
-        }
-      },
-    });
+    let localWidgetId = null;
+
+    const failWidget = (code, msgKey = "p.verifyFailed") => {
+      if (settled) return;
+      settled = true;
+      if (admissionMessage) {
+        admissionMessage.textContent = t(msgKey);
+        admissionMessage.classList.add("error");
+      }
+      reject(new Error(code));
+    };
+
+    const resetOrFail = (code) => {
+      if (settled) return;
+      if (admissionMessage) {
+        admissionMessage.textContent = t("p.verifyExpired");
+        admissionMessage.classList.remove("error");
+      }
+      const idToReset = turnstileWidgetId ?? localWidgetId;
+      if (idToReset === null || typeof turnstile.reset !== "function") {
+        failWidget(code, "p.verifyExpired");
+        return;
+      }
+      try {
+        turnstile.reset(idToReset);
+      } catch {
+        failWidget(code, "p.verifyExpired");
+      }
+    };
+
+    try {
+      localWidgetId = turnstile.render(turnstileContainer, {
+        sitekey: siteKey,
+        theme: "auto",
+        callback: (tsToken) => {
+          if (settled) return;
+          settled = true;
+          show(admissionSection, false);
+          resolve(tsToken);
+        },
+        "error-callback": () => {
+          failWidget("turnstile_failed", "p.verifyFailed");
+        },
+        "expired-callback": () => {
+          resetOrFail("turnstile_expired");
+        },
+        "timeout-callback": () => {
+          resetOrFail("turnstile_timeout");
+        },
+        "unsupported-callback": () => {
+          failWidget("turnstile_unsupported", "p.verifyFailed");
+        },
+      });
+      turnstileWidgetId = localWidgetId ?? null;
+      if (turnstileWidgetId === null && !settled) {
+        failWidget("turnstile_render_failed", "p.verifyFailed");
+      }
+    } catch {
+      turnstileWidgetId = null;
+      failWidget("turnstile_render_failed", "p.verifyFailed");
+    }
   });
 }
 

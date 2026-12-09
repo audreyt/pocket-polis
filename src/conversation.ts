@@ -2808,7 +2808,9 @@ export class Conversation extends DurableObject<Env> {
         this.setMeta("synthesis_pending", "");
         this.setMeta("synthesis_failure", "");
         this.sql().exec(`DELETE FROM synthesis_translations`);
-        await this.enqueueSynthesisTranslationPrewarm(convId, response);
+        if (response.model !== "deterministic") {
+          await this.enqueueSynthesisTranslationPrewarm(convId, response);
+        }
         return { ok: true };
       }
 
@@ -3376,17 +3378,21 @@ export class Conversation extends DurableObject<Env> {
 
     if (!this.env?.AI) return fallbackResult;
 
+    const isStillCurrent = (): boolean => {
+      const cur = this.readReadySynthesis();
+      return Boolean(cur && isSynthesisPrivacyCurrent(cur) && cur.generatedAt === synthesis.generatedAt);
+    };
     const synthTranslateInput = {
       synthesis,
       targetLang,
       topic,
       conversationId,
+      shouldContinue: isStillCurrent,
     };
     const translated = await translateSynthesisPayload(this.env, synthTranslateInput);
 
     // C-F5: Revalidate live synthesis generatedAt AFTER await before writing to SQLite.
-    const latestReady = this.readReadySynthesis();
-    if (!latestReady || !isSynthesisPrivacyCurrent(latestReady) || latestReady.generatedAt !== synthesis.generatedAt) {
+    if (!isStillCurrent()) {
       return fallbackResult;
     }
     if (!translated) return fallbackResult;

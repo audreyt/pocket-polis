@@ -172,10 +172,11 @@ describe("Edge HTTP Security Hardening", () => {
       };
       const env = {
         CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) },
+        TURNSTILE_SITE_KEY: "0x4AAAAAAGnsb4ftY8ZqZmb5",
         TURNSTILE_SECRET_KEY: "ts-secret-key",
       } as any;
 
-      // Missing turnstileToken -> 403 fail-closed
+      // Missing turnstileToken -> 403 fail-closed (and echoes turnstileSiteKey for client fallback)
       const missingRes = await worker.fetch(
         new Request(`https://polis.tw/api/conversations/${VALID_CID}/admit`, {
           method: "POST",
@@ -186,7 +187,9 @@ describe("Edge HTTP Security Hardening", () => {
         makeExecCtx(),
       );
       expect(missingRes.status).toBe(403);
-      expect(((await missingRes.json()) as any).code).toBe("turnstile_required");
+      const missingBody = (await missingRes.json()) as any;
+      expect(missingBody.code).toBe("turnstile_required");
+      expect(missingBody.turnstileSiteKey).toBe("0x4AAAAAAGnsb4ftY8ZqZmb5");
       expect(issueAdmissionToken).not.toHaveBeenCalled();
 
       // Failed Turnstile siteverify -> 403 fail-closed
@@ -1252,6 +1255,83 @@ describe("Edge HTTP Security Hardening", () => {
         makeExecCtx(),
       );
       expect(delibAdmin.status).toBe(403);
+    });
+
+    it("allows POST /admit, /votes, and /statements from mobile in-app browsers with external newsletter Referer when Origin is same-origin", async () => {
+      const expSec = Math.floor(Date.now() / 1000) + 3600;
+      const admissionToken = await _internal.signAdmissionToken(
+        VALID_CID,
+        VALID_PID,
+        expSec,
+        "conv-secret-1",
+        "",
+      );
+      const stub = {
+        getHotMetadata: vi.fn().mockResolvedValue(makeBaseHotMeta({ admissionSecret: "conv-secret-1" })),
+        issueAdmissionToken: vi.fn().mockResolvedValue({
+          ok: true,
+          pid: VALID_PID,
+          admissionToken,
+          expiresAt: expSec * 1000,
+        }),
+        castVote: vi.fn().mockResolvedValue({ ok: true }),
+        precheckStatementSubmission: vi.fn().mockResolvedValue({
+          ok: true,
+          aiModeration: "off",
+          topic: "T",
+          description: "",
+          originalLang: "en",
+          approvedTexts: [],
+        }),
+        submitStatement: vi.fn().mockResolvedValue({ ok: true, status: "pending", sid: 2 }),
+      };
+      const env = { CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) } } as any;
+
+      for (const referer of [
+        "https://example.substack.com/p/webinar-invite",
+        "https://mail.google.com/",
+        "https://l.instagram.com/",
+      ]) {
+        const commonHeaders = {
+          "Content-Type": "application/json",
+          Origin: "https://polis.tw",
+          "Sec-Fetch-Site": "same-origin",
+          Referer: referer,
+        };
+
+        const admitRes = await worker.fetch(
+          new Request(`https://polis.tw/api/conversations/${VALID_CID}/admit`, {
+            method: "POST",
+            headers: commonHeaders,
+            body: JSON.stringify({ pid: VALID_PID }),
+          }),
+          env,
+          makeExecCtx(),
+        );
+        expect(admitRes.status).toBe(200);
+
+        const voteRes = await worker.fetch(
+          new Request(`https://polis.tw/api/conversations/${VALID_CID}/votes`, {
+            method: "POST",
+            headers: { ...commonHeaders, "X-Polis-Admission": admissionToken },
+            body: JSON.stringify({ pid: VALID_PID, sid: 1, value: 1, skipNext: true }),
+          }),
+          env,
+          makeExecCtx(),
+        );
+        expect(voteRes.status).toBe(200);
+
+        const stmtRes = await worker.fetch(
+          new Request(`https://polis.tw/api/conversations/${VALID_CID}/statements`, {
+            method: "POST",
+            headers: commonHeaders,
+            body: JSON.stringify({ pid: VALID_PID, text: "From newsletter in-app browser" }),
+          }),
+          env,
+          makeExecCtx(),
+        );
+        expect(stmtRes.status).toBe(200);
+      }
     });
   });
 

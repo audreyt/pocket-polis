@@ -1511,6 +1511,95 @@ describe("Per-conversation AI claim and deployment coordinator", () => {
     expect(aiRun).not.toHaveBeenCalled();
   });
 
+  it("processSensemakingJob skips 29-locale prewarm when falling back to deterministic synthesis", async () => {
+    const { ctx } = convCtx();
+    const coord = makeCoordinator();
+    const sendBatch = vi.fn().mockResolvedValue(undefined);
+    const aiRun = vi.fn().mockRejectedValue(new Error("upstream AI outage"));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const conv = new Conversation(ctx, {
+      AI: { run: aiRun },
+      NEURON_COORDINATOR: { getByName: () => coord },
+      SENSEMAKING_QUEUE: { sendBatch },
+    } as any);
+    seedSynthesisReady(conv, ctx, 3000);
+
+    const res = await conv.processSensemakingJob(42, "job-1", 3000);
+    expect(res).toEqual({ ok: true });
+    expect(sendBatch).not.toHaveBeenCalled();
+
+    const storedRaw = ctx.storage.sql.exec("SELECT value FROM meta WHERE key = ?", "synthesis_data").one()?.value;
+    expect(storedRaw).toBeTruthy();
+    const stored = JSON.parse(storedRaw!);
+    expect(stored.status).toBe("ready");
+    expect(stored.model).toBe("deterministic");
+  });
+
+  it("translateSynthesis stops multi-tier fallback before reserving budget when a newer synthesis lands mid-flight", async () => {
+    const { ctx } = convCtx();
+    const reserveCalls: number[] = [];
+    const coord = {
+      reserve: vi.fn().mockImplementation(async (neurons: number) => {
+        reserveCalls.push(neurons);
+        return true;
+      }),
+    };
+    const makeSynth = (generatedAt: number) => ({
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      model: SENSEMAKING_MODEL,
+      generatedAt,
+      mathRevision: 42,
+      lang: "en",
+      overview: { summary: "Overview text", participantContext: "Context", citedStatementIds: [1] },
+      themes: [],
+      commonGround: { summary: "Common ground", keyPoints: [] },
+      groupPortraits: [],
+      tensions: [],
+      provenance: {
+        generatedAt,
+        mathRevision: 42,
+        participantCount: 10,
+        clusteredCount: 10,
+        statementCount: 5,
+        voteCount: 50,
+        groupCount: 2,
+      },
+    });
+    const aiRun = vi.fn().mockImplementation(async () => {
+      // Simulate a newer 2-minute synthesis landing while Tier 1 is in flight and failing
+      ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+        "synthesis_data",
+        JSON.stringify(makeSynth(6000)),
+      );
+      throw new Error("tier 1 timeout");
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const conv = new Conversation(ctx, {
+      AI: { run: aiRun },
+      NEURON_COORDINATOR: { getByName: () => coord },
+      TRANSLATION_MODEL: "meta/muse-ember-1.1",
+      TRANSLATION_FALLBACK_MODEL: "google/gemini-4-hydrogen",
+    } as any);
+    seedSynthesisReady(conv, ctx, 5000);
+    ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+      "synthesis_data",
+      JSON.stringify(makeSynth(5000)),
+    );
+
+    const res = await conv.translateSynthesis("es", 5500, 5000);
+    expect(res).toEqual({ ok: false, error: "synthesis not ready", status: 404 });
+    // Must stop immediately after Tier 1 failed: zero fallback-tier reserves or AI calls on stale rev 5000
+    expect(reserveCalls).toHaveLength(1);
+    expect(aiRun).toHaveBeenCalledTimes(1);
+  });
+
 });
 
 describe("Workers Cache 策略與標頭排除矩陣", () => {
@@ -1559,7 +1648,7 @@ describe("Workers Cache 策略與標頭排除矩陣", () => {
     // 2. /synthesis 帶有任意 query 參數 (例如 ?lang=en&ref=share) -> 快取 key 移除所有 query
     const synthReq = new Request("https://example.com/api/conversations/testconv01/synthesis?lang=en&ref=share");
     const synthRes = await worker.fetch(synthReq, envMock, ctx);
-    expect(synthRes.headers.get("Cache-Control")).toBe("public, max-age=0, s-maxage=300");
+    expect(synthRes.headers.get("Cache-Control")).toBe("public, max-age=0, s-maxage=30");
 
     const matchedReq = cacheMatchSpy.mock.calls[0][0] as Request;
     expect(matchedReq.url).toBe("https://example.com/api/conversations/testconv01/synthesis");
@@ -1800,7 +1889,7 @@ describe("Workers Cache 策略與標頭排除矩陣", () => {
       { path: "/api/conversations/testconv01/results", expected: "public, max-age=0, s-maxage=15" },
       {
         path: "/api/conversations/testconv01/synthesis",
-        expected: "public, max-age=0, s-maxage=300",
+        expected: "public, max-age=0, s-maxage=30",
         setup: () => {
           synthPayload = { status: "ready", isStale: false, generatedAt: 1000 };
         },

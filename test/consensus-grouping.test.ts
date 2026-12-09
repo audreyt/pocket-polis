@@ -191,4 +191,94 @@ describe("consensus grouping", () => {
     });
     expect(oppositeSignStatements.length).toBeGreaterThanOrEqual(8);
   });
+
+  it("preserves k >= 2 across n > 100, 500, and 2,000 participants even when a 2D k=2 outlier split fails the full-space variance guard", () => {
+    const statementIds = Array.from({ length: 24 }, (_, j) => j + 1);
+    const makeDataset = (nParticipants: number, seed: number, duplicateProfiles = false): VoteRow[] => {
+      const rng = mulberry32(seed);
+      const sampleVote = (pAgree: number, pDisagree: number): -1 | 0 | 1 => {
+        const r = rng();
+        if (r < pAgree) return 1;
+        if (r < pAgree + pDisagree) return -1;
+        return 0;
+      };
+      // 3 real camps + 1 smaller distinct fringe camp + 8 shared consensus statements
+      // At n=101..120, k=2 in 2D PCA can peel off the fringe tail (ratio < 0.10), while k=3..4 explains 18-30% variance.
+      const baseCount = duplicateProfiles ? 40 : nParticipants;
+      const profiles: Array<Array<-1 | 0 | 1>> = [];
+      for (let i = 0; i < baseCount; i++) {
+        const camp = i % 10 === 0 ? 3 : i % 3;
+        const row: Array<-1 | 0 | 1> = [];
+        for (const sid of statementIds) {
+          if (sid <= 6) {
+            row.push(
+              camp === 0
+                ? sampleVote(0.88, 0.06)
+                : camp === 1
+                  ? sampleVote(0.08, 0.86)
+                  : camp === 2
+                    ? sampleVote(0.45, 0.4)
+                    : sampleVote(0.15, 0.15),
+            );
+          } else if (sid <= 12) {
+            row.push(
+              camp === 2
+                ? sampleVote(0.88, 0.06)
+                : camp === 0
+                  ? sampleVote(0.2, 0.72)
+                  : camp === 1
+                    ? sampleVote(0.15, 0.75)
+                    : sampleVote(0.85, 0.08),
+            );
+          } else if (sid <= 16) {
+            row.push(camp === 3 ? sampleVote(0.05, 0.9) : sampleVote(0.75, 0.15));
+          } else {
+            // Shared consensus statements
+            row.push(sampleVote(0.82, 0.08));
+          }
+        }
+        profiles.push(row);
+      }
+
+      const votes: VoteRow[] = [];
+      for (let i = 0; i < nParticipants; i++) {
+        const prof = profiles[i % baseCount]!;
+        const pid = `webinar-${nParticipants}-${i}`;
+        for (let j = 0; j < statementIds.length; j++) {
+          votes.push({ pid, sid: statementIds[j]!, value: prof[j]! });
+        }
+      }
+      return votes;
+    };
+
+    for (const [n, duplicateProfiles] of [
+      [101, false],
+      [120, false],
+      [200, true],
+      [500, false],
+      [2000, false],
+    ] as const) {
+      const votes = makeDataset(n, 20261209 + n, duplicateProfiles);
+      const t0 = performance.now();
+      const { publicResult } = computeMath({
+        conversationId: `webinar-transition-${n}`,
+        votes,
+        statementIds,
+        computedAt: 1000,
+        includePidPoints: false,
+      });
+      const elapsedMs = performance.now() - t0;
+
+      expect(publicResult.nParticipantsClustered).toBe(n);
+      expect(publicResult.k).toBeGreaterThanOrEqual(2);
+      expect(publicResult.groups).toHaveLength(publicResult.k);
+      expect(publicResult.groups.every((g) => g.size >= 2)).toBe(true);
+      expect(publicResult.pcaModel).toBeDefined();
+      expect(publicResult.pcaModel!.groupCenters).toHaveLength(publicResult.k);
+      expect(publicResult.bridging).not.toBeNull();
+      expect(publicResult.bridging!.statements.length).toBeGreaterThan(0);
+      expect(publicResult.pointsDownsampled).toBe(n > 1500);
+      expect(elapsedMs).toBeLessThan(2000);
+    }
+  });
 });

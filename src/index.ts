@@ -1402,7 +1402,7 @@ async function handleConversationApi(
       const isRefreshing = "refreshPending" in response && response.refreshPending === true;
       cacheControl = isRefreshing
         ? "public, max-age=0, s-maxage=3"
-        : "public, max-age=0, s-maxage=300";
+        : "public, max-age=0, s-maxage=30";
     } else if (response.status === "pending") {
       cacheControl = "public, max-age=0, s-maxage=3";
     } else if (response.status === "insufficient") {
@@ -1868,8 +1868,13 @@ async function handleAdmit(
         conversationId,
         reason: "turnstile_required",
       });
+      const turnstileSiteKey = eEnv.TURNSTILE_SITE_KEY?.trim() || "";
       return json(
-        { error: "turnstile verification required", code: "turnstile_required" },
+        {
+          error: "turnstile verification required",
+          code: "turnstile_required",
+          ...(turnstileSiteKey ? { turnstileSiteKey } : {}),
+        },
         403,
         { "Cache-Control": "no-store, no-cache, must-revalidate" },
       );

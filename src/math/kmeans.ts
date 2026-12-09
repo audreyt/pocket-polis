@@ -128,11 +128,14 @@ function kmeansOnceFlat(
         cx[c] = sx[c]! / totalW;
         cy[c] = sy[c]! / totalW;
       } else {
-        // 空群：把離自己中心最遠的點搬過來
-        let farI = 0;
+        // 空群：把離自己中心最遠的有權重點搬過來（僅從大於該點權重的群搬移，避免點數不足時無窮震盪）
+        let farI = -1;
         let farD = -1;
         for (let i = 0; i < n; i++) {
+          const wi = w[i]!;
+          if (wi <= 0) continue;
           const ac = assignments[i]!;
+          if (sw[ac]! <= wi) continue;
           const dx = px[i]! - cx[ac]!;
           const dy = py[i]! - cy[ac]!;
           const d = dx * dx + dy * dy;
@@ -141,10 +144,15 @@ function kmeansOnceFlat(
             farI = i;
           }
         }
-        cx[c] = px[farI]!;
-        cy[c] = py[farI]!;
-        assignments[farI] = c;
-        changed = true;
+        if (farI >= 0 && farD > 0) {
+          const oldC = assignments[farI]!;
+          sw[oldC] = sw[oldC]! - w[farI]!;
+          cx[c] = px[farI]!;
+          cy[c] = py[farI]!;
+          assignments[farI] = c;
+          sw[c] = w[farI]!;
+          changed = true;
+        }
       }
     }
     if (!changed && iter > 0) break;
@@ -450,18 +458,42 @@ function refineAssignments(
   return { assignments, centers };
 }
 
+function compactWeightedBase(
+  centers: Point[],
+  weights: number[],
+  assignOfParticipant: number[],
+): { basePoints: Point[]; baseWeights: number[]; baseAssignOfParticipant: number[] } {
+  const remap = new Int32Array(centers.length).fill(-1);
+  const basePoints: Point[] = [];
+  const baseWeights: number[] = [];
+  for (let c = 0; c < centers.length; c++) {
+    const weight = weights[c]!;
+    if (weight > 0) {
+      remap[c] = basePoints.length;
+      basePoints.push(centers[c]!);
+      baseWeights.push(weight);
+    }
+  }
+  const remapped = new Array<number>(assignOfParticipant.length);
+  for (let i = 0; i < assignOfParticipant.length; i++) {
+    remapped[i] = remap[assignOfParticipant[i]!]!;
+  }
+  return { basePoints, baseWeights, baseAssignOfParticipant: remapped };
+}
+
 /**
  * 官方 polis 的兩段式分群：
  * - <= 100 人：直接對參與者分群
- * - 101..2000 人：先做 k=100 的 base clustering，再對加權 base center 評估 k=2..5
+ * - 101..2000 人：先做 k=min(100, distinct) 的 base clustering，過濾零權重空群後再對加權 base center 評估 k=2..5
  * - > 2000 人：先以自適應 2D 空間分箱壓縮為 <=1024 微群，再執行 k=100 base clustering 與最終 Voronoi 對齊
- * 只有 silhouette >= 0.25（Kaufman & Rousseeuw 無結構下限）且每群至少兩人的候選才視為可區分的群，
- * 否則保留一個大群；k-smoothing 亦不得保留弱分群（完整投票空間的組間變異守衛另由 computeMath() 把關）。
+ * 只有 silhouette >= 0.25（Kaufman & Rousseeuw 無結構下限）、每群至少兩人且通過可選 validateCandidate
+ * （如完整投票空間組間變異守衛）的候選才納入 selectK，否則保留一個大群；k-smoothing 亦不得保留弱分群。
  */
 export function chooseGroups(
   points: Point[],
   rng: () => number,
   previousK: number | null = null,
+  validateCandidate?: (assignments: number[], k: number) => boolean,
 ): GroupingResult {
   const n = points.length;
   if (n === 0) return { k: 0, assignments: [], centers: [], silhouette: null };
@@ -488,26 +520,39 @@ export function chooseGroups(
       baseAssignOfParticipant = Array.from(cellOfPoint);
     } else {
       const base = kmeans(cells, weights, 100, rng, 2);
-      basePoints = base.centers;
-      baseWeights = new Array<number>(100).fill(0);
+      const rawWeights = new Array<number>(100).fill(0);
       for (let c = 0; c < cells.length; c++) {
-        baseWeights[base.assignments[c]!]! += weights[c]!;
+        rawWeights[base.assignments[c]!]! += weights[c]!;
       }
-      baseAssignOfParticipant = new Array<number>(n);
+      const rawAssign = new Array<number>(n);
       for (let i = 0; i < n; i++) {
-        baseAssignOfParticipant[i] = base.assignments[cellOfPoint[i]!]!;
+        rawAssign[i] = base.assignments[cellOfPoint[i]!]!;
       }
+      ({ basePoints, baseWeights, baseAssignOfParticipant } = compactWeightedBase(
+        base.centers,
+        rawWeights,
+        rawAssign,
+      ));
     }
   } else if (n > 100) {
-    const base = kmeans(points, baseWeights, 100, rng, 2);
-    baseAssignOfParticipant = base.assignments;
-    basePoints = base.centers;
-    baseWeights = new Array<number>(100).fill(0);
-    for (const a of base.assignments) baseWeights[a]! += 1;
+    const kBase = Math.min(100, countDistinctUpTo(points, 100));
+    const base = kmeans(points, baseWeights, kBase, rng, 2);
+    const rawWeights = new Array<number>(kBase).fill(0);
+    for (const a of base.assignments) rawWeights[a]! += 1;
+    ({ basePoints, baseWeights, baseAssignOfParticipant } = compactWeightedBase(
+      base.centers,
+      rawWeights,
+      base.assignments,
+    ));
   }
 
   const kMax = Math.min(5, distinct, Math.floor(n / 2), basePoints.length);
-  const candidates: { k: number; result: KMeansResult; sil: number }[] = [];
+  const candidates: {
+    k: number;
+    assignments: number[];
+    centers: Point[];
+    sil: number;
+  }[] = [];
   for (let k = 2; k <= kMax; k++) {
     const result = kmeans(basePoints, baseWeights, k, rng);
     const sil = silhouette(basePoints, result.assignments, k, baseWeights);
@@ -515,7 +560,20 @@ export function chooseGroups(
     result.assignments.forEach((group, i) => {
       sizes[group]! += baseWeights[i]!;
     });
-    if (sil >= 0.25 && sizes.every((size) => size >= 2)) candidates.push({ k, result, sil });
+    if (sil < 0.25 || !sizes.every((size) => size >= 2)) continue;
+
+    let assignments = result.assignments;
+    let centers = result.centers;
+    if (baseAssignOfParticipant) {
+      const mapped = new Array<number>(n);
+      for (let i = 0; i < n; i++) mapped[i] = result.assignments[baseAssignOfParticipant[i]!]!;
+      const refined = refineAssignments(points, result.centers, mapped, k);
+      assignments = refined.assignments;
+      centers = refined.centers;
+    }
+
+    if (validateCandidate && !validateCandidate(assignments, k)) continue;
+    candidates.push({ k, assignments, centers, sil });
   }
   if (candidates.length === 0) {
     return {
@@ -532,22 +590,10 @@ export function chooseGroups(
   );
   const best = candidates.find((c) => c.k === chosenK)!;
 
-  if (baseAssignOfParticipant) {
-    const mapped = new Array<number>(n);
-    for (let i = 0; i < n; i++) mapped[i] = best.result.assignments[baseAssignOfParticipant[i]!]!;
-    const refined = refineAssignments(points, best.result.centers, mapped, best.k);
-    return {
-      k: best.k,
-      assignments: refined.assignments,
-      centers: refined.centers,
-      silhouette: best.sil,
-    };
-  }
-
   return {
     k: best.k,
-    assignments: best.result.assignments,
-    centers: best.result.centers,
+    assignments: best.assignments,
+    centers: best.centers,
     silhouette: best.sil,
   };
 }
