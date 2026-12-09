@@ -10,13 +10,12 @@ import {
   statementRowAttrs,
 } from "./common.js";
 import { applyI18n, initI18n, lang, mountLangSwitch, t } from "./i18n.js";
-import { createOpinionMapController, projectLocalParticipant } from "./opinion-map.js";
+import { createOpinionMapController } from "./opinion-map.js";
 
 const convId = conversationIdFromPath();
 
 let statementIndex = new Map();
 let currentMathResult = null;
-let currentYou = null;
 let currentSynthesis = null;
 let activeThemeFilter = null;
 let infoLoaded = false;
@@ -36,7 +35,6 @@ const reportMap = createOpinionMapController({
   mapContainer: document.getElementById("map-container"),
   legendContainer: document.getElementById("legend"),
   inspectorContainer: document.getElementById("map-inspector"),
-  statusNode: document.getElementById("you-note"),
   downsampledNote: document.getElementById("map-downsampled-note"),
   getStatementsMap: () => statementIndex,
   onCitationClick: (sid) => jumpToStatement(sid),
@@ -50,16 +48,6 @@ function tf(key, fallbackZh, fallbackEn, vars = {}) {
   const val = t(key, vars);
   if (val !== key) return val;
   return lang === "zh-TW" || lang === "zh-CN" || lang === "zh" ? fallbackZh : fallbackEn;
-}
-
-function syncYouNoteVisibility() {
-  const note = document.getElementById("you-note");
-  if (!note) return;
-  if (presentMode && !currentYou) {
-    show(note, false);
-  } else if (currentMathResult?.points?.length > 0) {
-    show(note, true);
-  }
 }
 
 function setPresentMode(enabled, options = {}) {
@@ -94,12 +82,10 @@ function setPresentMode(enabled, options = {}) {
   if (currentMathResult) {
     renderBridging(currentMathResult);
   }
-  syncYouNoteVisibility();
   updatePresentHud();
   if (currentMathResult) {
     reportMap.rerenderTheme();
   }
-  syncYouNoteVisibility();
 }
 
 function fail(message) {
@@ -113,18 +99,6 @@ function fail(message) {
     // 討論根本不存在：別讓標題永遠卡在「載入中」
     document.getElementById("conv-title").textContent = t("r.loadFail");
     document.title = `${t("r.loadFail")} — Pocket Polis`;
-  }
-}
-
-function readLocalVotes() {
-  if (!convId) return null;
-  try {
-    const raw = localStorage.getItem(`polis-serverless:votes:${convId}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
   }
 }
 
@@ -1037,7 +1011,7 @@ async function fillMissingStatementTranslations() {
       }),
     );
     if (updated > 0 && currentMathResult) {
-      renderMap(currentMathResult, currentYou);
+      renderMap(currentMathResult, null);
       renderConsensus(currentMathResult);
       renderBridging(currentMathResult);
       renderGroups(currentMathResult);
@@ -1124,19 +1098,16 @@ async function refresh(options = {}) {
     throw resultsRes.reason;
   }
 
-  const { result, you: serverYou } = resultsRes.value;
+  // /r/ 是共享視圖：不帶 pid、不做本地投影，確保每位閱覽者都讀到同一份公開 /results 載荷。
+  const { result } = resultsRes.value;
   currentMathResult = result;
 
   if (statementsRes.status === "rejected" || result.statementStats.some((s) => !statementIndex.has(s.sid))) {
     await loadStatementTexts(fetchOptions);
   }
 
-  const localVotes = readLocalVotes();
-  const you = projectLocalParticipant(localVotes, result.pcaModel, 1, result.inclusionThreshold) || serverYou || null;
-  currentYou = you;
-
   renderStats(result);
-  renderMap(result, you);
+  renderMap(result, null);
   renderConsensus(result);
   renderBridging(result);
   renderGroups(result);
@@ -1154,7 +1125,6 @@ async function refresh(options = {}) {
     n: formatNumber(result.nParticipantsClustered, lang),
     m: formatNumber(result.inclusionThreshold, lang),
   });
-  syncYouNoteVisibility();
   updatePresentHud();
   if (spotlightSid !== null) {
     renderSpotlight();
@@ -1257,7 +1227,6 @@ function setPresentTheme(theme) {
   if (currentMathResult) {
     reportMap.rerenderTheme();
   }
-  syncYouNoteVisibility();
 }
 
 function stepPresenter(delta) {

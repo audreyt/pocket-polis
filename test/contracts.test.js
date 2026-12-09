@@ -354,7 +354,8 @@ describe("雙語頁面", () => {
     const reportJs = read("public/js/report.js");
     expect(reportJs).not.toContain("/results${query}");
     expect(reportJs).not.toContain("/results?pid=");
-    expect(reportJs).toContain("result.pcaModel");
+    // /r/ 不做本地投影（pcaModel 只供 /c/ 參與頁定位「你」），讀取同一份公開載荷
+    expect(reportJs).not.toContain("result.pcaModel");
     expect(reportJs).not.toMatch(/Math\.(min|max)\(\.\.\./);
     expect(reportJs).toContain("map-canvas");
 
@@ -819,6 +820,11 @@ describe("即時互動意見地圖與本地投影（#live-map-section / opinion-
     expect(reportJs).toMatch(/if \(spotlightSid !== null\)[\s\S]*?event\.key === "Escape"[\s\S]*?closeSpotlight\(\)/);
 
     expect(opinionMapJs).toMatch(/if \(!you\)\s*\{\s*if \(document\.body\?\.classList\.contains\("present-mode"\)\)/);
+    // /r/ 是共享視圖：report.js 不得個人化（不做本地投票投影、不讀 you-note），每位閱覽者渲染同一份公開 /results 載荷
+    expect(reportJs).not.toContain("projectLocalParticipant");
+    expect(reportJs).not.toContain("readLocalVotes");
+    expect(reportJs).not.toContain("you-note");
+    expect(html).not.toContain('id="you-note"');
     expect(opinionMapJs).toContain('dot.classList.toggle("is-dimmed", isDimmed)');
     expect(opinionMapJs).toContain("drawCanvasDots(canvasNodeRef, mathResult.points, viewport.toScreen, W, H, selectedGroupId)");
     expect(opinionMapJs).toContain("groupTally && groupTally.seen > 0");
