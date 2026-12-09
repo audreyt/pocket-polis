@@ -634,6 +634,45 @@ export default {
 
 // ---- Workers Cache Wrapper & Host Guard ----
 
+const CACHED_CC_HEADER = "X-Pocket-Polis-CC";
+
+/**
+ * Restore the Worker's intended Cache-Control on Cache API hits.
+ * Cloudflare's `caches.default` applies the zone's default Browser Cache TTL
+ * (often 4 hours / `max-age=14400`) when storing/returning cached responses,
+ * which would otherwise make browsers cache live deliberation JSON for 4 hours.
+ */
+function normalizeCachedHitResponse(cached: Response): Response {
+  const savedCc = cached.headers.get(CACHED_CC_HEADER);
+  if (savedCc) {
+    const headers = new Headers(cached.headers);
+    headers.set("Cache-Control", savedCc);
+    headers.delete(CACHED_CC_HEADER);
+    return new Response(cached.body, {
+      status: cached.status,
+      statusText: cached.statusText,
+      headers,
+    });
+  }
+
+  const rawCc = cached.headers.get("Cache-Control");
+  if (rawCc) {
+    const sMaxMatch = rawCc.match(/\bs-maxage=(\d+)\b/i);
+    const maxMatch = rawCc.match(/\bmax-age=(\d+)\b/i);
+    if (sMaxMatch && maxMatch && Number(maxMatch[1]) > Number(sMaxMatch[1])) {
+      const headers = new Headers(cached.headers);
+      headers.set("Cache-Control", rawCc.replace(/\bmax-age=\d+\b/i, "max-age=0"));
+      return new Response(cached.body, {
+        status: cached.status,
+        statusText: cached.statusText,
+        headers,
+      });
+    }
+  }
+
+  return cached;
+}
+
 async function handleFetchWithCache(
   request: Request,
   env: Env,
@@ -670,7 +709,7 @@ async function handleFetchWithCache(
     try {
       const cached = await cache.match(cacheKey);
       if (cached) {
-        return cached;
+        return normalizeCachedHitResponse(cached);
       }
     } catch {
       // 忽略快取讀取異常
@@ -681,12 +720,23 @@ async function handleFetchWithCache(
 
   // 只快取 200 成功回應，且排除含 no-store、private、Set-Cookie 或 Vary:* 之回應
   if (cacheKey && cache && response.status === 200) {
-    const cc = (response.headers.get("Cache-Control") || "").toLowerCase();
+    const rawCc = response.headers.get("Cache-Control") || "";
+    const cc = rawCc.toLowerCase();
     const hasSetCookie = response.headers.has("Set-Cookie");
     const vary = (response.headers.get("Vary") || "").toLowerCase();
 
     if (!cc.includes("no-store") && !cc.includes("private") && !hasSetCookie && vary !== "*") {
-      ctx.waitUntil(cache.put(cacheKey, response.clone()).catch(() => {}));
+      const cloned = response.clone();
+      const cacheHeaders = new Headers(cloned.headers);
+      if (rawCc) {
+        cacheHeaders.set(CACHED_CC_HEADER, rawCc);
+      }
+      const cacheCopy = new Response(cloned.body, {
+        status: cloned.status,
+        statusText: cloned.statusText,
+        headers: cacheHeaders,
+      });
+      ctx.waitUntil(cache.put(cacheKey, cacheCopy).catch(() => {}));
     }
   }
 

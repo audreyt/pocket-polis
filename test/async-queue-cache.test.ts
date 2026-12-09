@@ -1841,4 +1841,61 @@ describe("Workers Cache 策略與標頭排除矩陣", () => {
       expect(cachePutSpy).toHaveBeenCalledTimes(1);
     }
   });
+
+  it("邊緣快取 HIT 還原原始 Cache-Control（抵抗 Cloudflare zone 預設 4 小時 max-age=14400 覆寫）且不外洩內部標頭", async () => {
+    const stubMock = {
+      getResults: vi.fn().mockResolvedValue({ result: { nParticipantsClustered: 12 } }),
+    };
+    const envMock = {
+      CONVERSATION: { getByName: vi.fn().mockReturnValue(stubMock) },
+    } as any;
+    const ctx = { waitUntil: (p: Promise<unknown>) => p } as any;
+
+    // 1. MISS: Worker stores original Cache-Control in X-Pocket-Polis-CC inside cache.put copy,
+    // while client response does not expose X-Pocket-Polis-CC
+    const missRes = await worker.fetch(new Request("https://example.com/api/conversations/testconv01/results"), envMock, ctx);
+    expect(missRes.status).toBe(200);
+    expect(missRes.headers.get("Cache-Control")).toBe("public, max-age=0, s-maxage=15");
+    expect(missRes.headers.get("X-Pocket-Polis-CC")).toBeNull();
+    expect(cachePutSpy).toHaveBeenCalledTimes(1);
+
+    const storedCopy = cachePutSpy.mock.calls[0][1] as Response;
+    expect(storedCopy.headers.get("X-Pocket-Polis-CC")).toBe("public, max-age=0, s-maxage=15");
+
+    // 2. HIT: Simulate Cloudflare Cache API rewriting max-age=0 -> max-age=14400 while preserving X-Pocket-Polis-CC
+    const cfInflatedHit = new Response(await storedCopy.text(), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "public, max-age=14400, s-maxage=15",
+        "CF-Cache-Status": "HIT",
+        Age: "4",
+        "X-Pocket-Polis-CC": storedCopy.headers.get("X-Pocket-Polis-CC")!,
+      },
+    });
+    cacheMatchSpy.mockResolvedValueOnce(cfInflatedHit);
+
+    const hitRes = await worker.fetch(new Request("https://example.com/api/conversations/testconv01/results"), envMock, ctx);
+    expect(hitRes.status).toBe(200);
+    expect(hitRes.headers.get("Cache-Control")).toBe("public, max-age=0, s-maxage=15");
+    expect(hitRes.headers.get("X-Pocket-Polis-CC")).toBeNull();
+    expect(hitRes.headers.get("CF-Cache-Status")).toBe("HIT");
+    expect(hitRes.headers.get("Age")).toBe("4");
+    expect(stubMock.getResults).toHaveBeenCalledTimes(1);
+
+    // 3. Legacy pre-deploy HIT without X-Pocket-Polis-CC whose max-age was inflated above s-maxage -> clamped to max-age=0
+    const legacyInflatedHit = new Response(JSON.stringify({ result: { nParticipantsClustered: 12 } }), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "public, max-age=14400, s-maxage=300",
+        "CF-Cache-Status": "HIT",
+      },
+    });
+    cacheMatchSpy.mockResolvedValueOnce(legacyInflatedHit);
+
+    const legacyHitRes = await worker.fetch(new Request("https://example.com/api/conversations/testconv01/synthesis"), envMock, ctx);
+    expect(legacyHitRes.status).toBe(200);
+    expect(legacyHitRes.headers.get("Cache-Control")).toBe("public, max-age=0, s-maxage=300");
+  });
 });
