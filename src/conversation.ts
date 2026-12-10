@@ -2181,8 +2181,13 @@ export class Conversation extends DurableObject<Env> {
       if (liveVotes !== cache.publicResult.nVotes) stale = true;
     }
 
-    if (!fresh) {
-      // 冷啟動尚無任何快取快照時才同步重算一次
+    const missingDiverseTensions = Boolean(
+      cache &&
+        cache.publicResult.nParticipantsClustered >= 4 &&
+        cache.publicResult.diverseTensions === undefined,
+    );
+    if (!fresh || missingDiverseTensions) {
+      // 冷啟動尚無任何快取快照，或舊版 v7 快取缺少 diverseTensions 欄位時，透過單飛 recomputeOnce 立即補算一次
       fresh = await this.recomputeOnce(id, now);
     } else if (stale) {
       const liveVotes = this.countApprovedVotes();

@@ -821,6 +821,78 @@ describe("Async Queue & 24小時預算快取生命週期", () => {
     expect(storedCache.publicResult.groups.every((g: any) => Array.isArray(g.statementStats) && g.statementStats.length > 0)).toBe(true);
   });
 
+  it("schemaVersion 7 且 nParticipantsClustered >= 4 但缺 diverseTensions 欄位的舊快取立即補算一次並持久化", async () => {
+    const sqlStorage = new MockSqlStorage();
+    sqlStorage.statements = [
+      { sid: 1, text: "s1", status: "approved" },
+      { sid: 2, text: "s2", status: "approved" },
+      { sid: 3, text: "s3", status: "approved" },
+      { sid: 4, text: "s4", status: "approved" },
+    ];
+    sqlStorage.votes = [];
+    for (let i = 0; i < 6; i++) {
+      const pid = `p${i}`;
+      const half = i < 3;
+      sqlStorage.votes.push(
+        { pid, sid: 1, value: half ? 1 : -1 },
+        { pid, sid: 2, value: half ? -1 : 1 },
+        { pid, sid: 3, value: i % 2 === 0 ? 1 : -1 },
+        { pid, sid: 4, value: 1 },
+      );
+    }
+
+    const ctx = {
+      storage: {
+        sql: sqlStorage,
+        transactionSync: (fn: () => void) => fn(),
+      },
+    } as any;
+
+    const conv = new Conversation(ctx, {} as any);
+    const now = 2000000;
+    const prevCache = {
+      schemaVersion: 7,
+      revision: 1,
+      publicResult: {
+        computedAt: now - 1000,
+        nParticipantsTotal: 6,
+        nParticipantsClustered: 6,
+        nVotes: 24,
+        nStatements: 4,
+        inclusionThreshold: 1,
+        k: 2,
+        silhouette: 0.8,
+        points: [],
+        groups: [
+          { id: 0, label: "A", size: 3, center: [1, 0], representative: [], statementStats: [] },
+          { id: 1, label: "B", size: 3, center: [-1, 0], representative: [], statementStats: [] },
+        ],
+        consensus: { agree: [], disagree: [] },
+        statementStats: [],
+      },
+    };
+
+    sqlStorage.exec("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", "id", "conv7backf");
+    sqlStorage.exec("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", "revision", "1");
+    sqlStorage.exec("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", "mathCache", JSON.stringify(prevCache));
+    sqlStorage.exec("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", "mathComputedAt", String(now - 1000));
+
+    const first = await conv.getResults(null, now);
+    expect(first).toBeDefined();
+    expect(first?.result.diverseTensions).not.toBeUndefined();
+    expect(first?.result.diverseTensions).not.toBeNull();
+    expect(first?.result.diverseTensions?.stances.length).toBeGreaterThan(0);
+
+    const storedRaw = sqlStorage.exec("SELECT value FROM meta WHERE key = ?", "mathCache").one()?.value;
+    const storedCache = JSON.parse(storedRaw!);
+    expect(storedCache.publicResult.diverseTensions).toBeDefined();
+    const firstComputedAt = storedCache.publicResult.computedAt;
+
+    // 第二次讀取不得再重算
+    const second = await conv.getResults(null, now + 100);
+    expect(second?.result.computedAt).toBe(firstComputedAt);
+  });
+
   it("確定性 fallback (persistDeterministicReady) 僅在 mathRevision 一致時重用現有 ready 快取，revision 變更時重新生成", async () => {
     const ctx = {
       storage: {
