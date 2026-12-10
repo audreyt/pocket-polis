@@ -1830,6 +1830,9 @@ function buildGatewaySynthesisTranslationPayload(
   };
 }
 
+/** Locales where Meta Muse Ember consistently fails full-synthesis overlay/timeout and should route directly to open-weight Inkling -> Gemma. */
+const SYNTHESIS_SKIP_PRIMARY_MUSE_LOCALES: ReadonlySet<CanonicalLocale> = new Set(["am"]);
+
 /** Translate prose fields of an existing AI/deterministic synthesis into `targetLang` across the open-weight cascade. */
 export async function translateSynthesisPayload(
   env: TranslationEnvLike,
@@ -1900,8 +1903,10 @@ export async function translateSynthesisPayload(
   const backupModel = resolveBackupTranslationModel(env);
   const effort = (env.TRANSLATION_REASONING_EFFORT || "max").trim();
 
+  const skipPrimaryMuse =
+    SYNTHESIS_SKIP_PRIMARY_MUSE_LOCALES.has(targetLang) && primaryModel.startsWith("meta/muse-");
   const gatewayModels: string[] = [];
-  for (const m of [primaryModel, backupModel]) {
+  for (const m of [skipPrimaryMuse ? "" : primaryModel, backupModel]) {
     if (m && !m.startsWith("@cf/") && !gatewayModels.includes(m)) {
       gatewayModels.push(m);
     }

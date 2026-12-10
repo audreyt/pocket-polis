@@ -2838,12 +2838,10 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       tensions: [],
     };
 
-    // 1. Default without TRANSLATION_FALLBACK_MODEL never calls Hydrogen; Inkling receives gateway id, max_tokens=16384, reasoning_effort="minimal", and parses choices[0].message.content
+    // 1. Amharic ("am") routes past Meta Muse Ember directly to Inkling 2 Small (no Ember or Hydrogen call)
     const aiInklingAm = vi.fn(async (model: string, payload: any, opts?: any) => {
+      expect(model).not.toBe(DEFAULT_TRANSLATION_MODEL);
       expect(model).not.toBe(HYDROGEN_TRANSLATION_MODEL);
-      if (model === DEFAULT_TRANSLATION_MODEL) {
-        throw new Error("primary untranslated leak");
-      }
       expect(model).toBe(INKLING_TRANSLATION_MODEL);
       expect(opts?.gateway?.id).toBe("default");
       expect(payload.max_tokens).toBe(16384);
@@ -2864,13 +2862,17 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       { AI: { run: aiInklingAm }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR, AI_GATEWAY_ID: "default" },
       { synthesis: amSynth, targetLang: "am", conversationId: "mmjan4nhog" },
     );
+    expect(aiInklingAm).toHaveBeenCalledTimes(1);
     expect(rInklingAm?.source).toBe("ai-inkling");
     expect(rInklingAm?.synthesis.overview.summary).toBe(amTranslated.overview.summary);
 
-    // 2. When Inkling also fails -> falls back to Gemma 4 via AI Gateway with max_tokens=16384 and enable_thinking=false (zero Hydrogen calls)
+    // 2. When Inkling also fails on "am" -> falls back directly to Gemma 4 (2 calls total: Inkling -> Gemma, never calling Ember or Hydrogen)
+    const gemmaPathModels: string[] = [];
     const aiGemmaAm = vi.fn(async (model: string, payload: any, opts?: any) => {
+      gemmaPathModels.push(model);
+      expect(model).not.toBe(DEFAULT_TRANSLATION_MODEL);
       expect(model).not.toBe(HYDROGEN_TRANSLATION_MODEL);
-      if (model === DEFAULT_TRANSLATION_MODEL || model === INKLING_TRANSLATION_MODEL) {
+      if (model === INKLING_TRANSLATION_MODEL) {
         throw new Error(`${model} unavailable`);
       }
       expect(model).toBe(FALLBACK_TRANSLATION_MODEL);
@@ -2883,6 +2885,8 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       { AI: { run: aiGemmaAm }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR, AI_GATEWAY_ID: "default" },
       { synthesis: amSynth, targetLang: "am", conversationId: "mmjan4nhog" },
     );
+    expect(aiGemmaAm).toHaveBeenCalledTimes(2);
+    expect(gemmaPathModels).toEqual([INKLING_TRANSLATION_MODEL, FALLBACK_TRANSLATION_MODEL]);
     expect(rGemmaAm?.source).toBe("ai-gemma");
     expect(rGemmaAm?.synthesis.commonGround.summary).toBe(amTranslated.commonGround.summary);
   });
