@@ -1549,6 +1549,7 @@ function overlayTranslatedSynthesis(
   let rejected = false;
   let rejectField = "";
   let rejectDetail: AiTranslationRejectReason = "empty";
+  let firstAbsentField = "";
   const pickField = (field: string, val: unknown, maxLen: number, fallback: string): string => {
     const res = cleanSynthesisField(val, maxLen, fallback, targetLang);
     if (res.status === "invalid") {
@@ -1559,7 +1560,13 @@ function overlayTranslatedSynthesis(
       }
       return fallback;
     }
-    return res.status === "ok" ? res.value : fallback;
+    if (res.status === "absent") {
+      if (typeof fallback === "string" && fallback.trim() && !firstAbsentField) {
+        firstAbsentField = field;
+      }
+      return fallback;
+    }
+    return res.value;
   };
 
   const overviewObj = isPlainObject(parsed.overview) ? parsed.overview : null;
@@ -1628,17 +1635,29 @@ function overlayTranslatedSynthesis(
   const rawPortraits = Array.isArray(parsed.groupPortraits) ? parsed.groupPortraits.filter(isPlainObject) : [];
   const portraitByGroupId = new Map<number, Record<string, unknown>>();
   for (const item of rawPortraits) {
-    if (typeof item.groupId === "number") {
-      portraitByGroupId.set(item.groupId, item);
+    const gid =
+      item.groupId === undefined || item.groupId === null || item.groupId === ""
+        ? NaN
+        : Number(item.groupId);
+    if (Number.isInteger(gid) && gid >= 0) {
+      portraitByGroupId.set(gid, item);
     }
   }
   const groupPortraits = base.groupPortraits.map((gp, gpIdx) => {
-    const match = portraitByGroupId.get(gp.groupId);
+    const posPortrait = rawPortraits[gpIdx];
+    const posGid =
+      posPortrait?.groupId === undefined || posPortrait?.groupId === null || posPortrait?.groupId === ""
+        ? NaN
+        : Number(posPortrait.groupId);
+    const match =
+      portraitByGroupId.get(gp.groupId) ??
+      (posPortrait && (!Number.isInteger(posGid) || posGid === gp.groupId) ? posPortrait : undefined);
     const rawStances = Array.isArray(match?.keyStances) ? match.keyStances.filter(isPlainObject) : [];
     const stanceBySid = new Map<number, Record<string, unknown>>();
     for (const st of rawStances) {
-      if (typeof st.sid === "number") {
-        stanceBySid.set(st.sid, st);
+      const sid = st.sid === undefined || st.sid === null || st.sid === "" ? NaN : Number(st.sid);
+      if (Number.isInteger(sid) && sid > 0) {
+        stanceBySid.set(sid, st);
       }
     }
     return {
@@ -1646,7 +1665,14 @@ function overlayTranslatedSynthesis(
       title: pickField(`groupPortraits[${gpIdx}].title`, match?.title, 240, gp.title),
       summary: pickField(`groupPortraits[${gpIdx}].summary`, match?.summary, 900, gp.summary),
       keyStances: gp.keyStances.map((ks, ksIdx) => {
-        const stMatch = stanceBySid.get(ks.sid);
+        const posStance = rawStances[ksIdx];
+        const posSid =
+          posStance?.sid === undefined || posStance?.sid === null || posStance?.sid === ""
+            ? NaN
+            : Number(posStance.sid);
+        const stMatch =
+          stanceBySid.get(ks.sid) ??
+          (posStance && (!Number.isInteger(posSid) || posSid === ks.sid) ? posStance : undefined);
         return {
           ...ks,
           summary: pickField(`groupPortraits[${gpIdx}].keyStances[${ksIdx}].summary`, stMatch?.summary, 700, ks.summary),
@@ -1681,6 +1707,13 @@ function overlayTranslatedSynthesis(
       synthesis: null,
       rejectField,
       rejectDetail,
+    };
+  }
+  if (firstAbsentField) {
+    return {
+      synthesis: null,
+      rejectField: firstAbsentField,
+      rejectDetail: "absent",
     };
   }
 

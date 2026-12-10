@@ -2672,4 +2672,152 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     expect(ruFallback?.source).toBe("ai-hydrogen");
     expect((geminiPayloads[0]?.generationConfig as any)?.maxOutputTokens).toBe(16384);
   });
+
+  it("rejects omitted portrait keyStances fields instead of leaking untranslated English and accepts stringified IDs", async () => {
+    const h = createHarness();
+    const synthWithStances: any = {
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      generationMode: "ai",
+      model: DEFAULT_TRANSLATION_MODEL,
+      generatedAt: 9500,
+      mathRevision: 9499,
+      provenance: {
+        generatedAt: 9500,
+        mathRevision: 9499,
+        participantCount: 150,
+        clusteredCount: 120,
+        statementCount: 40,
+        voteCount: 3000,
+        groupCount: 2,
+      },
+      lang: "en",
+      overview: {
+        summary: "Participants converged on safeguards.",
+        participantContext: "120 clustered participants.",
+        citedStatementIds: [1],
+      },
+      themes: [],
+      commonGround: { summary: "Shared agreement.", keyPoints: [] },
+      groupPortraits: [
+        {
+          groupId: 0,
+          groupLabel: "A",
+          size: 70,
+          title: "Group A",
+          summary: "Group A summary.",
+          keyStances: [{ sid: 1, stance: "agree", summary: "Focus on red lines." }],
+          citedStatementIds: [1],
+        },
+        {
+          groupId: 1,
+          groupLabel: "B",
+          size: 50,
+          title: "Group B",
+          summary: "Group B summary.",
+          keyStances: [
+            { sid: 2, stance: "agree", summary: "Support independent oversight." },
+            { sid: 3, stance: "agree", summary: "Require transparency." },
+            { sid: 11, stance: "agree", summary: "choosing members by lottery rather than election or appointment" },
+          ],
+          citedStatementIds: [2, 3, 11],
+        },
+      ],
+      tensions: [],
+    };
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      // 1. Primary Ember omits keyStances[2] (sid 11) -> must reject with "absent" (never leak English) and cascade to Hydrogen
+      const aiMissingStance = vi.fn(async (model: string) => {
+        if (model === DEFAULT_TRANSLATION_MODEL) {
+          return {
+            output_text: JSON.stringify({
+              overview: { summary: "பங்கேற்பாளர்கள் பாதுகாப்புகளில் ஒன்றிணைந்தனர்.", participantContext: "120 பங்கேற்பாளர்கள்." },
+              themes: [],
+              commonGround: { summary: "பொதுவான ஒப்புதல்.", keyPoints: [] },
+              groupPortraits: [
+                { groupId: 0, title: "குழு A", summary: "குழு A சுருக்கம்.", keyStances: [{ sid: 1, summary: "சிவப்புக் கோடுகளில் கவனம்." }] },
+                {
+                  groupId: 1,
+                  title: "குழு B",
+                  summary: "குழு B சுருக்கம்.",
+                  keyStances: [
+                    { sid: 2, summary: "சுயாதீன கண்காணிப்புக்கு ஆதரவு." },
+                    { sid: 3, summary: "வெளிப்படைத்தன்மை தேவை." },
+                  ],
+                },
+              ],
+              tensions: [],
+            }),
+          };
+        }
+        if (model === HYDROGEN_TRANSLATION_MODEL) {
+          return {
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        overview: { summary: "பங்கேற்பாளர்கள் பாதுகாப்புகளில் ஒன்றிணைந்தனர்.", participantContext: "120 பங்கேற்பாளர்கள்." },
+                        themes: [],
+                        commonGround: { summary: "பொதுவான ஒப்புதல்.", keyPoints: [] },
+                        groupPortraits: [
+                          // Also verify stringified groupId / sid still match cleanly
+                          { groupId: "0", title: "குழு A", summary: "குழு A சுருக்கம்.", keyStances: [{ sid: "1", summary: "சிவப்புக் கோடுகளில் கவனம்." }] },
+                          {
+                            groupId: "1",
+                            title: "குழு B",
+                            summary: "குழு B சுருக்கம்.",
+                            keyStances: [
+                              { sid: "2", summary: "சுயாதீன கண்காணிப்புக்கு ஆதரவு." },
+                              { sid: "3", summary: "வெளிப்படைத்தன்மை தேவை." },
+                              { sid: "11", summary: "தேர்தல் அல்லது நியமனத்திற்குப் பதிலாக குலுக்கல் மூலம் உறுப்பினர்களைத் தேர்வு செய்தல்." },
+                            ],
+                          },
+                        ],
+                        tensions: [],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          };
+        }
+        throw new Error(`Unexpected model ${model}`);
+      });
+
+      const taRes = await translateSynthesisPayload(
+        { ...h.env, AI: { run: aiMissingStance } },
+        { synthesis: synthWithStances, targetLang: "ta", conversationId: "mmjan4nhog" },
+      );
+      expect(taRes?.source).toBe("ai-hydrogen");
+      expect(taRes?.synthesis.groupPortraits[1]!.keyStances[2]!.summary).toBe(
+        "தேர்தல் அல்லது நியமனத்திற்குப் பதிலாக குலுக்கல் மூலம் உறுப்பினர்களைத் தேர்வு செய்தல்.",
+      );
+      expect(taRes?.synthesis.groupPortraits[1]!.keyStances[2]!.summary).not.toContain("lottery");
+
+      const invalidLogs = warnSpy.mock.calls
+        .map((args) => {
+          try {
+            return JSON.parse(String(args[0]));
+          } catch {
+            return null;
+          }
+        })
+        .filter((entry) => entry?.event === "synthesis_translation.gateway_invalid");
+      expect(invalidLogs).toHaveLength(1);
+      expect(invalidLogs[0]).toMatchObject({
+        targetLang: "ta",
+        reason: "overlay_rejected",
+        rejectField: "groupPortraits[1].keyStances[2].summary",
+        rejectDetail: "absent",
+      });
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
 });
