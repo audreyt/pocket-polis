@@ -405,14 +405,27 @@ export function dropUnreportableGroups<T extends { groupPortraits?: unknown; ten
     }
   }
 
+  const synMeta = synthesis as { privacyVersion?: unknown; mathRevision?: unknown };
+  const isStalePrivacyCurrentSnapshot =
+    isSynthesisPrivacyCurrent(synMeta) &&
+    typeof synMeta.mathRevision === "number" &&
+    synMeta.mathRevision !== mathResult.computedAt;
+
   let portraits: unknown = synthesis.groupPortraits;
   if (Array.isArray(synthesis.groupPortraits)) {
     portraits = (synthesis.groupPortraits as SensemakingGroupPortrait[])
       .filter((p) => ok.has(p.groupId))
       .map((p) => {
         const allowed = repByGroup.get(p.groupId) ?? new Set();
+        const groupCellStats = buckets?.groupStatsMap.get(p.groupId);
         const filteredStances = Array.isArray(p.keyStances)
-          ? (p.keyStances as SensemakingGroupStance[]).filter((st) => allowed.has(st.sid))
+          ? (p.keyStances as SensemakingGroupStance[]).filter((st) => {
+              if (allowed.has(st.sid)) return true;
+              if (!isStalePrivacyCurrentSnapshot) return false;
+              if (!buckets || buckets.statementStatsMap.size === 0) return true;
+              if (!buckets.statementStatsMap.has(st.sid)) return true;
+              return Boolean(groupCellStats?.has(st.sid));
+            })
           : p.keyStances;
         // 若畫像的關鍵立場全被當前隱私規則抑制，仍保留畫像殼（標題與人數正確），但 citations 與 stances 清空
         if (filteredStances !== p.keyStances) {
@@ -435,13 +448,14 @@ export function dropUnreportableGroups<T extends { groupPortraits?: unknown; ten
       const groupA = groups.find((g) => g.id === t.groupAId);
       const groupB = groups.find((g) => g.id === t.groupBId);
       if (!groupA || !groupB) return false;
-      // 張力的每一條引用都必須在當前仍能區分該對群體且為 publishable
+      // 張力的每一條引用都必須在當前仍能區分該對群體且為 publishable（逾期等待冷卻期之現行隱私版快照仍嚴守格子可發佈性，不因群標號互換誤刪張力）
       if (!Array.isArray(t.citedStatementIds) || t.citedStatementIds.length === 0) return true;
       return (t.citedStatementIds as number[]).every((sid) => {
         // 若該 sid 不在當前 statementStatsMap（例如 mock 空統計），視為無法驗證而保留
         if (!buckets.statementStatsMap.has(sid)) return true;
         const gap = pairAgreeRateGap(buckets.groupStatsMap, sid, t.groupAId, t.groupBId);
         if (gap === null) return false;
+        if (isStalePrivacyCurrentSnapshot) return true;
         return distinguishesPair(buckets.groupStatsMap, reportableGroups(mathResult as MathResult).length, sid, groupA, groupB);
       });
     });

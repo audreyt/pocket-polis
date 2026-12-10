@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   computeEvidenceBuckets,
   distinguishesPair,
+  dropUnreportableGroups,
   generateDeterministicSensemaking,
   generateSensemaking,
   inferSourceLanguage,
@@ -11,6 +12,7 @@ import {
   SENSEMAKING_INKLING_MODEL,
   SENSEMAKING_MODEL,
   SENSEMAKING_PRIMARY_MODEL,
+  SYNTHESIS_PRIVACY_VERSION,
   type SensemakingResponse,
 } from "../src/sensemaking";
 import type { MathResult, StatementStat, VoteRow } from "../src/math/types";
@@ -1724,5 +1726,207 @@ describe("M-32: sensemaking anti-fabrication and prose-faithfulness validation",
       expect(bad.overview.summary).not.toContain("1050%");
       expect(bad.overview.citedStatementIds).toEqual([]);
     }
+  });
+});
+
+describe("dropUnreportableGroups：跨輪換群仍保留合法張力且嚴守 k-匿名抑制", () => {
+  it("等候冷卻期間同隱私版快照遇 B↔C 群標號互換時，只要仍皆可報告且格子可公佈，保留張力與關鍵立場", () => {
+    const mathShifted: MathResult = {
+      nParticipantsTotal: 99,
+      nParticipantsClustered: 99,
+      nStatements: 3,
+      nVotes: 297,
+      k: 3,
+      inclusionThreshold: 3,
+      computedAt: 2000,
+      points: [],
+      statementStats: [stat(12, 38, 39), stat(13, 70, 8), stat(26, 33, 17)],
+      consensus: { agree: [], disagree: [] },
+      groups: [
+        {
+          id: 0,
+          label: "A",
+          size: 45,
+          center: [0, 0],
+          representative: [{ sid: 13, direction: "agree", prob: 0.86, probTest: 1, repness: 2, repnessTest: 1, metric: 2, nSuccess: 38, nSeen: 44 }],
+          statementStats: [stat(12, 13, 31), stat(13, 38, 6), stat(26, 22, 10)],
+        },
+        {
+          id: 1,
+          label: "B",
+          size: 27,
+          center: [1, 0],
+          representative: [{ sid: 12, direction: "agree", prob: 0.77, probTest: 1, repness: 2, repnessTest: 1, metric: 2, nSuccess: 20, nSeen: 26 }],
+          statementStats: [stat(12, 20, 6), stat(13, 13, 13), stat(26, 5, 11)],
+        },
+        {
+          id: 2,
+          label: "C",
+          size: 27,
+          center: [-1, 0],
+          representative: [{ sid: 12, direction: "agree", prob: 0.15, probTest: 1, repness: 2, repnessTest: 1, metric: 2, nSuccess: 4, nSeen: 26 }],
+          // B↔C 互換後，#13 對 A(86%) vs C(73%) 差距僅 13% (<35%)，#26 A(69%) vs C(46%) 差距僅 23% (<35%)，但格子皆可公佈
+          statementStats: [stat(12, 4, 22), stat(13, 19, 7), stat(26, 6, 7)],
+        },
+      ],
+    };
+
+    const snapshot = {
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      mathRevision: 1000,
+      groupPortraits: [
+        {
+          groupId: 0,
+          groupLabel: "A",
+          size: 45,
+          title: "Group A",
+          summary: "Summary A",
+          keyStances: [
+            { sid: 13, stance: "agree" as const, summary: "Stance 13" },
+            { sid: 26, stance: "agree" as const, summary: "Stance 26 (still publishable cell)" },
+          ],
+          citedStatementIds: [13, 26],
+        },
+        {
+          groupId: 2,
+          groupLabel: "C",
+          size: 27,
+          title: "Group C",
+          summary: "Summary C",
+          keyStances: [{ sid: 12, stance: "disagree" as const, summary: "Stance 12" }],
+          citedStatementIds: [12],
+        },
+      ],
+      tensions: [
+        {
+          groupAId: 0,
+          groupALabel: "A",
+          groupBId: 2,
+          groupBLabel: "C",
+          topic: "Country guarantees",
+          groupAPerspective: "A supports #13",
+          groupBPerspective: "C weights #12",
+          tensions: "Tension between sovereignty and individual parity",
+          bridgingQuestion: "How to balance both?",
+          citedStatementIds: [12, 13],
+        },
+        {
+          groupAId: 0,
+          groupALabel: "A",
+          groupBId: 2,
+          groupBLabel: "C",
+          topic: "Affected occupations",
+          groupAPerspective: "A supports #26",
+          groupBPerspective: "C cautious on #26",
+          tensions: "Reserved seats vs equal odds",
+          bridgingQuestion: "How to include affected voices?",
+          citedStatementIds: [26],
+        },
+      ],
+    };
+
+    const preserved = dropUnreportableGroups(snapshot, mathShifted);
+    expect(preserved.tensions).toHaveLength(2);
+    expect(preserved.groupPortraits[0]!.keyStances.map((s) => s.sid)).toEqual([13, 26]);
+  });
+
+  it("即使為等候冷卻的現行隱私版快照，若群縮水低於 k-匿名下限或格子被抑制仍嚴格移除", () => {
+    const mathRedacted: MathResult = {
+      nParticipantsTotal: 50,
+      nParticipantsClustered: 50,
+      nStatements: 2,
+      nVotes: 100,
+      k: 3,
+      inclusionThreshold: 2,
+      computedAt: 2000,
+      points: [],
+      statementStats: [stat(12, 30, 10), stat(26, 20, 5)],
+      consensus: { agree: [], disagree: [] },
+      groups: [
+        {
+          id: 0,
+          label: "A",
+          size: 30,
+          center: [0, 0],
+          representative: [{ sid: 12, direction: "agree", prob: 0.9, probTest: 1, repness: 2, repnessTest: 1, metric: 2, nSuccess: 27, nSeen: 30 }],
+          // sid 26 被逐格抑制（未出現在 group.statementStats）
+          statementStats: [stat(12, 27, 3)],
+        },
+        {
+          id: 1,
+          label: "B",
+          size: 18,
+          center: [1, 0],
+          representative: [{ sid: 12, direction: "disagree", prob: 0.8, probTest: 1, repness: 2, repnessTest: 1, metric: 2, nSuccess: 3, nSeen: 15 }],
+          statementStats: [stat(12, 3, 12)],
+        },
+        {
+          id: 2,
+          label: "C",
+          size: MIN_GROUP_STATS_SIZE - 1,
+          center: [-1, 0],
+          representative: [],
+        },
+      ],
+    };
+
+    const snapshot = {
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      mathRevision: 1000,
+      groupPortraits: [
+        {
+          groupId: 0,
+          groupLabel: "A",
+          size: 30,
+          title: "Group A",
+          summary: "Summary A",
+          keyStances: [
+            { sid: 12, stance: "agree" as const, summary: "Published stance" },
+            { sid: 26, stance: "agree" as const, summary: "Suppressed stance" },
+          ],
+          citedStatementIds: [12, 26],
+        },
+        {
+          groupId: 2,
+          groupLabel: "C",
+          size: MIN_GROUP_STATS_SIZE - 1,
+          title: "Tiny C",
+          summary: "Should be dropped",
+          keyStances: [{ sid: 12, stance: "disagree" as const, summary: "Tiny stance" }],
+          citedStatementIds: [12],
+        },
+      ],
+      tensions: [
+        {
+          groupAId: 0,
+          groupALabel: "A",
+          groupBId: 1,
+          groupBLabel: "B",
+          topic: "Suppressed cell #26",
+          groupAPerspective: "a",
+          groupBPerspective: "b",
+          tensions: "t",
+          bridgingQuestion: "q",
+          citedStatementIds: [26],
+        },
+        {
+          groupAId: 0,
+          groupALabel: "A",
+          groupBId: 2,
+          groupBLabel: "C",
+          topic: "Small group C",
+          groupAPerspective: "a",
+          groupBPerspective: "c",
+          tensions: "t",
+          bridgingQuestion: "q",
+          citedStatementIds: [12],
+        },
+      ],
+    };
+
+    const filtered = dropUnreportableGroups(snapshot, mathRedacted);
+    expect(filtered.groupPortraits.map((p) => p.groupId)).toEqual([0]);
+    expect(filtered.groupPortraits[0]!.keyStances.map((s) => s.sid)).toEqual([12]);
+    expect(filtered.tensions).toEqual([]);
   });
 });

@@ -817,6 +817,13 @@ describe("Edge HTTP Security Hardening", () => {
         makeExecCtx(),
       );
       expect(sRes.headers.get("Cache-Control")).toBe("public, max-age=300, s-maxage=300");
+
+      const sUnpinnedRes = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/synthesis/translate?lang=ja`),
+        env,
+        makeExecCtx(),
+      );
+      expect(sUnpinnedRes.headers.get("Cache-Control")).toBe("public, max-age=0, s-maxage=30");
     });
   });
 

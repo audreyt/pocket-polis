@@ -3415,19 +3415,19 @@ export class Conversation extends DurableObject<Env> {
     if (math && (math.result.nParticipantsClustered < 4 || math.result.groups.length < 2)) {
       return { ok: false, error: "synthesis not ready", status: 404 };
     }
-    const synthesis = math ? dropUnreportableGroups(afterMathReady, math.result) : afterMathReady;
+    const publicSynthesis = math ? dropUnreportableGroups(afterMathReady, math.result) : afterMathReady;
 
-    if ((synthesis.lang === "en" && lang === "en") || (synthesis.lang === "zh" && lang === "zh-TW")) {
+    if ((afterMathReady.lang === "en" && lang === "en") || (afterMathReady.lang === "zh" && lang === "zh-TW")) {
       return {
         ok: true,
-        result: { ...synthesis, translated: false, cached: true },
+        result: { ...publicSynthesis, translated: false, cached: true },
       };
     }
 
     const cachedRow = this.sql()
       .exec(
         `SELECT payload_json, source FROM synthesis_translations WHERE generated_at = ? AND lang = ?`,
-        synthesis.generatedAt,
+        afterMathReady.generatedAt,
         lang,
       )
       .toArray()[0] as { payload_json?: unknown; source?: unknown } | undefined;
@@ -3435,7 +3435,7 @@ export class Conversation extends DurableObject<Env> {
       try {
         const parsed = JSON.parse(cachedRow.payload_json) as SensemakingSynthesis;
         const safeCached = math ? dropUnreportableGroups(parsed, math.result) : parsed;
-        if (isTranslatedSynthesisComplete(safeCached, synthesis)) {
+        if (isTranslatedSynthesisComplete(safeCached, publicSynthesis)) {
           return {
             ok: true,
             result: {
@@ -3452,10 +3452,10 @@ export class Conversation extends DurableObject<Env> {
       }
     }
 
-    const inflightKey = `${synthesis.generatedAt}:${lang}`;
+    const inflightKey = `${afterMathReady.generatedAt}:${lang}`;
     let pending = this.inflightSynthesisTranslations.get(inflightKey);
     if (!pending) {
-      pending = this.runAiSynthesisTranslation(id, synthesis, lang, settings.title, now).finally(() => {
+      pending = this.runAiSynthesisTranslation(id, afterMathReady, lang, settings.title, now).finally(() => {
         this.inflightSynthesisTranslations.delete(inflightKey);
       });
       this.inflightSynthesisTranslations.set(inflightKey, pending);
@@ -3463,10 +3463,11 @@ export class Conversation extends DurableObject<Env> {
     const resolved = await pending;
     // C-F5: Revalidate synthesis generatedAt AFTER await (including fallback) before returning.
     const latestReady = this.readReadySynthesis();
-    if (!latestReady || !isSynthesisPrivacyCurrent(latestReady) || latestReady.generatedAt !== synthesis.generatedAt) {
+    if (!latestReady || !isSynthesisPrivacyCurrent(latestReady) || latestReady.generatedAt !== afterMathReady.generatedAt) {
       return { ok: false, error: "synthesis not ready", status: 404 };
     }
-    const { fallback, ...result } = resolved;
+    const { fallback, ...rawResult } = resolved;
+    const result = math ? dropUnreportableGroups(rawResult, math.result) : rawResult;
     return { ok: true, result, ...(fallback ? { fallback: true } : {}) };
   }
 

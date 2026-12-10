@@ -1581,6 +1581,214 @@ describe("C-F5 & C-F6: Post-await revalidation on translations and pre-claim/pre
     expect(aiRun).toHaveBeenCalledTimes(1);
   });
 
+  it("translateSynthesis persists full tensions to SQLite even when live math shifts (B↔C swap) or temporarily drops a group", async () => {
+    const aiRun = vi.fn().mockResolvedValue({
+      output_text: JSON.stringify({
+        overview: { summary: "完整繁中綜整。", participantContext: "99 位參與者分為 3 群。" },
+        themes: [{ id: "t1", title: "代表制度", description: "討論各國與個人代表權。" }],
+        commonGround: { summary: "共同基礎。", keyPoints: [{ idx: 0, title: "面向公部門", description: "建議應送交政府機構。" }] },
+        groupPortraits: [
+          { groupId: 0, title: "第 A 群", summary: "A 群摘要", keyStances: [{ sid: 1, summary: "支持意見一" }] },
+          { groupId: 1, title: "第 B 群", summary: "B 群摘要", keyStances: [{ sid: 2, summary: "支持意見二" }] },
+          { groupId: 2, title: "第 C 群", summary: "C 群摘要", keyStances: [{ sid: 1, summary: "保留態度" }] },
+        ],
+        tensions: [
+          {
+            idx: 0,
+            topic: "國家保障名額強度",
+            groupAPerspective: "A 群支持每國一席",
+            groupBPerspective: "C 群偏向比例代表",
+            tensions: "主權席次與個人機會均等的張力",
+            bridgingQuestion: "如何兼顧國家代表性與個人公平？",
+          },
+        ],
+      }),
+    });
+
+    const h = createDoHarness({
+      AI: { run: aiRun },
+      NEURON_COORDINATOR: { getByName: () => ({ reserve: vi.fn().mockResolvedValue(true) }) },
+    });
+    const now = Date.UTC(2026, 11, 10, 1, 10, 0);
+    const { id, conv, sql } = await h.initPoll("syntr00002", { title: "AI Governance" }, ["S1", "S2", "S3"], now);
+
+    const readyEn: SensemakingSynthesis = {
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      generationMode: "ai",
+      model: "meta/muse-ember-1.1",
+      generatedAt: now,
+      mathRevision: now - 1000,
+      isStale: false,
+      provenance: { generatedAt: now, mathRevision: now - 1000, participantCount: 99, clusteredCount: 99, statementCount: 3, voteCount: 297, groupCount: 3 },
+      lang: "en",
+      overview: { summary: "Complete EN synthesis.", participantContext: "99 participants in 3 groups.", citedStatementIds: [1] },
+      themes: [{ id: "t1", title: "Representation", description: "Model of seats.", primaryStatementIds: [1], secondaryStatementIds: [], statementIds: [1] }],
+      commonGround: { summary: "Shared baseline.", keyPoints: [{ title: "Target public bodies", description: "Address governments.", direction: "agree", citedStatementIds: [3] }] },
+      groupPortraits: [
+        { groupId: 0, groupLabel: "A", size: 45, title: "Group A", summary: "A view", keyStances: [{ sid: 1, stance: "agree", summary: "Supports #1" }], citedStatementIds: [1] },
+        { groupId: 1, groupLabel: "B", size: 27, title: "Group B", summary: "B view", keyStances: [{ sid: 2, stance: "agree", summary: "Supports #2" }], citedStatementIds: [2] },
+        { groupId: 2, groupLabel: "C", size: 27, title: "Group C", summary: "C view", keyStances: [{ sid: 1, stance: "disagree", summary: "Cool on #1" }], citedStatementIds: [1] },
+      ],
+      tensions: [
+        {
+          topic: "Country guarantees",
+          groupAId: 0,
+          groupALabel: "A",
+          groupBId: 2,
+          groupBLabel: "C",
+          groupAPerspective: "Group A backs country seats.",
+          groupBPerspective: "Group C backs equal odds.",
+          tensions: "Sovereign presence vs demographic parity.",
+          bridgingQuestion: "How can both values be balanced?",
+          citedStatementIds: [1, 2],
+        },
+      ],
+    };
+    (conv as any).setMeta("synthesis_data", JSON.stringify(readyEn));
+
+    // Shifted math after B<->C swap: group 0 vs 2 gap on #1 and #2 is < 0.35, while group 2 temporarily shrank to size 2
+    const getResultsSpy = vi.spyOn(conv, "getResults").mockResolvedValue({
+      result: {
+        conversationId: id,
+        computedAt: now,
+        nParticipantsTotal: 99,
+        nParticipantsClustered: 99,
+        nVotes: 297,
+        nStatements: 3,
+        inclusionThreshold: 2,
+        k: 3,
+        silhouette: 0.41,
+        points: [],
+        groups: [
+          {
+            id: 0,
+            label: "A",
+            size: 45,
+            center: [1, 0],
+            representative: [{ sid: 1, direction: "agree", prob: 0.85, probTest: 1, repness: 2, repnessTest: 1, metric: 2, nSuccess: 17, nSeen: 20 }],
+            statementStats: [
+              { sid: 1, agrees: 17, disagrees: 3, passes: 0, seen: 20 },
+              { sid: 2, agrees: 12, disagrees: 8, passes: 0, seen: 20 },
+              { sid: 3, agrees: 19, disagrees: 1, passes: 0, seen: 20 },
+            ],
+          },
+          {
+            id: 1,
+            label: "B",
+            size: 52,
+            center: [0, 1],
+            representative: [{ sid: 2, direction: "agree", prob: 0.8, probTest: 1, repness: 2, repnessTest: 1, metric: 2, nSuccess: 16, nSeen: 20 }],
+            statementStats: [
+              { sid: 1, agrees: 4, disagrees: 16, passes: 0, seen: 20 },
+              { sid: 2, agrees: 16, disagrees: 4, passes: 0, seen: 20 },
+              { sid: 3, agrees: 18, disagrees: 2, passes: 0, seen: 20 },
+            ],
+          },
+          {
+            id: 2,
+            label: "C",
+            size: 2,
+            center: [-1, 0],
+            representative: [],
+          },
+        ],
+        consensus: { agree: [{ sid: 3, prob: 0.9, pVal: 0.01 }], disagree: [] },
+        statementStats: [
+          { sid: 1, agrees: 21, disagrees: 19, passes: 0, seen: 40 },
+          { sid: 2, agrees: 28, disagrees: 12, passes: 0, seen: 40 },
+          { sid: 3, agrees: 37, disagrees: 3, passes: 0, seen: 40 },
+        ],
+      },
+      you: null,
+    });
+
+    // While group C < k, response enforces k-anonymity (drops C from output), yet SQLite stores complete afterMathReady translation!
+    const shrunkRes = await conv.translateSynthesis("zh-TW", now + 10);
+    expect(shrunkRes.ok).toBe(true);
+    if (shrunkRes.ok) {
+      expect(shrunkRes.result.tensions).toEqual([]);
+      expect(shrunkRes.result.groupPortraits.map((p) => p.groupId)).toEqual([0, 1]);
+    }
+    const storedRow = sql
+      .exec(`SELECT payload_json FROM synthesis_translations WHERE generated_at = ? AND lang = 'zh-TW'`, now)
+      .toArray()[0] as { payload_json: string };
+    const storedParsed = JSON.parse(storedRow.payload_json) as SensemakingSynthesis;
+    expect(storedParsed.tensions).toHaveLength(1);
+    expect(storedParsed.tensions[0]!.topic).toBe("國家保障名額強度");
+    expect(storedParsed.groupPortraits).toHaveLength(3);
+
+    // Next math tick: group C returns >= k (27), stale mathRevision != computedAt, B<->C swap (<0.35 gap) -> cached SQLite translation serves complete tension cleanly without extra AI calls!
+    getResultsSpy.mockResolvedValue({
+      result: {
+        conversationId: id,
+        computedAt: now + 50,
+        nParticipantsTotal: 99,
+        nParticipantsClustered: 99,
+        nVotes: 297,
+        nStatements: 3,
+        inclusionThreshold: 2,
+        k: 3,
+        silhouette: 0.41,
+        points: [],
+        groups: [
+          {
+            id: 0,
+            label: "A",
+            size: 45,
+            center: [1, 0],
+            representative: [{ sid: 1, direction: "agree", prob: 0.85, probTest: 1, repness: 2, repnessTest: 1, metric: 2, nSuccess: 17, nSeen: 20 }],
+            statementStats: [
+              { sid: 1, agrees: 17, disagrees: 3, passes: 0, seen: 20 },
+              { sid: 2, agrees: 12, disagrees: 8, passes: 0, seen: 20 },
+              { sid: 3, agrees: 19, disagrees: 1, passes: 0, seen: 20 },
+            ],
+          },
+          {
+            id: 1,
+            label: "B",
+            size: 27,
+            center: [0, 1],
+            representative: [{ sid: 2, direction: "agree", prob: 0.8, probTest: 1, repness: 2, repnessTest: 1, metric: 2, nSuccess: 16, nSeen: 20 }],
+            statementStats: [
+              { sid: 1, agrees: 4, disagrees: 16, passes: 0, seen: 20 },
+              { sid: 2, agrees: 16, disagrees: 4, passes: 0, seen: 20 },
+              { sid: 3, agrees: 18, disagrees: 2, passes: 0, seen: 20 },
+            ],
+          },
+          {
+            id: 2,
+            label: "C",
+            size: 27,
+            center: [-1, 0],
+            representative: [],
+            statementStats: [
+              { sid: 1, agrees: 14, disagrees: 6, passes: 0, seen: 20 },
+              { sid: 2, agrees: 11, disagrees: 9, passes: 0, seen: 20 },
+              { sid: 3, agrees: 18, disagrees: 2, passes: 0, seen: 20 },
+            ],
+          },
+        ],
+        consensus: { agree: [{ sid: 3, prob: 0.9, pVal: 0.01 }], disagree: [] },
+        statementStats: [
+          { sid: 1, agrees: 35, disagrees: 25, passes: 0, seen: 60 },
+          { sid: 2, agrees: 39, disagrees: 21, passes: 0, seen: 60 },
+          { sid: 3, agrees: 55, disagrees: 5, passes: 0, seen: 60 },
+        ],
+      },
+      you: null,
+    });
+    const swappedRes = await conv.translateSynthesis("zh-TW", now + 60);
+    expect(swappedRes.ok).toBe(true);
+    if (swappedRes.ok) {
+      expect(swappedRes.result.cached).toBe(true);
+      expect(swappedRes.result.tensions).toHaveLength(1);
+      expect(swappedRes.result.tensions[0]!.topic).toBe("國家保障名額強度");
+    }
+    expect(aiRun).toHaveBeenCalledTimes(1);
+  });
+
   it("approving or adding statements during cooldown preserves AI synthesis and translations (isStale: true), while rejecting clears them immediately", async () => {
     const h = createDoHarness({ SYNTHESIS_COOLDOWN_MS: "120000" });
     const now = Date.UTC(2026, 11, 9, 16, 42, 0);

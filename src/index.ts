@@ -1481,10 +1481,16 @@ async function handleConversationApi(
     if (typeof res.result.generatedAt === "number") {
       recordSynthesisRev(conversationId, res.result.generatedAt);
     }
-    // M-09: Shorten s-maxage on revocable synthesis translations from 86400s to 300s.
+    const hasValidRev = /^\d+$/.test(url.searchParams.get("rev") ?? "");
+    // M-09: Rev-pinned synthesis translations stay cacheable for 300s (60s on fallback);
+    // unpinned latest requests match /synthesis freshness so clients do not lag 5 minutes behind.
     const cacheControl = res.fallback
-      ? "public, max-age=60, s-maxage=60"
-      : "public, max-age=300, s-maxage=300";
+      ? hasValidRev
+        ? "public, max-age=60, s-maxage=60"
+        : "public, max-age=0, s-maxage=15"
+      : hasValidRev
+        ? "public, max-age=300, s-maxage=300"
+        : "public, max-age=0, s-maxage=30";
     return json(res.result, 200, { "Cache-Control": cacheControl });
   }
 
