@@ -1322,6 +1322,219 @@ describe("C-F5 & C-F6: Post-await revalidation on translations and pre-claim/pre
     expect(persisted).toHaveLength(0);
   });
 
+  it("unpinned translateSynthesis follows onto newer ready cached synthesis instead of returning 404 mid-flight", async () => {
+    let releaseAi!: () => void;
+    const gate = new Promise<void>((r) => {
+      releaseAi = r;
+    });
+    const aiRun = vi.fn(async () => {
+      await gate;
+      return {
+        response: JSON.stringify({
+          overview: { summary: "古い日本語の要約。", participantContext: "10人の投票者" },
+          themes: [],
+          commonGround: { summary: "古い共通基盤。", keyPoints: [] },
+          groupPortraits: [],
+          tensions: [],
+        }),
+      };
+    });
+    const h = createDoHarness({
+      AI: { run: aiRun },
+      NEURON_COORDINATOR: { getByName: () => ({ reserve: vi.fn().mockResolvedValue(true) }) },
+    });
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { conv, sql } = await h.initPoll("cf5next001", {}, ["S1", "S2", "S3"], now);
+
+    const rev1 = now - 5000;
+    const rev2 = now - 1000;
+    const makeReady = (generatedAt: number): SensemakingSynthesis => ({
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      model: "meta/muse-ember-1.1",
+      generatedAt,
+      mathRevision: generatedAt,
+      lang: "en",
+      overview: { summary: "Original summary", participantContext: "10 voters", citedStatementIds: [1] },
+      themes: [],
+      commonGround: { summary: "CG", keyPoints: [] },
+      groupPortraits: [],
+      tensions: [],
+      provenance: {
+        generatedAt,
+        mathRevision: generatedAt,
+        participantCount: 10,
+        clusteredCount: 10,
+        statementCount: 3,
+        voteCount: 30,
+        groupCount: 2,
+      },
+    });
+    (conv as any).setMeta("synthesis_data", JSON.stringify(makeReady(rev1)));
+    vi.spyOn(conv, "getResults").mockResolvedValue({
+      result: {
+        conversationId: "cf5next001",
+        computedAt: rev2,
+        nParticipantsTotal: 10,
+        nParticipantsClustered: 10,
+        nVotes: 30,
+        nStatements: 3,
+        inclusionThreshold: 2,
+        k: 2,
+        silhouette: 0.7,
+        points: [],
+        groups: [
+          { id: 0, label: "A", size: 5, center: [1, 0], representative: [], statementStats: [] },
+          { id: 1, label: "B", size: 5, center: [-1, 0], representative: [], statementStats: [] },
+        ],
+        consensus: { agree: [], disagree: [] },
+        statementStats: [],
+      },
+      you: null,
+    });
+
+    const inflight = conv.translateSynthesis("ja", now);
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    expect(aiRun).toHaveBeenCalledTimes(1);
+
+    // A newer ready synthesis rev2 lands with its ja translation already prewarm-cached
+    const rev2Ready = makeReady(rev2);
+    const rev2CachedJa: SensemakingSynthesis = {
+      ...rev2Ready,
+      overview: { ...rev2Ready.overview, summary: "新しい日本語の要約。", participantContext: "10人の投票者" },
+      commonGround: { ...rev2Ready.commonGround, summary: "新しい共通基盤。" },
+      translated: true,
+      translatedLang: "ja",
+      translationSource: "ai-ember",
+    };
+    (conv as any).setMeta("synthesis_data", JSON.stringify(rev2Ready));
+    sql.exec(
+      `INSERT INTO synthesis_translations (generated_at, lang, payload_json, source, updated_at) VALUES (?, 'ja', ?, 'ai-ember', ?)`,
+      rev2,
+      JSON.stringify(rev2CachedJa),
+      now,
+    );
+    releaseAi();
+
+    const res = await inflight;
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.result.generatedAt).toBe(rev2);
+      expect(res.result.translated).toBe(true);
+      expect(res.result.cached).toBe(true);
+      expect(res.result.overview.summary).toBe("新しい日本語の要約。");
+    }
+    expect(aiRun).toHaveBeenCalledTimes(1);
+    const persistedRevs = sql.exec(`SELECT generated_at FROM synthesis_translations`).toArray();
+    expect(persistedRevs.map((r) => Number(r.generated_at))).toEqual([rev2]);
+  });
+
+  it("unpinned translateSynthesis retries once for uncached newer ready synthesis mid-flight", async () => {
+    let releaseFirst!: () => void;
+    const gate = new Promise<void>((r) => {
+      releaseFirst = r;
+    });
+    let call = 0;
+    const aiRun = vi.fn(async () => {
+      call++;
+      if (call === 1) {
+        await gate;
+        return {
+          response: JSON.stringify({
+            overview: { summary: "古い日本語の要約。", participantContext: "10人の投票者" },
+            themes: [],
+            commonGround: { summary: "古い共通基盤。", keyPoints: [] },
+            groupPortraits: [],
+            tensions: [],
+          }),
+        };
+      }
+      return {
+        response: JSON.stringify({
+          overview: { summary: "再試行された日本語の要約。", participantContext: "10人の投票者" },
+          themes: [],
+          commonGround: { summary: "新しい共通基盤。", keyPoints: [] },
+          groupPortraits: [],
+          tensions: [],
+        }),
+      };
+    });
+    const h = createDoHarness({
+      AI: { run: aiRun },
+      NEURON_COORDINATOR: { getByName: () => ({ reserve: vi.fn().mockResolvedValue(true) }) },
+    });
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { conv, sql } = await h.initPoll("cf5next002", {}, ["S1", "S2", "S3"], now);
+
+    const rev1 = now - 5000;
+    const rev2 = now - 1000;
+    const makeReady = (generatedAt: number): SensemakingSynthesis => ({
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      model: "meta/muse-ember-1.1",
+      generatedAt,
+      mathRevision: generatedAt,
+      lang: "en",
+      overview: { summary: "Original summary", participantContext: "10 voters", citedStatementIds: [1] },
+      themes: [],
+      commonGround: { summary: "CG", keyPoints: [] },
+      groupPortraits: [],
+      tensions: [],
+      provenance: {
+        generatedAt,
+        mathRevision: generatedAt,
+        participantCount: 10,
+        clusteredCount: 10,
+        statementCount: 3,
+        voteCount: 30,
+        groupCount: 2,
+      },
+    });
+    (conv as any).setMeta("synthesis_data", JSON.stringify(makeReady(rev1)));
+    vi.spyOn(conv, "getResults").mockResolvedValue({
+      result: {
+        conversationId: "cf5next002",
+        computedAt: rev2,
+        nParticipantsTotal: 10,
+        nParticipantsClustered: 10,
+        nVotes: 30,
+        nStatements: 3,
+        inclusionThreshold: 2,
+        k: 2,
+        silhouette: 0.7,
+        points: [],
+        groups: [
+          { id: 0, label: "A", size: 5, center: [1, 0], representative: [], statementStats: [] },
+          { id: 1, label: "B", size: 5, center: [-1, 0], representative: [], statementStats: [] },
+        ],
+        consensus: { agree: [], disagree: [] },
+        statementStats: [],
+      },
+      you: null,
+    });
+
+    const inflight = conv.translateSynthesis("ja", now);
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    expect(aiRun).toHaveBeenCalledTimes(1);
+
+    (conv as any).setMeta("synthesis_data", JSON.stringify(makeReady(rev2)));
+    releaseFirst();
+
+    const res = await inflight;
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.result.generatedAt).toBe(rev2);
+      expect(res.result.translated).toBe(true);
+      expect(res.result.cached).toBe(false);
+      expect(res.result.overview.summary).toBe("再試行された日本語の要約。");
+    }
+    expect(aiRun).toHaveBeenCalledTimes(2);
+    const persistedRevs = sql.exec(`SELECT generated_at FROM synthesis_translations`).toArray();
+    expect(persistedRevs.map((r) => Number(r.generated_at))).toEqual([rev2]);
+  });
+
   it("C-F6: superseded synthesis job never writes SYNTHESIS_AI_CLAIM_KEY or calls NeuronCoordinator.reserve()", async () => {
     const reserveSpy = vi.fn().mockResolvedValue(true);
     const aiRun = vi.fn().mockResolvedValue({ response: "{}" });

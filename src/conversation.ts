@@ -3415,79 +3415,99 @@ export class Conversation extends DurableObject<Env> {
     const lang = canonicalizeLocale(rawLang);
     if (!lang) return { ok: false, error: "unsupported language", status: 400 };
 
-    const ready = this.readReadySynthesis();
-    if (!ready || !isSynthesisPrivacyCurrent(ready)) {
-      return { ok: false, error: "synthesis not ready", status: 404 };
-    }
-    if (expectedGeneratedAt !== undefined && ready.generatedAt !== expectedGeneratedAt) {
-      return { ok: false, error: "synthesis revision mismatch", status: 409 };
-    }
-
-    const math = await this.getResults(null, now);
-    // C-F5: Revalidate synthesis generatedAt after awaiting getResults().
-    const afterMathReady = this.readReadySynthesis();
-    if (!afterMathReady || !isSynthesisPrivacyCurrent(afterMathReady) || afterMathReady.generatedAt !== ready.generatedAt) {
-      return { ok: false, error: "synthesis not ready", status: 404 };
-    }
-    // Keep /synthesis/translate consistent with /synthesis: never serve or cache a gutted
-    // single-group translation while the conversation has insufficient groups/participants.
-    if (math && (math.result.nParticipantsClustered < 4 || math.result.groups.length < 2)) {
-      return { ok: false, error: "synthesis not ready", status: 404 };
-    }
-    const publicSynthesis = math ? dropUnreportableGroups(afterMathReady, math.result) : afterMathReady;
-
-    if ((afterMathReady.lang === "en" && lang === "en") || (afterMathReady.lang === "zh" && lang === "zh-TW")) {
-      return {
-        ok: true,
-        result: { ...publicSynthesis, translated: false, cached: true },
-      };
-    }
-
-    const cachedRow = this.sql()
-      .exec(
-        `SELECT payload_json, source FROM synthesis_translations WHERE generated_at = ? AND lang = ?`,
-        afterMathReady.generatedAt,
-        lang,
-      )
-      .toArray()[0] as { payload_json?: unknown; source?: unknown } | undefined;
-    if (typeof cachedRow?.payload_json === "string" && cachedRow.payload_json) {
-      try {
-        const parsed = JSON.parse(cachedRow.payload_json) as SensemakingSynthesis;
-        const safeCached = math ? dropUnreportableGroups(parsed, math.result) : parsed;
-        if (isTranslatedSynthesisComplete(safeCached, publicSynthesis, lang)) {
-          return {
-            ok: true,
-            result: {
-              ...safeCached,
-              translated: true,
-              translatedLang: lang,
-              translationSource: typeof cachedRow.source === "string" ? cachedRow.source : safeCached.translationSource,
-              cached: true,
-            },
-          };
-        }
-      } catch {
-        // Corrupted cache row: re-translate below.
+    // Unpinned callers (HTTP /synthesis/translate without expectedGeneratedAt) retry once
+    // if a newer ready synthesis supersedes the prior revision mid-flight instead of failing with 404.
+    const maxAttempts = expectedGeneratedAt === undefined ? 2 : 1;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const ready = this.readReadySynthesis();
+      if (!ready || !isSynthesisPrivacyCurrent(ready)) {
+        return { ok: false, error: "synthesis not ready", status: 404 };
       }
+      if (expectedGeneratedAt !== undefined && ready.generatedAt !== expectedGeneratedAt) {
+        return { ok: false, error: "synthesis revision mismatch", status: 409 };
+      }
+
+      const math = await this.getResults(null, now);
+      // C-F5: Revalidate synthesis generatedAt after awaiting getResults().
+      const afterMathReady = this.readReadySynthesis();
+      if (!afterMathReady || !isSynthesisPrivacyCurrent(afterMathReady)) {
+        return { ok: false, error: "synthesis not ready", status: 404 };
+      }
+      if (expectedGeneratedAt !== undefined && afterMathReady.generatedAt !== expectedGeneratedAt) {
+        return { ok: false, error: "synthesis revision mismatch", status: 409 };
+      }
+      if (afterMathReady.generatedAt !== ready.generatedAt) {
+        if (attempt + 1 < maxAttempts) continue;
+        return { ok: false, error: "synthesis not ready", status: 404 };
+      }
+      // Keep /synthesis/translate consistent with /synthesis: never serve or cache a gutted
+      // single-group translation while the conversation has insufficient groups/participants.
+      if (math && (math.result.nParticipantsClustered < 4 || math.result.groups.length < 2)) {
+        return { ok: false, error: "synthesis not ready", status: 404 };
+      }
+      const publicSynthesis = math ? dropUnreportableGroups(afterMathReady, math.result) : afterMathReady;
+
+      if ((afterMathReady.lang === "en" && lang === "en") || (afterMathReady.lang === "zh" && lang === "zh-TW")) {
+        return {
+          ok: true,
+          result: { ...publicSynthesis, translated: false, cached: true },
+        };
+      }
+
+      const cachedRow = this.sql()
+        .exec(
+          `SELECT payload_json, source FROM synthesis_translations WHERE generated_at = ? AND lang = ?`,
+          afterMathReady.generatedAt,
+          lang,
+        )
+        .toArray()[0] as { payload_json?: unknown; source?: unknown } | undefined;
+      if (typeof cachedRow?.payload_json === "string" && cachedRow.payload_json) {
+        try {
+          const parsed = JSON.parse(cachedRow.payload_json) as SensemakingSynthesis;
+          const safeCached = math ? dropUnreportableGroups(parsed, math.result) : parsed;
+          if (isTranslatedSynthesisComplete(safeCached, publicSynthesis, lang)) {
+            return {
+              ok: true,
+              result: {
+                ...safeCached,
+                translated: true,
+                translatedLang: lang,
+                translationSource: typeof cachedRow.source === "string" ? cachedRow.source : safeCached.translationSource,
+                cached: true,
+              },
+            };
+          }
+        } catch {
+          // Corrupted cache row: re-translate below.
+        }
+      }
+
+      const inflightKey = `${afterMathReady.generatedAt}:${lang}`;
+      let pending = this.inflightSynthesisTranslations.get(inflightKey);
+      if (!pending) {
+        pending = this.runAiSynthesisTranslation(id, afterMathReady, lang, settings.title, now).finally(() => {
+          this.inflightSynthesisTranslations.delete(inflightKey);
+        });
+        this.inflightSynthesisTranslations.set(inflightKey, pending);
+      }
+      const resolved = await pending;
+      // C-F5: Revalidate synthesis generatedAt AFTER await (including fallback) before returning.
+      const latestReady = this.readReadySynthesis();
+      if (!latestReady || !isSynthesisPrivacyCurrent(latestReady)) {
+        return { ok: false, error: "synthesis not ready", status: 404 };
+      }
+      if (latestReady.generatedAt !== afterMathReady.generatedAt) {
+        if (expectedGeneratedAt === undefined && attempt + 1 < maxAttempts) {
+          continue;
+        }
+        return { ok: false, error: "synthesis not ready", status: 404 };
+      }
+      const { fallback, ...rawResult } = resolved;
+      const result = math ? dropUnreportableGroups(rawResult, math.result) : rawResult;
+      return { ok: true, result, ...(fallback ? { fallback: true } : {}) };
     }
 
-    const inflightKey = `${afterMathReady.generatedAt}:${lang}`;
-    let pending = this.inflightSynthesisTranslations.get(inflightKey);
-    if (!pending) {
-      pending = this.runAiSynthesisTranslation(id, afterMathReady, lang, settings.title, now).finally(() => {
-        this.inflightSynthesisTranslations.delete(inflightKey);
-      });
-      this.inflightSynthesisTranslations.set(inflightKey, pending);
-    }
-    const resolved = await pending;
-    // C-F5: Revalidate synthesis generatedAt AFTER await (including fallback) before returning.
-    const latestReady = this.readReadySynthesis();
-    if (!latestReady || !isSynthesisPrivacyCurrent(latestReady) || latestReady.generatedAt !== afterMathReady.generatedAt) {
-      return { ok: false, error: "synthesis not ready", status: 404 };
-    }
-    const { fallback, ...rawResult } = resolved;
-    const result = math ? dropUnreportableGroups(rawResult, math.result) : rawResult;
-    return { ok: true, result, ...(fallback ? { fallback: true } : {}) };
+    return { ok: false, error: "synthesis not ready", status: 404 };
   }
 
   private async runAiSynthesisTranslation(

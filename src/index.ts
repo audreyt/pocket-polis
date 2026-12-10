@@ -1502,7 +1502,10 @@ async function handleConversationApi(
         }
       }
     }
-    const hasValidRev = /^\d+$/.test(url.searchParams.get("rev") ?? "");
+    const revParam = url.searchParams.get("rev") ?? "";
+    const hasValidRev =
+      /^\d+$/.test(revParam) &&
+      (typeof res.result.generatedAt !== "number" || Number(revParam) === res.result.generatedAt);
     // M-09: Rev-pinned synthesis translations stay cacheable for 300s (60s on fallback);
     // unpinned latest requests match /synthesis freshness so clients do not lag 5 minutes behind.
     const cacheControl = res.fallback
