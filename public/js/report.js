@@ -85,6 +85,7 @@ function setPresentMode(enabled, options = {}) {
   }
   if (currentMathResult) {
     renderBridging(currentMathResult);
+    renderDiverseTensions(currentMathResult);
   }
   updatePresentHud();
   if (currentMathResult) {
@@ -875,6 +876,117 @@ function renderBridging(result) {
   }
 }
 
+function buildDiverseTensionsCard(result) {
+  const dt = result?.diverseTensions;
+  if (!dt || !Array.isArray(dt.stances) || dt.stances.length === 0) return null;
+
+  const pct = Math.round((dt.coverageRatio || 0) * 100);
+  const header = el("div", { class: "diverse-tensions-header" }, [
+    el("h3", {
+      text: tf("r.diverseTensionsTitle", "多元張力光譜（DiverseBJR）", "Diverse tension spectrum (DiverseBJR)"),
+    }),
+    el("span", {
+      class: "badge diverse-coverage-badge",
+      text: tf(
+        "r.diverseTensionsCoverage",
+        "精選 {count} 則立場 · 涵蓋 {pct}%（{covered}／{total} 人）",
+        "{count} stances · covers {pct}% ({covered}/{total} placed)",
+        {
+          count: formatNumber(dt.stances.length, lang),
+          pct: formatNumber(pct, lang),
+          covered: formatNumber(dt.coveredCount, lang),
+          total: formatNumber(dt.nParticipants, lang),
+        },
+      ),
+    }),
+  ]);
+
+  const hint = el("p", {
+    class: "muted",
+    text: tf(
+      "r.diverseTensionsHint",
+      "不依賴分群切塊，以 DiverseBJR 挑出互不重複的分歧立場，與跨群共識互補。",
+      "Selected directly from contested statements via DiverseBJR without cluster slicing, complementing common ground.",
+    ),
+  });
+
+  const list = el("div", { class: "diverse-stance-list" });
+  dt.stances.forEach((stance, idx) => {
+    const stmt = statementIndex.get(stance.sid);
+    const [bodyNode, toggleBtn] = buildStatementTextNode(stmt, `#${stance.sid}`);
+    const seen = Math.max(1, stance.seen || 1);
+    const dirVotes = stance.direction === "agree" ? stance.agrees : stance.disagrees;
+    const dirPct = Math.round((dirVotes / seen) * 100);
+    const dirWord = stance.direction === "agree" ? t("r.agreeWord") : t("r.disagreeWord");
+
+    const bar = el("div", { class: "vote-bar" });
+    for (const [cls, n] of [
+      ["agree", stance.agrees],
+      ["disagree", stance.disagrees],
+      ["pass", stance.passes],
+    ]) {
+      const seg = el("div", { class: cls });
+      seg.style.width = `${(n / seen) * 100}%`;
+      bar.append(seg);
+    }
+
+    const tallyText = t("r.tallyShort", {
+      a: formatNumber(stance.agrees, lang),
+      d: formatNumber(stance.disagrees, lang),
+      p: formatNumber(stance.passes, lang),
+      n: formatNumber(stance.seen, lang),
+    });
+
+    const row = el("div", { class: `diverse-stance-row stance-${stance.direction}` }, [
+      el("span", { class: "diverse-stance-rank", text: String(idx + 1) }),
+      el("div", { class: "text" }, [
+        el("div", { class: "diverse-stance-top" }, [
+          citationButton(stance.sid),
+          el("span", { class: `tag ${stance.direction}`, text: `${dirPct}% ${dirWord}` }),
+          el("span", {
+            class: "tally-chip",
+            text: `${formatNumber(stance.supportCount, lang)}/${formatNumber(dt.nParticipants, lang)}`,
+          }),
+          el("span", { class: "tally-chip", text: tallyText }),
+          toggleBtn,
+        ]),
+        bodyNode,
+        bar,
+      ]),
+    ]);
+    if (presentMode) {
+      row.classList.add("is-clickable");
+      row.addEventListener("click", (event) => {
+        if (event.target.closest("button")) return;
+        jumpToStatement(stance.sid);
+      });
+    }
+    list.append(row);
+  });
+
+  const credit = el("p", { class: "muted diverse-credit" }, [
+    "DiverseBJR — ",
+    el("a", {
+      href: "https://arxiv.org/abs/2602.15439",
+      target: "_blank",
+      rel: "noopener",
+      text: "Hafid, Berriche & Cointet (2026, arXiv:2602.15439)",
+    }),
+  ]);
+
+  return el("div", { class: "card diverse-tensions-card" }, [header, hint, list, credit]);
+}
+
+function renderDiverseTensions(result) {
+  for (const id of ["diverse-tensions-main", "diverse-tensions-present"]) {
+    const container = document.getElementById(id);
+    if (!container) continue;
+    container.replaceChildren();
+    const card = buildDiverseTensionsCard(result);
+    if (card) container.append(card);
+  }
+}
+
 function renderGroups(result) {
   const container = document.getElementById("groups-container");
   container.replaceChildren();
@@ -1063,6 +1175,7 @@ async function fillMissingStatementTranslations() {
       renderMap(currentMathResult, null);
       renderConsensus(currentMathResult);
       renderBridging(currentMathResult);
+      renderDiverseTensions(currentMathResult);
       renderGroups(currentMathResult);
       renderStatements(currentMathResult);
       if (currentSynthesis && currentSynthesis.status === "ready") {
@@ -1258,6 +1371,7 @@ async function refresh(options = {}) {
   renderMap(result, null);
   renderConsensus(result);
   renderBridging(result);
+  renderDiverseTensions(result);
   renderGroups(result);
 
   // applySynthesis 會在對齊主題篩選後渲染陳述列表；不在此先渲染，避免列表用舊綜整、卡片用新綜整
@@ -1309,14 +1423,24 @@ function stageUrlSync() {
 }
 
 function buildPresenterSteps() {
-  const steps = [{ stage: "map", groupId: null, label: tf("m.uncommonGround", "罕見共識", "Uncommon ground") }];
-  const groups = currentMathResult?.groups || [];
-  for (const g of groups) {
+  const steps = [{ stage: "map", mode: "uncommon", groupId: null, label: tf("m.uncommonGround", "罕見共識", "Uncommon ground") }];
+  if (currentMathResult?.diverseTensions?.stances?.length) {
     steps.push({
       stage: "map",
-      groupId: g.id,
-      label: t("r.groupChip", { label: g.label, size: formatNumber(g.size, lang) }),
+      mode: "diverse",
+      groupId: null,
+      label: tf("m.diverseTensions", "多元張力", "Diverse tensions"),
     });
+  } else {
+    const groups = currentMathResult?.groups || [];
+    for (const g of groups) {
+      steps.push({
+        stage: "map",
+        mode: "group",
+        groupId: g.id,
+        label: t("r.groupChip", { label: g.label, size: formatNumber(g.size, lang) }),
+      });
+    }
   }
   const tCount = currentSynthesis?.tensions?.length || 0;
   const tPages = tCount > 2 ? Math.ceil(tCount / 2) : 1;
@@ -1334,8 +1458,13 @@ function buildPresenterSteps() {
 
 function findCurrentStepIndex(steps) {
   if (presentStage === "map") {
+    const mode = typeof reportMap.getSelectedMode === "function" ? reportMap.getSelectedMode() : null;
+    if (mode === "diverse") {
+      const idx = steps.findIndex((s) => s.stage === "map" && s.mode === "diverse");
+      return idx >= 0 ? idx : 0;
+    }
     const gid = reportMap.getSelectedGroupId();
-    const idx = steps.findIndex((s) => s.stage === "map" && s.groupId === gid);
+    const idx = steps.findIndex((s) => s.stage === "map" && s.groupId === gid && s.mode !== "diverse");
     return idx >= 0 ? idx : 0;
   }
   if (presentStage === "tensions") {
@@ -1359,8 +1488,9 @@ function setPresentStage(nextStage, opts = {}) {
       if (deep) deep.open = true;
     }
   }
-  if (presentStage === "tensions" && currentSynthesis?.tensions) {
-    renderTensions(currentSynthesis.tensions);
+  if (presentStage === "tensions") {
+    if (currentMathResult) renderDiverseTensions(currentMathResult);
+    if (currentSynthesis?.tensions) renderTensions(currentSynthesis.tensions);
   }
   stageUrlSync();
   updatePresentHud();
@@ -1391,7 +1521,11 @@ function stepPresenter(delta) {
   if (!step) return;
   if (step.stage === "map") {
     if (presentStage !== "map") setPresentStage("map");
-    reportMap.selectGroup(step.groupId);
+    if (step.mode === "diverse" && typeof reportMap.selectDiverse === "function") {
+      reportMap.selectDiverse();
+    } else {
+      reportMap.selectGroup(step.groupId);
+    }
   } else if (step.stage === "tensions") {
     setPresentStage("tensions", { page: step.page ?? 0 });
   } else {

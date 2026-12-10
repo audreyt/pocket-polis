@@ -1,4 +1,5 @@
 import { bridgingRank } from "./bridging";
+import { diverseBjrTensions } from "./diverse-bjr";
 import { buildMatrix, inclusionThreshold } from "./matrix";
 import { chooseGroups } from "./kmeans";
 import { powerPCA, projectParticipants } from "./pca";
@@ -63,6 +64,7 @@ export function computeMath(input: PipelineInput): PipelineOutput {
     pointsTotal: 0,
     pointsDownsampled: false,
     bridging: null,
+    diverseTensions: null,
   };
 
   if (matrix.pids.length === 0 || statementIds.length === 0) {
@@ -180,6 +182,7 @@ export function computeMath(input: PipelineInput): PipelineOutput {
     groupCenters,
   };
   const bridging = bridgingRank(matrix, mulberry32(hashSeed(`${input.conversationId}:bridging:${votes.length}`)));
+  const diverseTensions = diverseBjrTensions(matrix);
 
   const pidPoints: Record<string, OpinionPoint> = {};
   if (input.includePidPoints !== false) {
@@ -206,6 +209,7 @@ export function computeMath(input: PipelineInput): PipelineOutput {
       pointsTotal,
       pointsDownsampled,
       bridging,
+      diverseTensions,
     },
     pidPoints,
   };
@@ -423,9 +427,19 @@ export function privacySafeMathResult(result: MathResult, k = MIN_GROUP_STATS_SI
     publishableSids.add(sid);
   }
 
+  const rawDiverse = result.diverseTensions ?? null;
+  const safeDiverse =
+    rawDiverse &&
+    result.nParticipantsClustered >= k &&
+    rawDiverse.stances.length > 0 &&
+    rawDiverse.stances.every((s) => s.seen >= k && s.supportCount >= k)
+      ? rawDiverse
+      : null;
+
   return {
     ...result,
     pcaModel: result.nParticipantsClustered >= k ? result.pcaModel : undefined,
+    diverseTensions: safeDiverse,
     groups: result.groups.map((g) => {
       if (g.size < k) {
         const { statementStats: _omit, ...rest } = g;

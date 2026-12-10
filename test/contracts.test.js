@@ -900,4 +900,31 @@ describe("即時互動意見地圖與本地投影（#live-map-section / opinion-
     expect(reportJs).toContain('synthesis?.generationMode === "deterministic"');
     expect(reportJs).toContain("primaryStmt.text.startsWith(kp.title)");
   });
+
+  it("DiverseBJR 多元張力光譜 UI、致謝連結、30語系鍵與無 innerHTML 契約", () => {
+    const reportHtml = read("public/report.html");
+    const reportJs = read("public/js/report.js");
+    const opinionMapJs = read("public/js/opinion-map.js");
+    const guideZh = read("public/guide.html");
+    const guideEn = read("public/guide-en.html");
+
+    expect(reportHtml).toContain('id="diverse-tensions-main"');
+    expect(reportHtml).toContain('id="diverse-tensions-present"');
+    expect(reportJs).toContain("function buildDiverseTensionsCard");
+    expect(reportJs).toContain("function renderDiverseTensions");
+    expect(reportJs).toContain("https://arxiv.org/abs/2602.15439");
+    expect(opinionMapJs).toContain("renderDiverseTensionsInspector");
+    expect(opinionMapJs).toContain("selectDiverse");
+    expect(guideZh).toContain("https://arxiv.org/abs/2602.15439");
+    expect(guideEn).toContain("https://arxiv.org/abs/2602.15439");
+
+    for (const key of ["m.diverseTensions", "r.diverseTensionsTitle", "r.diverseTensionsHint", "r.diverseTensionsCoverage"]) {
+      expect(STRINGS[key]).toHaveLength(2);
+      expect(STRINGS[key][0].length).toBeGreaterThan(0);
+      expect(STRINGS[key][1].length).toBeGreaterThan(0);
+    }
+
+    expect(reportJs).not.toContain("innerHTML");
+    expect(opinionMapJs).not.toContain("innerHTML");
+  });
 });

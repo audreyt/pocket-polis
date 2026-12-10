@@ -88,6 +88,33 @@ export interface BridgingResult {
   statements: BridgingStatement[];
 }
 
+export interface DiverseTensionStance {
+  sid: number;
+  direction: "agree" | "disagree";
+  /** 採此立場的入圖參與者人數 */
+  supportCount: number;
+  /** 採此立場者占全體入圖參與者的比例（0..1） */
+  supportShare: number;
+  /** 在此順位首次額外涵蓋到的入圖參與者人數 */
+  newlyCovered: number;
+  seen: number;
+  agrees: number;
+  disagrees: number;
+  passes: number;
+}
+
+export interface DiverseTensionsResult {
+  method: "diverse-bjr-bipolar";
+  targetK: number;
+  epsilon: number;
+  nParticipants: number;
+  minSeen: number;
+  coveredCount: number;
+  coverageRatio: number;
+  minPairwiseDistance: number | null;
+  stances: DiverseTensionStance[];
+}
+
 export interface MathResult {
   computedAt: number;
   nParticipantsTotal: number;
@@ -106,6 +133,8 @@ export interface MathResult {
   pointsDownsampled?: boolean;
   /** 橋接排序（Community Notes／Agora 式），只有陳述層級的彙整；納入分群者不足 4 人時為 null */
   bridging?: BridgingResult | null;
+  /** DiverseBJR 雙極多元張力光譜；納入分群者不足 4 人或無符合分歧陳述時為 null */
+  diverseTensions?: DiverseTensionsResult | null;
 }
 
 export interface PipelineOutput {

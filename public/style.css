@@ -3041,6 +3041,167 @@ body.present-mode #bridging-container > .statement-row:nth-child(n+7) {
   }
 }
 
+/* DiverseBJR 多元張力光譜（置於 prefers-reduced-motion 前） */
+.legend-pill.diverse-pill .pill-spark {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.map-inspector-card.mode-diverse {
+  border-inline-start: 4px solid var(--accent);
+}
+
+.inspector-switch-row {
+  margin-top: 0.75rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.diverse-tensions-main {
+  margin: 0.9rem 0 1.2rem;
+}
+
+.diverse-tensions-main:empty,
+.diverse-tensions-present:empty,
+body.present-mode .diverse-tensions-main,
+body:not(.present-mode) .diverse-tensions-present,
+body.present-mode .diverse-credit {
+  display: none;
+}
+
+body.present-mode .diverse-tensions-present {
+  grid-column: 1 / -1;
+  margin-bottom: 0.35rem;
+}
+
+.diverse-tensions-card {
+  border-inline-start: 4px solid var(--accent);
+}
+
+.diverse-tensions-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.8rem;
+  margin-bottom: 0.35rem;
+}
+
+.diverse-tensions-header h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.diverse-coverage-badge {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+  color: var(--text);
+  font-weight: 600;
+}
+
+.diverse-stance-list {
+  display: grid;
+  gap: 0.65rem;
+  margin-top: 0.7rem;
+}
+
+.diverse-stance-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.65rem;
+  align-items: start;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid var(--border);
+  border-inline-start-width: 3px;
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.diverse-stance-row.stance-agree {
+  background: color-mix(in srgb, var(--agree) 6%, var(--surface));
+  border-color: color-mix(in srgb, var(--agree) 22%, var(--border));
+  border-inline-start-color: var(--agree);
+}
+
+.diverse-stance-row.stance-disagree {
+  background: color-mix(in srgb, var(--disagree) 7%, var(--surface));
+  border-color: color-mix(in srgb, var(--disagree) 24%, var(--border));
+  border-inline-start-color: var(--disagree);
+}
+
+.diverse-stance-row.is-clickable {
+  cursor: pointer;
+}
+
+.diverse-stance-row.stance-agree.is-clickable:hover {
+  background: color-mix(in srgb, var(--agree) 11%, var(--surface));
+}
+
+.diverse-stance-row.stance-disagree.is-clickable:hover {
+  background: color-mix(in srgb, var(--disagree) 12%, var(--surface));
+}
+
+.diverse-stance-rank {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.55rem;
+  height: 1.55rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.diverse-stance-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-bottom: 0.35rem;
+}
+
+.diverse-stance-row .vote-bar {
+  margin-top: 0.4rem;
+}
+
+.diverse-credit {
+  margin: 0.7rem 0 0;
+  font-size: 0.78rem;
+}
+
+body.present-mode .diverse-tensions-card {
+  padding: 0.68rem 0.95rem;
+  border-width: 1.5px;
+  border-inline-start-width: 5px;
+}
+
+body.present-mode .diverse-tensions-card > p.muted {
+  display: none;
+}
+
+body.present-mode .diverse-stance-list {
+  gap: 0.38rem;
+  margin-top: 0.4rem;
+}
+
+body.present-mode .diverse-stance-row {
+  padding: 0.45rem 0.7rem;
+  gap: 0.5rem;
+}
+
+body.present-mode[data-present-theme="dark"] .diverse-stance-row.stance-agree {
+  background: color-mix(in srgb, var(--agree) 12%, var(--surface));
+}
+
+body.present-mode[data-present-theme="dark"] .diverse-stance-row.stance-disagree {
+  background: color-mix(in srgb, var(--disagree) 14%, var(--surface));
+}
+
 /* 減少動態：置於檔尾並加 !important，確保勝過上方同特異性的 animation 宣告 */
 @media (prefers-reduced-motion: reduce) {
   .map-svg circle.dot,
