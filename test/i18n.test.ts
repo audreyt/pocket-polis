@@ -228,7 +228,7 @@ describe("initI18n, t(), applyI18n, and mountLangSwitch", () => {
     expect(select.attrs["aria-label"]).toBe(STRINGS["app.switchLang"][1]);
     expect(select.children).toHaveLength(30);
     const nativeNames = (select.children as Array<ReturnType<typeof doc.createElement>>).map((o) => o.textContent);
-    expect(nativeNames).toContain("繁體中文");
+    expect(nativeNames).toContain("臺灣華文");
     expect(nativeNames).toContain("English");
     expect(nativeNames).toContain("العربية");
     expect(nativeNames).toContain("Kiswahili");

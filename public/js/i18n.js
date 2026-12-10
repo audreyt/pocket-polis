@@ -4,7 +4,7 @@ const STORAGE_KEY = "polis-serverless:lang";
 
 export const LOCALES = [
   { code: "en", name: "English", nativeName: "English", dir: "ltr" },
-  { code: "zh-TW", name: "Traditional Chinese", nativeName: "繁體中文", dir: "ltr" },
+  { code: "zh-TW", name: "Traditional Mandarin", nativeName: "臺灣華文", dir: "ltr" },
   { code: "zh-CN", name: "Simplified Chinese", nativeName: "简体中文", dir: "ltr" },
   { "code": "ja", name: "Japanese", nativeName: "日本語", dir: "ltr" },
   { code: "ko", name: "Korean", nativeName: "한국어", dir: "ltr" },
