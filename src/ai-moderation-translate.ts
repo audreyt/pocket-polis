@@ -958,17 +958,17 @@ function validateAiTranslationReason(
     }
   }
 
+  const srcBytes = utf8ByteLength(src);
+  const outBytes = utf8ByteLength(trimmed);
   const srcChars = Array.from(src).length;
   const outChars = Array.from(trimmed).length;
   if (srcChars > 0) {
-    const maxAllowedChars = Math.max(srcChars * 4 + 48, 80);
+    const maxAllowedChars = Math.max(srcChars * 6 + 96, srcBytes * 4 + 96, 160);
     if (outChars > maxAllowedChars) return "max_chars";
   }
 
-  const srcBytes = utf8ByteLength(src);
-  const outBytes = utf8ByteLength(trimmed);
   if (srcBytes > 0) {
-    const maxAllowedBytes = Math.max(srcBytes * 8 + 128, 160);
+    const maxAllowedBytes = Math.max(srcBytes * 10 + 192, 240);
     if (outBytes > maxAllowedBytes) return "max_bytes";
     if (srcBytes >= 24) {
       const minAllowedBytes = Math.max(4, Math.floor(srcBytes * 0.15));
@@ -1565,7 +1565,7 @@ function overlayTranslatedSynthesis(
   const overviewObj = isPlainObject(parsed.overview) ? parsed.overview : null;
   const overviewSummaryRes = cleanSynthesisField(
     overviewObj?.summary,
-    1000,
+    1400,
     base.overview.summary,
     targetLang,
   );
@@ -1581,7 +1581,7 @@ function overlayTranslatedSynthesis(
   const participantContext = pickField(
     "overview.participantContext",
     overviewObj?.participantContext,
-    500,
+    700,
     base.overview.participantContext,
   );
 
@@ -1596,8 +1596,8 @@ function overlayTranslatedSynthesis(
     const match = themeById.get(th.id) ?? rawThemes[idx];
     return {
       ...th,
-      title: pickField(`themes[${idx}].title`, match?.title, 120, th.title),
-      description: pickField(`themes[${idx}].description`, match?.description, 400, th.description),
+      title: pickField(`themes[${idx}].title`, match?.title, 240, th.title),
+      description: pickField(`themes[${idx}].description`, match?.description, 700, th.description),
       primaryStatementIds: [...th.primaryStatementIds],
       secondaryStatementIds: [...th.secondaryStatementIds],
       statementIds: [...th.statementIds],
@@ -1613,13 +1613,13 @@ function overlayTranslatedSynthesis(
     }
   }
   const commonGround = {
-    summary: pickField("commonGround.summary", cgObj?.summary, 500, base.commonGround.summary),
+    summary: pickField("commonGround.summary", cgObj?.summary, 800, base.commonGround.summary),
     keyPoints: base.commonGround.keyPoints.map((kp, idx) => {
       const match = pointByIdx.get(idx) ?? rawPoints[idx];
       return {
         ...kp,
         title: pickField(`commonGround.keyPoints[${idx}].title`, match?.title, 400, kp.title),
-        description: pickField(`commonGround.keyPoints[${idx}].description`, match?.description, 400, kp.description),
+        description: pickField(`commonGround.keyPoints[${idx}].description`, match?.description, 700, kp.description),
         citedStatementIds: [...kp.citedStatementIds],
       };
     }),
@@ -1643,13 +1643,13 @@ function overlayTranslatedSynthesis(
     }
     return {
       ...gp,
-      title: pickField(`groupPortraits[${gpIdx}].title`, match?.title, 120, gp.title),
-      summary: pickField(`groupPortraits[${gpIdx}].summary`, match?.summary, 600, gp.summary),
+      title: pickField(`groupPortraits[${gpIdx}].title`, match?.title, 240, gp.title),
+      summary: pickField(`groupPortraits[${gpIdx}].summary`, match?.summary, 900, gp.summary),
       keyStances: gp.keyStances.map((ks, ksIdx) => {
         const stMatch = stanceBySid.get(ks.sid);
         return {
           ...ks,
-          summary: pickField(`groupPortraits[${gpIdx}].keyStances[${ksIdx}].summary`, stMatch?.summary, 400, ks.summary),
+          summary: pickField(`groupPortraits[${gpIdx}].keyStances[${ksIdx}].summary`, stMatch?.summary, 700, ks.summary),
         };
       }),
       citedStatementIds: [...gp.citedStatementIds],
@@ -1667,11 +1667,11 @@ function overlayTranslatedSynthesis(
     const match = tensionByIdx.get(idx) ?? rawTensions[idx];
     return {
       ...tn,
-      topic: pickField(`tensions[${idx}].topic`, match?.topic, 120, tn.topic),
-      groupAPerspective: pickField(`tensions[${idx}].groupAPerspective`, match?.groupAPerspective, 350, tn.groupAPerspective),
-      groupBPerspective: pickField(`tensions[${idx}].groupBPerspective`, match?.groupBPerspective, 350, tn.groupBPerspective),
-      tensions: pickField(`tensions[${idx}].tensions`, match?.tensions, 650, tn.tensions),
-      bridgingQuestion: pickField(`tensions[${idx}].bridgingQuestion`, match?.bridgingQuestion, 400, tn.bridgingQuestion),
+      topic: pickField(`tensions[${idx}].topic`, match?.topic, 240, tn.topic),
+      groupAPerspective: pickField(`tensions[${idx}].groupAPerspective`, match?.groupAPerspective, 700, tn.groupAPerspective),
+      groupBPerspective: pickField(`tensions[${idx}].groupBPerspective`, match?.groupBPerspective, 700, tn.groupBPerspective),
+      tensions: pickField(`tensions[${idx}].tensions`, match?.tensions, 1000, tn.tensions),
+      bridgingQuestion: pickField(`tensions[${idx}].bridgingQuestion`, match?.bridgingQuestion, 700, tn.bridgingQuestion),
       citedStatementIds: [...tn.citedStatementIds],
     };
   });
@@ -1723,7 +1723,7 @@ function buildGatewaySynthesisTranslationPayload(
     };
   }
   if (model.startsWith("google/gemini-")) {
-    const maxOutputTokens = 8192;
+    const maxOutputTokens = 16384;
     return {
       maxOutputTokens,
       payload: {

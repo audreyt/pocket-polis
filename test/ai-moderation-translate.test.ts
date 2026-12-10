@@ -1958,11 +1958,11 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     }
 
     // Extreme Indic bloat still rejected:
-    // 1. >4x codepoints (500 Tamil chars vs 100 ASCII chars; maxAllowedChars = 448)
+    // 1. >6x codepoints / >4x bytes (750 Tamil chars vs 100 ASCII chars; maxAllowedChars = 696)
     const hundredAscii = "a".repeat(100);
-    expect(isValidAiTranslation("த".repeat(500), hundredAscii)).toBe(false);
-    // 2. >8x UTF-8 bytes while <=4x codepoints (350 Tamil chars = 1050 bytes vs 100 bytes; maxAllowedBytes = 928)
-    expect(isValidAiTranslation("த".repeat(350), hundredAscii)).toBe(false);
+    expect(isValidAiTranslation("த".repeat(750), hundredAscii)).toBe(false);
+    // 2. >10x UTF-8 bytes while <=6x codepoints (420 Tamil chars = 1260 bytes vs 100 bytes; maxAllowedBytes = 1192)
+    expect(isValidAiTranslation("த".repeat(420), hundredAscii)).toBe(false);
 
     // Natural Tamil & Bengali synthesis translations succeed directly on primary meta/muse-ember-1.1
     // WITHOUT cascading to google/gemini-4-hydrogen
@@ -2115,8 +2115,8 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
           return {
             output_text: JSON.stringify({
               overview: { summary: taTranslation, participantContext: "84 பங்கேற்பாளர்கள்." },
-              // 350 Tamil chars = 1050 bytes > 928 maxAllowedBytes, <= 448 maxAllowedChars -> "max_bytes"
-              themes: [{ id: "t1", title: "பாதுகாப்பு", description: "த".repeat(350) }],
+              // 420 Tamil chars = 1260 bytes > 1192 maxAllowedBytes, <= 696 maxAllowedChars -> "max_bytes"
+              themes: [{ id: "t1", title: "பாதுகாப்பு", description: "த".repeat(420) }],
               commonGround: { summary: taTranslation, keyPoints: [] },
               groupPortraits: [],
               tensions: [{ idx: 0, bridgingQuestion: "சரியான கேள்வி இதுவாகும்." }],
@@ -2134,8 +2134,8 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
               themes: [{ id: "t1", title: "பாதுகாப்பு", description: taTranslation }],
               commonGround: { summary: taTranslation, keyPoints: [] },
               groupPortraits: [],
-              // 390 Tamil chars > max(80*4+48, 80) = 368 chars (and <= 400 maxLen) -> "max_chars"
-              tensions: [{ idx: 0, bridgingQuestion: "த".repeat(390) }],
+              // 600 Tamil chars > max(80*6+96, 80*4+96, 160) = 576 chars (and <= 700 maxLen) -> "max_chars"
+              tensions: [{ idx: 0, bridgingQuestion: "த".repeat(600) }],
             }),
           };
         }
@@ -2341,7 +2341,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     // 3. End-to-end translateSynthesisPayload:
     //    (a) zh-TW with "意見較為mixed" -> rejected as untranslated_latin_leak -> falls back cleanly to Hydrogen
     //    (b) ja with "合意しましたassistant。" -> rejected as role_token_artifact -> falls back cleanly to Hydrogen
-    const h = createHarness();
+    const h = createHarness({ PER_POLL_DAILY_NEURON_CEILING: "100000" });
     const synthBase: any = {
       version: "v1",
       privacyVersion: SYNTHESIS_PRIVACY_VERSION,
@@ -2564,5 +2564,112 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     } finally {
       warnSpy.mockRestore();
     }
+  });
+
+  it("scales max_chars with UTF-8 source bytes for dense CJK->Russian/Indic translations and sets Gemini maxOutputTokens=16384", async () => {
+    const zhOverview =
+      "本次模擬圍繞2027–2033年約1.25兆元國防特別預算展開，多數參與者在監督透明、全民韌性與產業合作上形成共識。支持快速擴軍的一方主張將國防預算提升至GDP 3%以上並以特別預算舉債支應，反對一方則擔憂社會支出排擠、監督不足與台海風險升高。";
+    // 122 Chinese chars / 330 UTF-8 bytes -> maxAllowedChars = 1416
+    const longRuSummary = "Д".repeat(650);
+    const longTaSummary = "த".repeat(750);
+    expect(isValidAiTranslation(longRuSummary, zhOverview, { targetLang: "ru", strictNonLatinScript: true })).toBe(true);
+    expect(isValidAiTranslation(longTaSummary, zhOverview, { targetLang: "ta", strictNonLatinScript: true })).toBe(true);
+    // Runaway 1,500-char bloat (> 1416) still rejected
+    expect(isValidAiTranslation("Д".repeat(1500), zhOverview, { targetLang: "ru", strictNonLatinScript: true })).toBe(false);
+
+    const h = createHarness({ PER_POLL_DAILY_NEURON_CEILING: "100000" });
+    const zhSynth: any = {
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      generationMode: "ai",
+      model: DEFAULT_TRANSLATION_MODEL,
+      generatedAt: 9000,
+      mathRevision: 8999,
+      provenance: {
+        generatedAt: 9000,
+        mathRevision: 8999,
+        participantCount: 128,
+        clusteredCount: 122,
+        statementCount: 30,
+        voteCount: 2938,
+        groupCount: 2,
+      },
+      lang: "zh",
+      overview: {
+        summary: zhOverview,
+        participantContext: "共 128 位參與者在 2 個群體間投出 2938 票。",
+        citedStatementIds: [1],
+      },
+      themes: [],
+      commonGround: { summary: "多數參與者形成共識。", keyPoints: [] },
+      groupPortraits: [],
+      tensions: [],
+    };
+
+    // 1. Primary Ember succeeds directly with 650-char Cyrillic translation of 113-char Chinese summary
+    const aiEmber = vi.fn(async (model: string) => {
+      if (model === DEFAULT_TRANSLATION_MODEL) {
+        return {
+          output_text: JSON.stringify({
+            overview: {
+              summary: longRuSummary,
+              participantContext: "Всего 128 участников отдали 2938 голосов между 2 группами.",
+            },
+            themes: [],
+            commonGround: { summary: "Большинство участников достигли согласия.", keyPoints: [] },
+            groupPortraits: [],
+            tensions: [],
+          }),
+        };
+      }
+      throw new Error(`Unexpected fallback model ${model}`);
+    });
+    const ruDirect = await translateSynthesisPayload(
+      { ...h.env, AI: { run: aiEmber } },
+      { synthesis: zhSynth, targetLang: "ru", conversationId: "o56v53wbwv" },
+    );
+    expect(ruDirect?.source).toBe("ai-ember");
+    expect(ruDirect?.synthesis.overview.summary).toBe(longRuSummary);
+
+    // 2. Fallback Gemini 4 Hydrogen sends maxOutputTokens: 16384
+    const geminiPayloads: Record<string, unknown>[] = [];
+    const aiGemini = vi.fn(async (model: string, payload: Record<string, unknown>) => {
+      if (model === DEFAULT_TRANSLATION_MODEL) {
+        throw new Error("simulated primary timeout");
+      }
+      if (model === HYDROGEN_TRANSLATION_MODEL) {
+        geminiPayloads.push(payload);
+        return {
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      overview: {
+                        summary: longRuSummary,
+                        participantContext: "Всего 128 участников отдали 2938 голосов между 2 группами.",
+                      },
+                      themes: [],
+                      commonGround: { summary: "Большинство участников достигли согласия.", keyPoints: [] },
+                      groupPortraits: [],
+                      tensions: [],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        };
+      }
+      throw new Error(`Unexpected model ${model}`);
+    });
+    const ruFallback = await translateSynthesisPayload(
+      { ...h.env, AI: { run: aiGemini } },
+      { synthesis: zhSynth, targetLang: "ru", conversationId: "o56v53wbwv" },
+    );
+    expect(ruFallback?.source).toBe("ai-hydrogen");
+    expect((geminiPayloads[0]?.generationConfig as any)?.maxOutputTokens).toBe(16384);
   });
 });
