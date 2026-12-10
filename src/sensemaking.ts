@@ -153,11 +153,11 @@ export type GlobalNeuronReserve = (neurons: number) => Promise<boolean>;
 
 export interface GenerateSensemakingInput {
   ai: Ai;
-  /** Optional Cloudflare AI Gateway ID; when set, runs Ember -> Hydrogen -> Inkling -> Gemma cascade. */
+  /** Optional Cloudflare AI Gateway ID; when set, runs Ember -> Inkling -> Gemma open-weight cascade (opt-in Hydrogen via backupModel). */
   gatewayId?: string;
   /** Optional primary gateway model override (defaults to meta/muse-ember-1.1). */
   primaryModel?: string;
-  /** Optional backup gateway model override (defaults to google/gemini-4-hydrogen). */
+  /** Optional backup model override (defaults to @cf/thinkingmachines/inkling-2-small). */
   backupModel?: string;
   /** Optional reasoning effort for gateway primary calls (defaults to "low"). */
   reasoningEffort?: string;
@@ -2206,7 +2206,8 @@ async function runAiModel(
 
   const gatewayId = aiCtx.gatewayId;
   const primaryModel = aiCtx.primaryModel || SENSEMAKING_PRIMARY_MODEL;
-  const backupModel = aiCtx.backupModel || SENSEMAKING_BACKUP_MODEL;
+  const rawBackup = (aiCtx.backupModel ?? SENSEMAKING_INKLING_MODEL).trim();
+  const backupModel = rawBackup.toLowerCase() === "none" ? "" : rawBackup;
   const effort = aiCtx.reasoningEffort || "max";
 
   const tiers: Array<{
@@ -2230,12 +2231,13 @@ async function runAiModel(
     }
   }
 
-  if (!seen.has(SENSEMAKING_INKLING_MODEL)) {
+  const pushInklingTier = (): void => {
+    if (seen.has(SENSEMAKING_INKLING_MODEL)) return;
     seen.add(SENSEMAKING_INKLING_MODEL);
-    const inklingMaxTokens = Math.max(maxTokens, 1024);
+    const inklingMaxTokens = Math.min(Math.max(maxTokens * 2, 4096), 8192);
     tiers.push({
       model: SENSEMAKING_INKLING_MODEL,
-      viaGateway: false,
+      viaGateway: true,
       maxOutputTokens: inklingMaxTokens,
       payload: {
         messages: [
@@ -2247,16 +2249,25 @@ async function runAiModel(
         reasoning_effort: "low",
       },
     });
-  }
+  };
 
-  if (!seen.has(SENSEMAKING_MODEL)) {
+  const pushGemmaTier = (): void => {
+    if (seen.has(SENSEMAKING_MODEL)) return;
     seen.add(SENSEMAKING_MODEL);
     tiers.push({
       model: SENSEMAKING_MODEL,
-      viaGateway: false,
+      viaGateway: true,
       maxOutputTokens: maxTokens,
       payload: gemmaPayload,
     });
+  };
+
+  if (backupModel === SENSEMAKING_MODEL) {
+    pushGemmaTier();
+    pushInklingTier();
+  } else {
+    pushInklingTier();
+    pushGemmaTier();
   }
 
   for (const tier of tiers) {

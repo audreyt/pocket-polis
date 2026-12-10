@@ -17,7 +17,7 @@ interface Env {
   PER_POLL_DAILY_NEURON_CEILING?: string;
   /** Optional max new participant IDs admitted per IP window before throttling. */
   MAX_NEW_PIDS_PER_IP_WINDOW?: string;
-  /** Optional per-conversation AI synthesis cooldown override in ms (default env: 24h; env.production: 120,000 / 2 min). */
+  /** Optional per-conversation AI synthesis cooldown override in ms (default env: 24h; env.production: 300,000 / 5 min). */
   SYNTHESIS_COOLDOWN_MS?: string;
   /** Optional vote shard count per conversation (defaults to 16; persisted per conversation at creation). */
   VOTE_SHARD_COUNT?: string;
@@ -25,13 +25,13 @@ interface Env {
   AI_GATEWAY_ID?: string;
   /** Optional primary translation model via AI Gateway (defaults to "meta/muse-ember-1.1"). */
   TRANSLATION_MODEL?: string;
-  /** Optional backup gateway translation model (defaults to "google/gemini-4-hydrogen"). */
+  /** Optional backup translation model override (defaults to "@cf/thinkingmachines/inkling-2-small"). */
   TRANSLATION_FALLBACK_MODEL?: string;
   /** Optional reasoning effort for gateway translation batches (defaults to "max"). */
   TRANSLATION_REASONING_EFFORT?: string;
   /** Optional primary opinion-map synthesis model via AI Gateway (defaults to "meta/muse-ember-1.1"). */
   SENSEMAKING_MODEL?: string;
-  /** Optional backup gateway synthesis model (defaults to "google/gemini-4-hydrogen"). */
+  /** Optional backup synthesis model override (defaults to "@cf/thinkingmachines/inkling-2-small"). */
   SENSEMAKING_FALLBACK_MODEL?: string;
   /** Optional reasoning effort for gateway synthesis calls (code default: "low"; env.production: "max"). */
   SENSEMAKING_REASONING_EFFORT?: string;

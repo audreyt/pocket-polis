@@ -88,10 +88,10 @@
         "VOTE_SHARD_COUNT": "16",
         "AI_GATEWAY_ID": "default",
         "TRANSLATION_MODEL": "meta/muse-ember-1.1",
-        "TRANSLATION_FALLBACK_MODEL": "google/gemini-4-hydrogen",
+        "TRANSLATION_FALLBACK_MODEL": "@cf/thinkingmachines/inkling-2-small",
         "TRANSLATION_REASONING_EFFORT": "low",
         "SENSEMAKING_MODEL": "meta/muse-ember-1.1",
-        "SENSEMAKING_FALLBACK_MODEL": "google/gemini-4-hydrogen",
+        "SENSEMAKING_FALLBACK_MODEL": "@cf/thinkingmachines/inkling-2-small",
         "SENSEMAKING_REASONING_EFFORT": "max"
       },
       "durable_objects": {

@@ -1435,7 +1435,7 @@ describe("4-tier Sensemaking Cascade (Muse Ember 1.1 Max -> Gemini 4 Hydrogen ->
     return "";
   }
 
-  it("routes via AI Gateway to Muse Ember 1.1 Max first and fails over through Hydrogen -> Inkling -> Gemma 4", async () => {
+  it("routes via AI Gateway to Muse Ember 1.1 Max first and fails over through Inkling -> Gemma 4 (with opt-in Hydrogen)", async () => {
     const mathResult = threeGroupMathResult();
 
     // 1. Primary succeeds (Muse Ember 1.1 Max Responses API format)
@@ -1467,7 +1467,32 @@ describe("4-tier Sensemaking Cascade (Muse Ember 1.1 Max -> Gemini 4 Hydrogen ->
     expect(rEmber.status).toBe("ready");
     if (rEmber.status === "ready") expect(rEmber.model).toBe(SENSEMAKING_PRIMARY_MODEL);
 
-    // 2. Ember fails -> Gemini 4 Hydrogen succeeds
+    // 2. Default cascade skips Hydrogen: Ember fails -> Inkling 2 Small succeeds via AI Gateway
+    const aiInklingDefault = vi.fn(async (model: string, payload: Record<string, unknown>, opts?: { gateway?: { id: string } }) => {
+      if (model === SENSEMAKING_BACKUP_MODEL) throw new Error("Hydrogen must not be called by default");
+      if (model === SENSEMAKING_PRIMARY_MODEL) throw new Error("Ember rate limit");
+      expect(model).toBe(SENSEMAKING_INKLING_MODEL);
+      expect(opts?.gateway?.id).toBe("default");
+      return {
+        choices: [{ message: { content: phaseJsonResponse(promptFromPayload(payload)), reasoning_content: "hidden" } }],
+      };
+    });
+    const rInklingDefault = await generateSensemaking({
+      ai: { run: aiInklingDefault } as unknown as Ai,
+      gatewayId: "default",
+      reserveGlobal: async () => true,
+      lang: "en",
+      title: "Title",
+      description: "Desc",
+      mathResult,
+      statements: fourStatements,
+      mathRevision: 1,
+      now: 1000,
+    });
+    expect(rInklingDefault.status).toBe("ready");
+    if (rInklingDefault.status === "ready") expect(rInklingDefault.model).toBe(SENSEMAKING_INKLING_MODEL);
+
+    // 3. Explicit opt-in backupModel -> Gemini 4 Hydrogen succeeds
     const aiHydrogen = vi.fn(async (model: string, payload: Record<string, unknown>, opts?: { gateway?: { id: string } }) => {
       if (model === SENSEMAKING_PRIMARY_MODEL) throw new Error("Ember rate limit");
       expect(model).toBe(SENSEMAKING_BACKUP_MODEL);
@@ -1482,6 +1507,7 @@ describe("4-tier Sensemaking Cascade (Muse Ember 1.1 Max -> Gemini 4 Hydrogen ->
     const rHydrogen = await generateSensemaking({
       ai: { run: aiHydrogen } as unknown as Ai,
       gatewayId: "default",
+      backupModel: SENSEMAKING_BACKUP_MODEL,
       reserveGlobal: async () => true,
       lang: "en",
       title: "Title",
@@ -1494,29 +1520,10 @@ describe("4-tier Sensemaking Cascade (Muse Ember 1.1 Max -> Gemini 4 Hydrogen ->
     expect(rHydrogen.status).toBe("ready");
     if (rHydrogen.status === "ready") expect(rHydrogen.model).toBe(SENSEMAKING_BACKUP_MODEL);
 
-    // 3. Ember + Hydrogen fail -> Inkling 2 Small succeeds
-    const aiInkling = vi.fn(async (model: string, payload: Record<string, unknown>) => {
-      if (model === SENSEMAKING_PRIMARY_MODEL || model === SENSEMAKING_BACKUP_MODEL) throw new Error("Gateway outage");
-      expect(model).toBe(SENSEMAKING_INKLING_MODEL);
-      return { response: phaseJsonResponse(promptFromPayload(payload)) };
-    });
-    const rInkling = await generateSensemaking({
-      ai: { run: aiInkling } as unknown as Ai,
-      gatewayId: "default",
-      reserveGlobal: async () => true,
-      lang: "en",
-      title: "Title",
-      description: "Desc",
-      mathResult,
-      statements: fourStatements,
-      mathRevision: 1,
-      now: 1000,
-    });
-    expect(rInkling.status).toBe("ready");
-    if (rInkling.status === "ready") expect(rInkling.model).toBe(SENSEMAKING_INKLING_MODEL);
-
-    // 4. Ember + Hydrogen + Inkling fail -> Gemma 4 succeeds
-    const aiGemma = vi.fn(async (model: string, payload: Record<string, unknown>) => {
+    // 4. Default Ember + Inkling fail -> Gemma 4 succeeds via AI Gateway (zero Hydrogen calls)
+    const aiGemma = vi.fn(async (model: string, payload: Record<string, unknown>, opts?: { gateway?: { id: string } }) => {
+      expect(model).not.toBe(SENSEMAKING_BACKUP_MODEL);
+      expect(opts?.gateway?.id).toBe("default");
       if (model !== SENSEMAKING_MODEL) throw new Error(`${model} unavailable`);
       return { response: phaseJsonResponse(promptFromPayload(payload)) };
     });
@@ -1539,7 +1546,7 @@ describe("4-tier Sensemaking Cascade (Muse Ember 1.1 Max -> Gemini 4 Hydrogen ->
   it("M-31: reserves per actual model attempt with model-tier-accurate cost and stops immediately on denial", async () => {
     const mathResult = threeGroupMathResult();
 
-    // 1. Failing through all 4 tiers in phase 1 (discover) reserves 4 distinct model-tier costs (not 1 Gemma reservation)
+    // 1. Failing through all 4 tiers (with opt-in Hydrogen) in phase 1 reserves 4 distinct model-tier costs
     const reservedPerAttempt: number[] = [];
     const calledModels: string[] = [];
     const aiFailDiscover = vi.fn(async (model: string, payload: Record<string, unknown>) => {
@@ -1553,6 +1560,7 @@ describe("4-tier Sensemaking Cascade (Muse Ember 1.1 Max -> Gemini 4 Hydrogen ->
     const res = await generateSensemaking({
       ai: { run: aiFailDiscover } as unknown as Ai,
       gatewayId: "default",
+      backupModel: SENSEMAKING_BACKUP_MODEL,
       reserveGlobal: async (neurons) => {
         reservedPerAttempt.push(neurons);
         return true;
@@ -1575,7 +1583,7 @@ describe("4-tier Sensemaking Cascade (Muse Ember 1.1 Max -> Gemini 4 Hydrogen ->
     expect(emberCost!).toBeGreaterThan(inklingCost!);
     expect(inklingCost!).toBeGreaterThan(gemmaCost! * 2.5);
 
-    // 2. When reserveGlobal denies attempt #2 (Hydrogen) after Ember fails, Hydrogen/Inkling/Gemma are NEVER called and fallback is deterministic (not Gemma)
+    // 2. When reserveGlobal denies attempt #2 (Inkling) after Ember fails, Inkling/Gemma are NEVER called and fallback is deterministic
     const deniedEvents: string[] = [];
     let attemptNum = 0;
     const aiStopOnDeny = vi.fn(async (model: string) => {

@@ -28,10 +28,11 @@ export const CLEF_FLASH_MODEL = "@cf/cloudflare/clef-flash" as const;
 export const CLAIRIC_MODEL = "@cf/cloudflare/clairic" as const;
 export const CLAIRIC_FLASH_MODEL = "@cf/cloudflare/clairic-flash" as const;
 
-// Translation chain: Muse Ember 1.1 Max -> Gemini 4 Hydrogen -> Inkling 2 Small -> Gemma 4
+// Default translation chain: Muse Ember 1.1 -> Inkling 2 Small -> Gemma 4 (opt-in Gemini 4 Hydrogen via TRANSLATION_FALLBACK_MODEL)
 export const DEFAULT_TRANSLATION_MODEL = "meta/muse-ember-1.1" as const;
 export const HYDROGEN_TRANSLATION_MODEL = "google/gemini-4-hydrogen" as const;
 export const INKLING_TRANSLATION_MODEL = "@cf/thinkingmachines/inkling-2-small" as const;
+export const DEFAULT_TRANSLATION_FALLBACK_MODEL = INKLING_TRANSLATION_MODEL;
 export const FALLBACK_TRANSLATION_MODEL = SENSEMAKING_MODEL;
 
 export const AI_DECISION_TIER_TIMEOUT_MS = 8_000;
@@ -765,10 +766,25 @@ export function extractGatewayResponseText(raw: unknown): string {
     const first = root.choices[0] as Record<string, unknown> | undefined;
     const msg = first?.message as Record<string, unknown> | undefined;
     if (typeof msg?.content === "string" && msg.content.trim()) return msg.content;
+    if (Array.isArray(msg?.content)) {
+      const parts: string[] = [];
+      for (const chunk of msg.content) {
+        if (!chunk || typeof chunk !== "object") continue;
+        const c = chunk as Record<string, unknown>;
+        if (typeof c.text === "string" && (!c.type || c.type === "output_text" || c.type === "text")) {
+          parts.push(c.text);
+        }
+      }
+      const joined = parts.join("");
+      if (joined.trim()) return joined;
+    }
     if (typeof first?.text === "string" && first.text.trim()) return first.text;
   }
 
   if (typeof root.response === "string") return root.response;
+  if (root.response && typeof root.response === "object" && !Array.isArray(root.response)) {
+    return JSON.stringify(root.response);
+  }
   return "";
 }
 
@@ -1163,6 +1179,28 @@ function sourceLabelForGatewayModel(model: string): TranslationProviderSource {
   return "ai-ember";
 }
 
+function resolveBackupTranslationModel(env: TranslationEnvLike): string {
+  const trimmed = (env.TRANSLATION_FALLBACK_MODEL ?? DEFAULT_TRANSLATION_FALLBACK_MODEL).trim();
+  if (!trimmed || trimmed.toLowerCase() === "none") return "";
+  return trimmed;
+}
+
+function resolveWorkersGatewayOptions(env: TranslationEnvLike): Record<string, unknown> | undefined {
+  const id = env.AI_GATEWAY_ID?.trim();
+  return id ? { gateway: { id } } : undefined;
+}
+
+function orderWorkersTiers<T extends { model: string }>(tiers: T[], backupModel: string): T[] {
+  if (backupModel !== FALLBACK_TRANSLATION_MODEL) return tiers;
+  return [...tiers].sort((a, b) =>
+    a.model === FALLBACK_TRANSLATION_MODEL && b.model !== FALLBACK_TRANSLATION_MODEL
+      ? -1
+      : b.model === FALLBACK_TRANSLATION_MODEL && a.model !== FALLBACK_TRANSLATION_MODEL
+        ? 1
+        : 0,
+  );
+}
+
 export async function translateStatementBatch(
   env: TranslationEnvLike,
   input: {
@@ -1188,13 +1226,13 @@ export async function translateStatementBatch(
 
   const gatewayId = (env.AI_GATEWAY_ID || "default").trim();
   const primaryModel = (env.TRANSLATION_MODEL || DEFAULT_TRANSLATION_MODEL).trim();
-  const backupGatewayModel = (env.TRANSLATION_FALLBACK_MODEL || HYDROGEN_TRANSLATION_MODEL).trim();
+  const backupModel = resolveBackupTranslationModel(env);
   const singleLocale = targets.length === 1;
   const effort = (env.TRANSLATION_REASONING_EFFORT || "max").trim();
 
-  // 1 & 2. AI Gateway 層（預設 Muse Ember 1.1 Max -> Gemini 4 Hydrogen，每次呼叫前皆先經 NeuronCoordinator 預約配額）
+  // AI Gateway 層（預設 Muse Ember 1.1；僅當明確設定非 @cf/ 備援模型時才加入第二層 Gateway）
   const gatewayModels: string[] = [];
-  for (const m of [primaryModel, backupGatewayModel]) {
+  for (const m of [primaryModel, backupModel]) {
     if (m && !m.startsWith("@cf/") && !gatewayModels.includes(m)) {
       gatewayModels.push(m);
     }
@@ -1243,45 +1281,51 @@ export async function translateStatementBatch(
     }
   }
 
-  // 3 & 4. Workers AI 備援（Inkling 2 Small -> Gemma 4，每次嘗試各自依模型費率預約配額）
-  const inklingMaxTokens = singleLocale ? 512 : 4096;
-  const gemmaMaxTokens = singleLocale ? 220 : 2800;
+  // Workers AI 開源權重備援（預設 Inkling 2 Small -> Gemma 4，於設定 AI_GATEWAY_ID 時經 Gateway 享有 50 RPM 與 ZDR）
+  const inklingMaxTokens = singleLocale ? 1024 : 8192;
+  const gemmaMaxTokens = singleLocale ? 512 : 6144;
+  const workersGatewayOpts = resolveWorkersGatewayOptions(env);
 
-  const workersTiers: Array<{
-    model: string;
-    source: TranslationProviderSource;
-    maxOutputTokens: number;
-    payload: Record<string, unknown>;
-  }> = [
+  const workersTiers = orderWorkersTiers<
     {
-      model: INKLING_TRANSLATION_MODEL,
-      source: "ai-inkling",
-      maxOutputTokens: inklingMaxTokens,
-      payload: {
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
-        ],
-        max_tokens: inklingMaxTokens,
-        temperature: 0.1,
-        reasoning_effort: singleLocale ? "minimal" : "low",
+      model: string;
+      source: TranslationProviderSource;
+      maxOutputTokens: number;
+      payload: Record<string, unknown>;
+    }
+  >(
+    [
+      {
+        model: INKLING_TRANSLATION_MODEL,
+        source: "ai-inkling",
+        maxOutputTokens: inklingMaxTokens,
+        payload: {
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+          max_tokens: inklingMaxTokens,
+          temperature: 0.1,
+          reasoning_effort: "minimal",
+        },
       },
-    },
-    {
-      model: FALLBACK_TRANSLATION_MODEL,
-      source: "ai-gemma",
-      maxOutputTokens: gemmaMaxTokens,
-      payload: {
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
-        ],
-        max_tokens: gemmaMaxTokens,
-        temperature: 0.1,
-        chat_template_kwargs: { enable_thinking: false },
+      {
+        model: FALLBACK_TRANSLATION_MODEL,
+        source: "ai-gemma",
+        maxOutputTokens: gemmaMaxTokens,
+        payload: {
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+          max_tokens: gemmaMaxTokens,
+          temperature: 0.1,
+          chat_template_kwargs: { enable_thinking: false },
+        },
       },
-    },
-  ];
+    ],
+    backupModel,
+  );
 
   for (const tier of workersTiers) {
     const granted = await reserveTranslationAttempt(
@@ -1297,7 +1341,9 @@ export async function translateStatementBatch(
     }
     try {
       const raw = await withTimeout(
-        env.AI.run(tier.model, tier.payload),
+        workersGatewayOpts
+          ? env.AI.run(tier.model, tier.payload, workersGatewayOpts)
+          : env.AI.run(tier.model, tier.payload),
         singleLocale ? TRANSLATION_TIMEOUT_MS : BATCH_TRANSLATION_TIMEOUT_MS,
         `translation:${tier.model}`,
       );
@@ -1770,7 +1816,7 @@ function buildGatewaySynthesisTranslationPayload(
       },
     };
   }
-  const maxOutputTokens = 4096;
+  const maxOutputTokens = 16384;
   return {
     maxOutputTokens,
     payload: {
@@ -1784,7 +1830,7 @@ function buildGatewaySynthesisTranslationPayload(
   };
 }
 
-/** Translate prose fields of an existing AI/deterministic synthesis into `targetLang` across the 4-tier cascade. */
+/** Translate prose fields of an existing AI/deterministic synthesis into `targetLang` across the open-weight cascade. */
 export async function translateSynthesisPayload(
   env: TranslationEnvLike,
   input: {
@@ -1851,11 +1897,11 @@ export async function translateSynthesisPayload(
 
   const gatewayId = (env.AI_GATEWAY_ID || "default").trim();
   const primaryModel = (env.TRANSLATION_MODEL || DEFAULT_TRANSLATION_MODEL).trim();
-  const backupGatewayModel = (env.TRANSLATION_FALLBACK_MODEL || HYDROGEN_TRANSLATION_MODEL).trim();
+  const backupModel = resolveBackupTranslationModel(env);
   const effort = (env.TRANSLATION_REASONING_EFFORT || "max").trim();
 
   const gatewayModels: string[] = [];
-  for (const m of [primaryModel, backupGatewayModel]) {
+  for (const m of [primaryModel, backupModel]) {
     if (m && !m.startsWith("@cf/") && !gatewayModels.includes(m)) {
       gatewayModels.push(m);
     }
@@ -1916,41 +1962,47 @@ export async function translateSynthesisPayload(
     }
   }
 
-  const workersTiers: Array<{
-    model: string;
-    source: TranslationProviderSource;
-    maxOutputTokens: number;
-    payload: Record<string, unknown>;
-  }> = [
+  const workersGatewayOpts = resolveWorkersGatewayOptions(env);
+  const workersTiers = orderWorkersTiers<
     {
-      model: INKLING_TRANSLATION_MODEL,
-      source: "ai-inkling",
-      maxOutputTokens: 4096,
-      payload: {
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
-        ],
-        max_tokens: 4096,
-        temperature: 0.1,
-        reasoning_effort: "low",
+      model: string;
+      source: TranslationProviderSource;
+      maxOutputTokens: number;
+      payload: Record<string, unknown>;
+    }
+  >(
+    [
+      {
+        model: INKLING_TRANSLATION_MODEL,
+        source: "ai-inkling",
+        maxOutputTokens: 16384,
+        payload: {
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+          max_tokens: 16384,
+          temperature: 0.1,
+          reasoning_effort: "minimal",
+        },
       },
-    },
-    {
-      model: FALLBACK_TRANSLATION_MODEL,
-      source: "ai-gemma",
-      maxOutputTokens: 4096,
-      payload: {
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
-        ],
-        max_tokens: 4096,
-        temperature: 0.1,
-        chat_template_kwargs: { enable_thinking: false },
+      {
+        model: FALLBACK_TRANSLATION_MODEL,
+        source: "ai-gemma",
+        maxOutputTokens: 16384,
+        payload: {
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+          max_tokens: 16384,
+          temperature: 0.1,
+          chat_template_kwargs: { enable_thinking: false },
+        },
       },
-    },
-  ];
+    ],
+    backupModel,
+  );
 
   for (const tier of workersTiers) {
     if (input.shouldContinue && !input.shouldContinue()) return null;
@@ -1965,7 +2017,9 @@ export async function translateSynthesisPayload(
     if (!granted) return null;
     try {
       const raw = await withTimeout(
-        env.AI.run(tier.model, tier.payload),
+        workersGatewayOpts
+          ? env.AI.run(tier.model, tier.payload, workersGatewayOpts)
+          : env.AI.run(tier.model, tier.payload),
         SYNTHESIS_TRANSLATION_TIMEOUT_MS,
         `synthesis-translation:${tier.model}`,
       );
@@ -2120,11 +2174,11 @@ export async function translateConversationMeta(
 
   const gatewayId = (env.AI_GATEWAY_ID || "default").trim();
   const primaryModel = (env.TRANSLATION_MODEL || DEFAULT_TRANSLATION_MODEL).trim();
-  const backupGatewayModel = (env.TRANSLATION_FALLBACK_MODEL || HYDROGEN_TRANSLATION_MODEL).trim();
+  const backupModel = resolveBackupTranslationModel(env);
   const effort = (env.TRANSLATION_REASONING_EFFORT || "max").trim();
 
   const gatewayModels: string[] = [];
-  for (const m of [primaryModel, backupGatewayModel]) {
+  for (const m of [primaryModel, backupModel]) {
     if (m && !m.startsWith("@cf/") && !gatewayModels.includes(m)) {
       gatewayModels.push(m);
     }
@@ -2171,41 +2225,47 @@ export async function translateConversationMeta(
     }
   }
 
-  const workersTiers: Array<{
-    model: string;
-    source: TranslationProviderSource;
-    maxOutputTokens: number;
-    payload: Record<string, unknown>;
-  }> = [
+  const workersGatewayOpts = resolveWorkersGatewayOptions(env);
+  const workersTiers = orderWorkersTiers<
     {
-      model: INKLING_TRANSLATION_MODEL,
-      source: "ai-inkling",
-      maxOutputTokens: 1024,
-      payload: {
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
-        ],
-        max_tokens: 1024,
-        temperature: 0.1,
-        reasoning_effort: "minimal",
+      model: string;
+      source: TranslationProviderSource;
+      maxOutputTokens: number;
+      payload: Record<string, unknown>;
+    }
+  >(
+    [
+      {
+        model: INKLING_TRANSLATION_MODEL,
+        source: "ai-inkling",
+        maxOutputTokens: 2048,
+        payload: {
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+          max_tokens: 2048,
+          temperature: 0.1,
+          reasoning_effort: "minimal",
+        },
       },
-    },
-    {
-      model: FALLBACK_TRANSLATION_MODEL,
-      source: "ai-gemma",
-      maxOutputTokens: 1024,
-      payload: {
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
-        ],
-        max_tokens: 1024,
-        temperature: 0.1,
-        chat_template_kwargs: { enable_thinking: false },
+      {
+        model: FALLBACK_TRANSLATION_MODEL,
+        source: "ai-gemma",
+        maxOutputTokens: 2048,
+        payload: {
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+          max_tokens: 2048,
+          temperature: 0.1,
+          chat_template_kwargs: { enable_thinking: false },
+        },
       },
-    },
-  ];
+    ],
+    backupModel,
+  );
 
   for (const tier of workersTiers) {
     const granted = await reserveTranslationAttempt(
@@ -2219,7 +2279,9 @@ export async function translateConversationMeta(
     if (!granted) return null;
     try {
       const raw = await withTimeout(
-        env.AI.run(tier.model, tier.payload),
+        workersGatewayOpts
+          ? env.AI.run(tier.model, tier.payload, workersGatewayOpts)
+          : env.AI.run(tier.model, tier.payload),
         TRANSLATION_TIMEOUT_MS,
         `meta-translation:${tier.model}`,
       );

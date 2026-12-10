@@ -568,7 +568,45 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
   it("fails over cleanly: Muse Ember -> Gemini 4 Hydrogen -> Inkling 2 Small -> Gemma 4", async () => {
     const h = createHarness();
 
-    // 1. Ember 402 -> Gemini 4 Hydrogen succeeds
+    // 1. Default cascade skips Hydrogen: Ember fails -> Inkling 2 Small succeeds
+    const aiRunInklingDefault = vi.fn(async (model: string, inputs: any, options?: any) => {
+      if (model === HYDROGEN_TRANSLATION_MODEL) {
+        throw new Error("Hydrogen must not be called in default open-weight cascade");
+      }
+      if (model === DEFAULT_TRANSLATION_MODEL) {
+        expect(options?.gateway?.id).toBe("default");
+        expect(inputs).not.toHaveProperty("max_output_tokens");
+        throw new Error("HTTP 402: Insufficient unified billing credits");
+      }
+      if (model === INKLING_TRANSLATION_MODEL) {
+        expect(options?.gateway?.id).toBe("default");
+        expect(inputs.reasoning_effort).toBe("minimal");
+        return {
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                reasoning_content: "thinking...",
+                content: JSON.stringify({ "zh-TW": "這項立場應公開。", ar: "ينبغي نشر هذا الموقف." }),
+              },
+            },
+          ],
+        };
+      }
+      throw new Error(`Unexpected model ${model}`);
+    });
+    const rInklingDefault = await translateStatementBatch(
+      { AI: { run: aiRunInklingDefault }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR, AI_GATEWAY_ID: "default" },
+      { text: "This position should be public.", originalLang: "en", targetLocales: ["zh-TW", "ar"] },
+    );
+    expect(aiRunInklingDefault).toHaveBeenCalledTimes(2);
+    expect(rInklingDefault.source).toBe("ai-inkling");
+    expect(rInklingDefault.translations).toEqual({
+      "zh-TW": "這項立場應公開。",
+      ar: "ينبغي نشر هذا الموقف.",
+    });
+
+    // 2. Explicit opt-in TRANSLATION_FALLBACK_MODEL -> Gemini 4 Hydrogen succeeds
     const aiRunHydrogen = vi.fn(async (model: string, inputs: any, options?: any) => {
       if (model === DEFAULT_TRANSLATION_MODEL) {
         expect(options?.gateway?.id).toBe("default");
@@ -591,7 +629,11 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       throw new Error(`Unexpected model ${model}`);
     });
     const rHydrogen = await translateStatementBatch(
-      { AI: { run: aiRunHydrogen }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR },
+      {
+        AI: { run: aiRunHydrogen },
+        NEURON_COORDINATOR: h.env.NEURON_COORDINATOR,
+        TRANSLATION_FALLBACK_MODEL: HYDROGEN_TRANSLATION_MODEL,
+      },
       { text: "This position should be public.", originalLang: "en", targetLocales: ["zh-TW", "ar"] },
     );
     expect(aiRunHydrogen).toHaveBeenCalledTimes(2);
@@ -601,32 +643,10 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       ar: "ينبغي نشر هذا الموقف.",
     });
 
-    // 2. Ember + Hydrogen 402 -> Inkling 2 Small succeeds with top-level reasoning_effort
-    const aiRunInkling = vi.fn(async (model: string, inputs: any) => {
-      if (model === DEFAULT_TRANSLATION_MODEL || model === HYDROGEN_TRANSLATION_MODEL) {
-        throw new Error("HTTP 402");
-      }
-      if (model === INKLING_TRANSLATION_MODEL) {
-        expect(inputs.reasoning_effort).toBe("minimal");
-        return { response: JSON.stringify({ fr: "Cette position doit être publique." }) };
-      }
-      throw new Error(`Unexpected model ${model}`);
-    });
-    const rInkling = await translateStatementBatch(
-      { AI: { run: aiRunInkling }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR },
-      { text: "This position should be public.", originalLang: "en", targetLocales: ["fr"] },
-    );
-    expect(aiRunInkling).toHaveBeenCalledTimes(3);
-    expect(rInkling.source).toBe("ai-inkling");
-    expect(rInkling.translations).toEqual({ fr: "Cette position doit être publique." });
-
-    // 3. Ember + Hydrogen + Inkling all fail -> Gemma 4 succeeds
+    // 3. Default Ember + Inkling fail -> Gemma 4 succeeds (3 calls total, zero Hydrogen calls)
     const aiRunGemma = vi.fn(async (model: string) => {
-      if (
-        model === DEFAULT_TRANSLATION_MODEL ||
-        model === HYDROGEN_TRANSLATION_MODEL ||
-        model === INKLING_TRANSLATION_MODEL
-      ) {
+      expect(model).not.toBe(HYDROGEN_TRANSLATION_MODEL);
+      if (model === DEFAULT_TRANSLATION_MODEL || model === INKLING_TRANSLATION_MODEL) {
         throw new Error(`${model} failed`);
       }
       if (model === FALLBACK_TRANSLATION_MODEL) {
@@ -638,7 +658,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       { AI: { run: aiRunGemma }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR },
       { text: "This position should be public.", originalLang: "en", targetLocales: ["ko"] },
     );
-    expect(aiRunGemma).toHaveBeenCalledTimes(4);
+    expect(aiRunGemma).toHaveBeenCalledTimes(3);
     expect(rGemma.source).toBe("ai-gemma");
     expect(rGemma.translations).toEqual({ ko: "이 입장은 공개되어야 한다." });
   });
@@ -791,17 +811,19 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
   it("preserves exact translation telemetry source (ai-hydrogen, ai-inkling, mixed) in SQLite", async () => {
     const scenarios: Array<{
       label: string;
+      fallbackModel?: string;
       failModels: string[];
       expectedSource: string;
     }> = [
       {
         label: "hydrogen",
+        fallbackModel: HYDROGEN_TRANSLATION_MODEL,
         failModels: [DEFAULT_TRANSLATION_MODEL],
         expectedSource: "ai-hydrogen",
       },
       {
         label: "inkling",
-        failModels: [DEFAULT_TRANSLATION_MODEL, HYDROGEN_TRANSLATION_MODEL],
+        failModels: [DEFAULT_TRANSLATION_MODEL],
         expectedSource: "ai-inkling",
       },
     ];
@@ -823,7 +845,10 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
         throw new Error(`Unexpected ${model}`);
       });
 
-      const h = createHarness({ AI: { run: aiRun } as any });
+      const h = createHarness({
+        AI: { run: aiRun } as any,
+        ...(sc.fallbackModel ? { TRANSLATION_FALLBACK_MODEL: sc.fallbackModel } : {}),
+      });
       const createRes = await worker.fetch(
         new Request("https://example.test/api/conversations", {
           method: "POST",
@@ -862,7 +887,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       expect(rows.map((r: any) => r.source)).toEqual([sc.expectedSource]);
     }
 
-    // Verify "mixed" when one chunk uses Ember and another fails over to Hydrogen
+    // Verify "mixed" when one chunk uses Ember and another fails over to Inkling (default)
     let emberCalls = 0;
     const aiMixed = vi.fn(async (model: string, inputs: any) => {
       if (model === DEFAULT_TRANSLATION_MODEL) {
@@ -874,10 +899,10 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
         }
         throw new Error("Ember rate limited on chunk 2");
       }
-      if (model === HYDROGEN_TRANSLATION_MODEL) {
-        const locales = JSON.parse(inputs.contents[0].parts[0].text).targetLocales;
-        const map = Object.fromEntries(locales.map((l: string) => [l, `[h] ${l}`]));
-        return { candidates: [{ content: { parts: [{ text: JSON.stringify(map) }] } }] };
+      if (model === INKLING_TRANSLATION_MODEL) {
+        const locales = JSON.parse(inputs.messages[1].content).targetLocales;
+        const map = Object.fromEntries(locales.map((l: string) => [l, `[i] ${l}`]));
+        return { response: JSON.stringify(map) };
       }
       throw new Error(`Unexpected ${model}`);
     });
@@ -1480,9 +1505,8 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     expect(zh2.translationSource).toBe("ai-ember");
     expect(aiRun).toHaveBeenCalledTimes(1);
 
-    // 4. Fallback chain on another locale ("ja") when Ember -> Hydrogen fail -> Inkling succeeds
+    // 4. Fallback chain on another locale ("ja") when Ember fails -> Inkling succeeds (without calling Hydrogen)
     failSet.add(DEFAULT_TRANSLATION_MODEL);
-    failSet.add(HYDROGEN_TRANSLATION_MODEL);
     const ja = (await (
       await worker.fetch(
         new Request(`https://example.test/api/conversations/${cid}/synthesis/translate?lang=ja`),
@@ -1493,6 +1517,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     expect(ja.translated).toBe(true);
     expect(ja.translationSource).toBe("ai-inkling");
     expect(ja.overview.summary).toBe("【Inkling】参加者は安全対策で合意しました。");
+    expect(aiRun.mock.calls.some(([m]) => m === HYDROGEN_TRANSLATION_MODEL)).toBe(false);
 
     // 5. Force synthesis refresh clears synthesis_translations cache
     const refRes = await worker.fetch(
@@ -1596,7 +1621,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     expect(missingCoord).toBeNull();
     expect(aiRun).not.toHaveBeenCalled();
 
-    // 5. Strict call order: RESERVE precedes EVERY AI.run (Ember -> Hydrogen -> deny before Inkling)
+    // 5. Strict call order: RESERVE precedes EVERY AI.run (default: Ember -> Inkling -> deny before Gemma)
     const ordered: string[] = [];
     let grants = 0;
     const limitedCoord = {
@@ -1604,7 +1629,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
         reserve: vi.fn(async () => {
           grants++;
           ordered.push(`RESERVE#${grants}`);
-          return grants <= 2; // allow Ember + Hydrogen, deny Inkling
+          return grants <= 2; // allow Ember + Inkling, deny Gemma
         }),
       }),
     } as unknown as Env["NEURON_COORDINATOR"];
@@ -1621,7 +1646,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       "RESERVE#1",
       `AI:${DEFAULT_TRANSLATION_MODEL}`,
       "RESERVE#2",
-      `AI:${HYDROGEN_TRANSLATION_MODEL}`,
+      `AI:${INKLING_TRANSLATION_MODEL}`,
       "RESERVE#3",
     ]);
   });
@@ -1668,7 +1693,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     // Extreme bloat expansion (14-byte source -> 220-byte output)
     expect(isValidAiTranslation("A".repeat(220), "Support solar.")).toBe(false);
 
-    // End-to-end: poisoned Ember translation fails validation and falls back cleanly to Hydrogen
+    // End-to-end: poisoned Ember translation fails validation and falls back cleanly to Inkling (default)
     const h = createHarness();
     const aiRun = vi.fn(async (model: string) => {
       if (model === DEFAULT_TRANSLATION_MODEL) {
@@ -1678,12 +1703,13 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
           }),
         };
       }
-      if (model === HYDROGEN_TRANSLATION_MODEL) {
+      if (model === INKLING_TRANSLATION_MODEL) {
         return {
-          candidates: [
+          choices: [
             {
-              content: {
-                parts: [{ text: JSON.stringify({ "zh-TW": "公立醫院應每年公開獨立安全稽核。" }) }],
+              message: {
+                role: "assistant",
+                content: JSON.stringify({ "zh-TW": "公立醫院應每年公開獨立安全稽核。" }),
               },
             },
           ],
@@ -1695,10 +1721,10 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       { AI: { run: aiRun }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR },
       { text: source, originalLang: "en", targetLocales: ["zh-TW"] },
     );
-    expect(res.source).toBe("ai-hydrogen");
+    expect(res.source).toBe("ai-inkling");
     expect(res.translations["zh-TW"]).toBe("公立醫院應每年公開獨立安全稽核。");
 
-    // Synthesis translation rejects injected URL inside nested prose and falls back to Hydrogen
+    // Synthesis translation rejects injected URL inside nested prose and falls back to Inkling
     const baseSynthesis: any = {
       version: "v1",
       privacyVersion: SYNTHESIS_PRIVACY_VERSION,
@@ -1764,37 +1790,27 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
           }),
         };
       }
-      if (model === HYDROGEN_TRANSLATION_MODEL) {
+      if (model === INKLING_TRANSLATION_MODEL) {
         return {
-          candidates: [
-            {
-              content: {
-                parts: [
-                  {
-                    text: JSON.stringify({
-                      overview: {
-                        summary: "參與者對醫院安全稽核達成共識。",
-                        participantContext: "20 位參與者分為 2 個群體。",
-                      },
-                      themes: [],
-                      commonGround: { summary: "對稽核有廣泛共識。", keyPoints: [] },
-                      groupPortraits: [],
-                      tensions: [
-                        {
-                          idx: 0,
-                          topic: "稽核時程",
-                          groupAPerspective: "每年稽核。",
-                          groupBPerspective: "每兩年稽核。",
-                          tensions: "速度與合規成本的權衡。",
-                          bridgingQuestion: "是否可先針對高風險系統實施年度稽核？",
-                        },
-                      ],
-                    }),
-                  },
-                ],
-              },
+          response: JSON.stringify({
+            overview: {
+              summary: "參與者對醫院安全稽核達成共識。",
+              participantContext: "20 位參與者分為 2 個群體。",
             },
-          ],
+            themes: [],
+            commonGround: { summary: "對稽核有廣泛共識。", keyPoints: [] },
+            groupPortraits: [],
+            tensions: [
+              {
+                idx: 0,
+                topic: "稽核時程",
+                groupAPerspective: "每年稽核。",
+                groupBPerspective: "每兩年稽核。",
+                tensions: "速度與合規成本的權衡。",
+                bridgingQuestion: "是否可先針對高風險系統實施年度稽核？",
+              },
+            ],
+          }),
         };
       }
       throw new Error(`Unexpected ${model}`);
@@ -1804,7 +1820,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       { synthesis: baseSynthesis, targetLang: "zh-TW" },
     );
     expect(aiSynth.mock.calls[0]?.[1]).not.toHaveProperty("max_output_tokens");
-    expect(translatedSynth?.source).toBe("ai-hydrogen");
+    expect(translatedSynth?.source).toBe("ai-inkling");
     expect(translatedSynth?.synthesis.tensions[0]!.bridgingQuestion).toBe(
       "是否可先針對高風險系統實施年度稽核？",
     );
@@ -2211,7 +2227,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     expect(denied).toBeNull();
     expect(aiSpy).not.toHaveBeenCalled();
 
-    // 2. Muse Ember injects a phishing URL -> rejected; Hydrogen succeeds with full >400 char description
+    // 2. Muse Ember injects a phishing URL -> rejected; Inkling succeeds with full >400 char description
     const aiChain = vi.fn(async (model: string) => {
       if (model === DEFAULT_TRANSLATION_MODEL) {
         return {
@@ -2221,22 +2237,12 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
           }),
         };
       }
-      if (model === HYDROGEN_TRANSLATION_MODEL) {
+      if (model === INKLING_TRANSLATION_MODEL) {
         return {
-          candidates: [
-            {
-              content: {
-                parts: [
-                  {
-                    text: JSON.stringify({
-                      title: "[Simulation] Special Defense Procurement Budget Referendum",
-                      description: longEnDesc,
-                    }),
-                  },
-                ],
-              },
-            },
-          ],
+          response: JSON.stringify({
+            title: "[Simulation] Special Defense Procurement Budget Referendum",
+            description: longEnDesc,
+          }),
         };
       }
       throw new Error(`Unexpected model ${model}`);
@@ -2254,7 +2260,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     );
     expect(ok).not.toBeNull();
     expect(aiChain.mock.calls[0]?.[1]).not.toHaveProperty("max_output_tokens");
-    expect(ok?.source).toBe("ai-hydrogen");
+    expect(ok?.source).toBe("ai-inkling");
     expect(ok?.title).toBe("[Simulation] Special Defense Procurement Budget Referendum");
     expect(ok?.description).toBe(longEnDesc);
     expect(ok?.description.length).toBeGreaterThan(400);
@@ -2339,8 +2345,8 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     ).toBe(true);
 
     // 3. End-to-end translateSynthesisPayload:
-    //    (a) zh-TW with "意見較為mixed" -> rejected as untranslated_latin_leak -> falls back cleanly to Hydrogen
-    //    (b) ja with "合意しましたassistant。" -> rejected as role_token_artifact -> falls back cleanly to Hydrogen
+    //    (a) zh-TW with "意見較為mixed" -> rejected as untranslated_latin_leak -> falls back cleanly to Inkling (default)
+    //    (b) ja with "合意しましたassistant。" -> rejected as role_token_artifact -> falls back cleanly to Inkling (default)
     const h = createHarness({ PER_POLL_DAILY_NEURON_CEILING: "100000" });
     const synthBase: any = {
       version: "v1",
@@ -2422,37 +2428,27 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
             }),
           };
         }
-        if (model === HYDROGEN_TRANSLATION_MODEL) {
+        if (model === INKLING_TRANSLATION_MODEL) {
           return {
-            candidates: [
-              {
-                content: {
-                  parts: [
-                    {
-                      text: JSON.stringify({
-                        overview: { summary: "參與者對公共課責達成共識。", participantContext: "102 位分為 3 群。" },
-                        themes: [],
-                        commonGround: {
-                          summary: "面向政府之共識。",
-                          keyPoints: [{ idx: 0, title: "向政府提出建議", description: "參與者普遍同意應向政府與國際機構提出建議，此點獲100%同意、0%不同意。" }],
-                        },
-                        groupPortraits: [],
-                        tensions: [
-                          {
-                            idx: 0,
-                            topic: "保障國家席位與個人平等",
-                            groupAPerspective: "A組支持保障席位。",
-                            groupBPerspective: "B組優先考量個人機會均等；至於保障國家席位，意見較為分歧：48%同意。",
-                            tensions: "國家代表與個人機率間的張力。",
-                            bridgingQuestion: "混合模式是否能兼顧地理廣泛性？",
-                          },
-                        ],
-                      }),
-                    },
-                  ],
-                },
+            response: JSON.stringify({
+              overview: { summary: "參與者對公共課責達成共識。", participantContext: "102 位分為 3 群。" },
+              themes: [],
+              commonGround: {
+                summary: "面向政府之共識。",
+                keyPoints: [{ idx: 0, title: "向政府提出建議", description: "參與者普遍同意應向政府與國際機構提出建議，此點獲100%同意、0%不同意。" }],
               },
-            ],
+              groupPortraits: [],
+              tensions: [
+                {
+                  idx: 0,
+                  topic: "保障國家席位與個人平等",
+                  groupAPerspective: "A組支持保障席位。",
+                  groupBPerspective: "B組優先考量個人機會均等；至於保障國家席位，意見較為分歧：48%同意。",
+                  tensions: "國家代表與個人機率間的張力。",
+                  bridgingQuestion: "混合模式是否能兼顧地理廣泛性？",
+                },
+              ],
+            }),
           };
         }
         throw new Error(`Unexpected model ${model}`);
@@ -2462,7 +2458,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
         { ...h.env, AI: { run: aiZhFallback } },
         { synthesis: synthBase, targetLang: "zh-TW", conversationId: "mmjan4nhog" },
       );
-      expect(zhRes?.source).toBe("ai-hydrogen");
+      expect(zhRes?.source).toBe("ai-inkling");
       expect(zhRes?.synthesis.tensions[0]!.groupBPerspective).toContain("意見較為分歧");
 
       const aiJaFallback = vi.fn(async (model: string) => {
@@ -2489,43 +2485,33 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
             }),
           };
         }
-        if (model === HYDROGEN_TRANSLATION_MODEL) {
+        if (model === INKLING_TRANSLATION_MODEL) {
           return {
-            candidates: [
-              {
-                content: {
-                  parts: [
-                    {
-                      text: JSON.stringify({
-                        overview: { summary: "参加者は説明責任で合意しました。", participantContext: "3グループの102名。" },
-                        themes: [],
-                        commonGround: {
-                          summary: "政府向けの提言に関する合意。",
-                          keyPoints: [
-                            {
-                              idx: 0,
-                              title: "政府と国際機関への提言",
-                              description: "参加者は政府や国際機関へ勧告すべきだと広く合意しました。これは100%賛成、0%反対の明確な共通基盤です。",
-                            },
-                          ],
-                        },
-                        groupPortraits: [],
-                        tensions: [
-                          {
-                            idx: 0,
-                            topic: "国の議席保証と個人の平等",
-                            groupAPerspective: "グループAは国の議席保証を支持。",
-                            groupBPerspective: "グループBは個人の平等な機会を優先。",
-                            tensions: "国の存在と個人の確率の緊張関係。",
-                            bridgingQuestion: "ハイブリッド方式で地理的な幅を保てますか。",
-                          },
-                        ],
-                      }),
-                    },
-                  ],
-                },
+            response: JSON.stringify({
+              overview: { summary: "参加者は説明責任で合意しました。", participantContext: "3グループの102名。" },
+              themes: [],
+              commonGround: {
+                summary: "政府向けの提言に関する合意。",
+                keyPoints: [
+                  {
+                    idx: 0,
+                    title: "政府と国際機関への提言",
+                    description: "参加者は政府や国際機関へ勧告すべきだと広く合意しました。これは100%賛成、0%反対の明確な共通基盤です。",
+                  },
+                ],
               },
-            ],
+              groupPortraits: [],
+              tensions: [
+                {
+                  idx: 0,
+                  topic: "国の議席保証と個人の平等",
+                  groupAPerspective: "グループAは国の議席保証を支持。",
+                  groupBPerspective: "グループBは個人の平等な機会を優先。",
+                  tensions: "国の存在と個人の確率の緊張関係。",
+                  bridgingQuestion: "ハイブリッド方式で地理的な幅を保てますか。",
+                },
+              ],
+            }),
           };
         }
         throw new Error(`Unexpected model ${model}`);
@@ -2535,7 +2521,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
         { ...h.env, AI: { run: aiJaFallback } },
         { synthesis: synthBase, targetLang: "ja", conversationId: "mmjan4nhog" },
       );
-      expect(jaRes?.source).toBe("ai-hydrogen");
+      expect(jaRes?.source).toBe("ai-inkling");
       expect(jaRes?.synthesis.commonGround.keyPoints[0]!.description).not.toContain("assistant");
       expect(jaRes?.synthesis.commonGround.keyPoints[0]!.description).toContain("100%賛成");
 
@@ -2632,7 +2618,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     expect(ruDirect?.source).toBe("ai-ember");
     expect(ruDirect?.synthesis.overview.summary).toBe(longRuSummary);
 
-    // 2. Fallback Gemini 4 Hydrogen sends maxOutputTokens: 16384
+    // 2. Explicit opt-in Gemini 4 Hydrogen sends maxOutputTokens: 16384
     const geminiPayloads: Record<string, unknown>[] = [];
     const aiGemini = vi.fn(async (model: string, payload: Record<string, unknown>) => {
       if (model === DEFAULT_TRANSLATION_MODEL) {
@@ -2666,7 +2652,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       throw new Error(`Unexpected model ${model}`);
     });
     const ruFallback = await translateSynthesisPayload(
-      { ...h.env, AI: { run: aiGemini } },
+      { ...h.env, AI: { run: aiGemini }, TRANSLATION_FALLBACK_MODEL: HYDROGEN_TRANSLATION_MODEL },
       { synthesis: zhSynth, targetLang: "ru", conversationId: "o56v53wbwv" },
     );
     expect(ruFallback?.source).toBe("ai-hydrogen");
@@ -2729,7 +2715,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
 
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      // 1. Primary Ember omits keyStances[2] (sid 11) -> must reject with "absent" (never leak English) and cascade to Hydrogen
+      // 1. Primary Ember omits keyStances[2] (sid 11) -> must reject with "absent" (never leak English) and cascade to Inkling
       const aiMissingStance = vi.fn(async (model: string) => {
         if (model === DEFAULT_TRANSLATION_MODEL) {
           return {
@@ -2753,38 +2739,28 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
             }),
           };
         }
-        if (model === HYDROGEN_TRANSLATION_MODEL) {
+        if (model === INKLING_TRANSLATION_MODEL) {
           return {
-            candidates: [
-              {
-                content: {
-                  parts: [
-                    {
-                      text: JSON.stringify({
-                        overview: { summary: "பங்கேற்பாளர்கள் பாதுகாப்புகளில் ஒன்றிணைந்தனர்.", participantContext: "120 பங்கேற்பாளர்கள்." },
-                        themes: [],
-                        commonGround: { summary: "பொதுவான ஒப்புதல்.", keyPoints: [] },
-                        groupPortraits: [
-                          // Also verify stringified groupId / sid still match cleanly
-                          { groupId: "0", title: "குழு A", summary: "குழு A சுருக்கம்.", keyStances: [{ sid: "1", summary: "சிவப்புக் கோடுகளில் கவனம்." }] },
-                          {
-                            groupId: "1",
-                            title: "குழு B",
-                            summary: "குழு B சுருக்கம்.",
-                            keyStances: [
-                              { sid: "2", summary: "சுயாதீன கண்காணிப்புக்கு ஆதரவு." },
-                              { sid: "3", summary: "வெளிப்படைத்தன்மை தேவை." },
-                              { sid: "11", summary: "தேர்தல் அல்லது நியமனத்திற்குப் பதிலாக குலுக்கல் மூலம் உறுப்பினர்களைத் தேர்வு செய்தல்." },
-                            ],
-                          },
-                        ],
-                        tensions: [],
-                      }),
-                    },
+            response: JSON.stringify({
+              overview: { summary: "பங்கேற்பாளர்கள் பாதுகாப்புகளில் ஒன்றிணைந்தனர்.", participantContext: "120 பங்கேற்பாளர்கள்." },
+              themes: [],
+              commonGround: { summary: "பொதுவான ஒப்புதல்.", keyPoints: [] },
+              groupPortraits: [
+                // Also verify stringified groupId / sid still match cleanly
+                { groupId: "0", title: "குழு A", summary: "குழு A சுருக்கம்.", keyStances: [{ sid: "1", summary: "சிவப்புக் கோடுகளில் கவனம்." }] },
+                {
+                  groupId: "1",
+                  title: "குழு B",
+                  summary: "குழு B சுருக்கம்.",
+                  keyStances: [
+                    { sid: "2", summary: "சுயாதீன கண்காணிப்புக்கு ஆதரவு." },
+                    { sid: "3", summary: "வெளிப்படைத்தன்மை தேவை." },
+                    { sid: "11", summary: "தேர்தல் அல்லது நியமனத்திற்குப் பதிலாக குலுக்கல் மூலம் உறுப்பினர்களைத் தேர்வு செய்தல்." },
                   ],
                 },
-              },
-            ],
+              ],
+              tensions: [],
+            }),
           };
         }
         throw new Error(`Unexpected model ${model}`);
@@ -2794,7 +2770,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
         { ...h.env, AI: { run: aiMissingStance } },
         { synthesis: synthWithStances, targetLang: "ta", conversationId: "mmjan4nhog" },
       );
-      expect(taRes?.source).toBe("ai-hydrogen");
+      expect(taRes?.source).toBe("ai-inkling");
       expect(taRes?.synthesis.groupPortraits[1]!.keyStances[2]!.summary).toBe(
         "தேர்தல் அல்லது நியமனத்திற்குப் பதிலாக குலுக்கல் மூலம் உறுப்பினர்களைத் தேர்வு செய்தல்.",
       );
@@ -2819,5 +2795,95 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     } finally {
       warnSpy.mockRestore();
     }
+  });
+
+  it("routes Amharic synthesis open-weight fallbacks through AI Gateway with max_tokens=16384, choices extraction, and Gemma backup", async () => {
+    const h = createHarness({ PER_POLL_DAILY_NEURON_CEILING: "100000" });
+    const amSynth: any = {
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      generationMode: "ai",
+      model: DEFAULT_TRANSLATION_MODEL,
+      generatedAt: 9600,
+      mathRevision: 9599,
+      provenance: {
+        generatedAt: 9600,
+        mathRevision: 9599,
+        participantCount: 508,
+        clusteredCount: 379,
+        statementCount: 87,
+        voteCount: 18377,
+        groupCount: 2,
+      },
+      lang: "en",
+      overview: {
+        summary: "Participants agreed on transparent public governance.",
+        participantContext: "508 participants across 2 groups.",
+        citedStatementIds: [1],
+      },
+      themes: [],
+      commonGround: { summary: "Broad public accountability consensus.", keyPoints: [] },
+      groupPortraits: [],
+      tensions: [],
+    };
+    const amTranslated = {
+      overview: {
+        summary: "ተሳታፊዎች ግልጽ የሆነ የሕዝብ አስተዳደር ላይ ተስማምተዋል።",
+        participantContext: "508 ተሳታፊዎች በ2 ቡድኖች ተከፍለዋል።",
+      },
+      themes: [],
+      commonGround: { summary: "በሕዝባዊ ተጠያቂነት ላይ ሰፊ መግባባት አለ።", keyPoints: [] },
+      groupPortraits: [],
+      tensions: [],
+    };
+
+    // 1. Default without TRANSLATION_FALLBACK_MODEL never calls Hydrogen; Inkling receives gateway id, max_tokens=16384, reasoning_effort="minimal", and parses choices[0].message.content
+    const aiInklingAm = vi.fn(async (model: string, payload: any, opts?: any) => {
+      expect(model).not.toBe(HYDROGEN_TRANSLATION_MODEL);
+      if (model === DEFAULT_TRANSLATION_MODEL) {
+        throw new Error("primary untranslated leak");
+      }
+      expect(model).toBe(INKLING_TRANSLATION_MODEL);
+      expect(opts?.gateway?.id).toBe("default");
+      expect(payload.max_tokens).toBe(16384);
+      expect(payload.reasoning_effort).toBe("minimal");
+      return {
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              reasoning_content: "internal chain of thought",
+              content: [{ type: "output_text", text: JSON.stringify(amTranslated) }],
+            },
+          },
+        ],
+      };
+    });
+    const rInklingAm = await translateSynthesisPayload(
+      { AI: { run: aiInklingAm }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR, AI_GATEWAY_ID: "default" },
+      { synthesis: amSynth, targetLang: "am", conversationId: "mmjan4nhog" },
+    );
+    expect(rInklingAm?.source).toBe("ai-inkling");
+    expect(rInklingAm?.synthesis.overview.summary).toBe(amTranslated.overview.summary);
+
+    // 2. When Inkling also fails -> falls back to Gemma 4 via AI Gateway with max_tokens=16384 and enable_thinking=false (zero Hydrogen calls)
+    const aiGemmaAm = vi.fn(async (model: string, payload: any, opts?: any) => {
+      expect(model).not.toBe(HYDROGEN_TRANSLATION_MODEL);
+      if (model === DEFAULT_TRANSLATION_MODEL || model === INKLING_TRANSLATION_MODEL) {
+        throw new Error(`${model} unavailable`);
+      }
+      expect(model).toBe(FALLBACK_TRANSLATION_MODEL);
+      expect(opts?.gateway?.id).toBe("default");
+      expect(payload.max_tokens).toBe(16384);
+      expect(payload.chat_template_kwargs).toEqual({ enable_thinking: false });
+      return { response: amTranslated };
+    });
+    const rGemmaAm = await translateSynthesisPayload(
+      { AI: { run: aiGemmaAm }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR, AI_GATEWAY_ID: "default" },
+      { synthesis: amSynth, targetLang: "am", conversationId: "mmjan4nhog" },
+    );
+    expect(rGemmaAm?.source).toBe("ai-gemma");
+    expect(rGemmaAm?.synthesis.commonGround.summary).toBe(amTranslated.commonGround.summary);
   });
 });
