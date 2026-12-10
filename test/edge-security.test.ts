@@ -2118,4 +2118,110 @@ describe("Edge HTTP Security Hardening", () => {
       expect(deletedUrls).toContain(`https://polis.tw/c/${VALID_CID}?lang=ja`);
     });
   });
+
+  describe("General lowercase page-route redirect rule", () => {
+    it("301-redirects uppercase/mixed-case page paths to canonical lowercase while preserving query strings", async () => {
+      const env = {
+        CONVERSATION: { getByName: vi.fn() },
+        ASSETS: { fetch: vi.fn() },
+      } as any;
+
+      const cases: Array<{ url: string; method?: string; location: string; cacheControl: string }> = [
+        {
+          url: "https://polis.tw/C/MMJAN4NHOG",
+          location: "/c/mmjan4nhog",
+          cacheControl: "public, max-age=300",
+        },
+        {
+          url: "https://polis.tw/c/MMJAN4NHOG?lang=zh-TW",
+          location: "/c/mmjan4nhog?lang=zh-TW",
+          cacheControl: "public, max-age=300",
+        },
+        {
+          url: "https://polis.tw/R/MMJAN4NHOG?present=1",
+          location: "/r/mmjan4nhog?present=1",
+          cacheControl: "public, max-age=300",
+        },
+        {
+          url: "https://polis.tw/A/MMJAN4NHOG",
+          location: "/a/mmjan4nhog",
+          cacheControl: "no-store, no-cache, must-revalidate",
+        },
+        {
+          url: "https://polis.tw/EN",
+          location: "/en",
+          cacheControl: "public, max-age=300",
+        },
+        {
+          url: "https://polis.tw/EXPLORE",
+          location: "/explore",
+          cacheControl: "public, max-age=300",
+        },
+        {
+          url: "https://polis.tw/GUIDE",
+          location: "/guide",
+          cacheControl: "public, max-age=300",
+        },
+        {
+          url: "https://polis.tw/EN/GUIDE",
+          location: "/en/guide",
+          cacheControl: "public, max-age=300",
+        },
+        {
+          url: "https://polis.tw/C/MMJAN4NHOG",
+          method: "HEAD",
+          location: "/c/mmjan4nhog",
+          cacheControl: "public, max-age=300",
+        },
+      ];
+
+      for (const tc of cases) {
+        const res = await worker.fetch(
+          new Request(tc.url, { method: tc.method ?? "GET" }),
+          env,
+          makeExecCtx(),
+        );
+        expect(res.status).toBe(301);
+        expect(res.headers.get("Location")).toBe(tc.location);
+        expect(res.headers.get("Cache-Control")).toBe(tc.cacheControl);
+        expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+        expect(res.headers.get("Referrer-Policy")).toBe("no-referrer");
+      }
+
+      expect(env.ASSETS.fetch).not.toHaveBeenCalled();
+      expect(env.CONVERSATION.getByName).not.toHaveBeenCalled();
+    });
+
+    it("combines canonical host and lowercase page redirect into one 301 hop and preserves 405/404 for non-page routes", async () => {
+      const env = {
+        CANONICAL_HOST: "polis.tw",
+        CONVERSATION: { getByName: vi.fn() },
+        ASSETS: { fetch: vi.fn() },
+      } as any;
+
+      const hostAndCase = await worker.fetch(
+        new Request("https://www.polis.tw/C/MMJAN4NHOG?lang=zh-TW"),
+        env,
+        makeExecCtx(),
+      );
+      expect(hostAndCase.status).toBe(301);
+      expect(hostAndCase.headers.get("Location")).toBe("https://polis.tw/c/mmjan4nhog?lang=zh-TW");
+
+      const postUpper = await worker.fetch(
+        new Request("https://polis.tw/C/MMJAN4NHOG", { method: "POST" }),
+        env,
+        makeExecCtx(),
+      );
+      expect(postUpper.status).toBe(405);
+
+      for (const badUrl of [
+        "https://polis.tw/C/INVALID",
+        "https://polis.tw/WP-CONFIG.PHP",
+        "https://polis.tw/api/conversations/MMJAN4NHOG",
+      ]) {
+        const res = await worker.fetch(new Request(badUrl), env, makeExecCtx());
+        expect(res.status).toBe(404);
+      }
+    });
+  });
 });

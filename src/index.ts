@@ -798,10 +798,11 @@ function enforceCanonicalHost(request: Request, url: URL, canonicalHost: string)
   }
 
   const safePath = url.pathname.replace(/^\/+/, "/");
+  const redirectPath = canonicalLowercasePagePath(safePath) ?? safePath;
   return new Response(null, {
     status: 301,
     headers: {
-      Location: `https://${canonicalHost}${safePath}${url.search}`,
+      Location: `https://${canonicalHost}${redirectPath}${url.search}`,
       "Cache-Control": "public, max-age=300",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",
@@ -1002,6 +1003,12 @@ const PAGE_REWRITES: [RegExp, string][] = [
   [/^\/en\/guide$/, "/guide-en"],
 ];
 
+function canonicalLowercasePagePath(pathname: string): string | null {
+  const lower = pathname.toLowerCase();
+  if (lower === pathname) return null;
+  return PAGE_REWRITES.some(([pattern]) => pattern.test(lower)) ? lower : null;
+}
+
 async function servePage(request: Request, env: Env, url: URL): Promise<Response> {
   if (!["GET", "HEAD"].includes(request.method)) {
     return new Response("method not allowed", {
@@ -1026,6 +1033,21 @@ async function servePage(request: Request, env: Env, url: URL): Promise<Response
     }
   }
   if (!assetPath) {
+    const canonicalLower = canonicalLowercasePagePath(url.pathname);
+    if (canonicalLower) {
+      const isAdminRedirect = canonicalLower.startsWith("/a/");
+      return new Response(null, {
+        status: 301,
+        headers: {
+          Location: `${canonicalLower}${url.search}`,
+          "Cache-Control": isAdminRedirect
+            ? "no-store, no-cache, must-revalidate"
+            : "public, max-age=300",
+          "X-Content-Type-Options": "nosniff",
+          "Referrer-Policy": "no-referrer",
+        },
+      });
+    }
     return new Response("not found", {
       status: 404,
       headers: {
