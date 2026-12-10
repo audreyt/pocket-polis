@@ -412,7 +412,7 @@ const RTL_SET = new Set<string>(RTL_LOCALES);
 
 export const LOCALE_ENGLISH_NAMES: Record<CanonicalLocale, string> = {
   en: "English",
-  "zh-TW": "Traditional Chinese",
+  "zh-TW": "Traditional Chinese (Taiwan)",
   "zh-CN": "Simplified Chinese",
   ja: "Japanese",
   ko: "Korean",

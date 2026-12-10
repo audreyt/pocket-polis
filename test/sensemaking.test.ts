@@ -8,6 +8,7 @@ import {
   inferSourceLanguage,
   pickDeterministicTensionPair,
   rankConsensusSids,
+  sanitizeText,
   SENSEMAKING_BACKUP_MODEL,
   SENSEMAKING_INKLING_MODEL,
   SENSEMAKING_MODEL,
@@ -2068,5 +2069,102 @@ describe("dropUnreportableGroups：跨輪換群仍保留合法張力且嚴守 k-
     // 排序應採用 minGroupProb（s3 為 8/9 > s6 的 7/9），不會被當作 0.5 往後掉
     const ranked = rankConsensusSids([6, 3], buckets.groupStatsMap, safe.groups, buckets.consensusMinProbMap);
     expect(ranked).toEqual([3, 6]);
+  });
+
+  it("保留超過 300 字元的張力群體觀點不斷句、sanitizeText 不於英文單字中間切斷，且 zh-TW 提示詞要求使用臺灣華文", async () => {
+    // 1. Word-boundary & surrogate-safe sanitizeText
+    const phrase =
+      "Group A supports an immediate moratorium while also demanding an international oversight body and binding enforcement mechanisms across all member states.";
+    const trimmed = sanitizeText(phrase, 110);
+    expect(trimmed.length).toBeLessThanOrEqual(110);
+    expect(phrase.startsWith(trimmed)).toBe(true);
+    expect(trimmed.endsWith("bind")).toBe(false);
+    expect(sanitizeText("A".repeat(9) + "🤖", 10)).toBe("A".repeat(9));
+    expect(sanitizeText("X".repeat(120), 60)).toBe("X".repeat(60));
+
+    // 2. groupAPerspective / groupBPerspective > 300 chars preserved up to 600 chars + zh prompt steering
+    const { mathResult } = createMockMathResult();
+    const statements = Array.from({ length: 9 }, (_, i) => ({
+      sid: i + 1,
+      text: `Statement ${i + 1}`,
+    }));
+    const longPerspectiveA =
+      "Group A strongly favors binding transnational rules and public oversight mechanisms so that frontier systems cannot be deployed without independent verification, public accountability, and democratic safeguards across borders. " +
+      "Participants highlight that voluntary pledges alone have failed to prevent premature commercial rollouts in high-stakes domains worldwide.";
+    const longPerspectiveB =
+      "Group B acknowledges safety risks yet argues that rigid global bans risk halting beneficial scientific and civic applications before institutional alternatives mature. " +
+      "They prefer phased licensing, incident reporting, and targeted capability thresholds that preserve broad international access while protecting shared public interests.";
+    expect(longPerspectiveA.length).toBeGreaterThan(330);
+    expect(longPerspectiveB.length).toBeGreaterThan(330);
+
+    const mockRun = vi
+      .fn()
+      .mockResolvedValueOnce({
+        response: JSON.stringify({
+          topics: [
+            { id: "t1", title: "AI 治理", description: "跨國安全與公共監督規則" },
+            { id: "t2", title: "財政分配", description: "均衡發展與公民資源分配" },
+            { id: "t3", title: "監督審查", description: "公開透明與獨立評估機制" },
+          ],
+        }),
+      })
+      .mockResolvedValueOnce({
+        response: JSON.stringify({
+          assignments: statements.map((s, idx) => ({
+            sid: s.sid,
+            primaryTopicId: idx < 4 ? "t1" : idx < 8 ? "t2" : "t3",
+            secondaryTopicId: null,
+          })),
+        }),
+      })
+      .mockResolvedValueOnce({
+        response: JSON.stringify({
+          overview: { summary: "跨群皆支持公共監督，對暫停時程存在張力。", citedStatementIds: [1, 9] },
+          commonGround: {
+            keyPoints: [{ title: "公共監督", description: "需建立獨立審查機制。", direction: "agree", citedStatementIds: [9] }],
+          },
+          groupPortraits: [
+            { groupId: 0, title: "先制管制派", summary: "重視預防原則。", keyStances: [{ sid: 1, summary: "支持聲明一。" }] },
+            { groupId: 1, title: "務實漸進派", summary: "重視分階段驗證。", keyStances: [{ sid: 5, summary: "支持聲明五。" }] },
+          ],
+          tensions: [
+            {
+              groupAId: 0,
+              groupBId: 1,
+              topic: "是否立即暫停",
+              groupAPerspective: longPerspectiveA,
+              groupBPerspective: longPerspectiveB,
+              tensions: "核心分歧在於預防性暫停與分階段授權之間的制度選擇。",
+              bridgingQuestion: "哪些風險門檻可以作為暫停與授權的共同基準？",
+              citedStatementIds: [1],
+            },
+          ],
+        }),
+      });
+
+    const res = await generateSensemaking({
+      ai: { run: mockRun } as unknown as Ai,
+      reserveGlobal: async () => true,
+      lang: "zh",
+      title: "AI 全球治理審議",
+      description: "公共監督與跨國規則",
+      mathResult,
+      statements,
+      mathRevision: 1,
+      now: 1000,
+    });
+
+    expect(res.status).toBe("ready");
+    if (res.status !== "ready") return;
+    expect(res.tensions).toHaveLength(1);
+    expect(res.tensions[0]!.groupAPerspective).toBe(longPerspectiveA);
+    expect(res.tensions[0]!.groupBPerspective).toBe(longPerspectiveB);
+
+    const discoverSys = String((mockRun.mock.calls[0]![1] as any).messages[0].content);
+    const synSys = String((mockRun.mock.calls[2]![1] as any).messages[0].content);
+    expect(discoverSys).toContain("Traditional Chinese (Taiwan, zh-TW)");
+    expect(discoverSys).toContain("never 人工智能");
+    expect(synSys).toContain("Traditional Chinese (Taiwan, zh-TW)");
+    expect(synSys).toContain("never 人工智能");
   });
 });

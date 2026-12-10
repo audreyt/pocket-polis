@@ -30,6 +30,7 @@ import {
 import {
   hasSynthesisTranslationQualityLeak,
   normalizeAiModerationMode,
+  normalizeZhTwSynthesis,
   translateConversationMeta,
   translateSingleLocale,
   translateSynthesisPayload,
@@ -3477,7 +3478,8 @@ export class Conversation extends DurableObject<Env> {
       if (typeof cachedRow?.payload_json === "string" && cachedRow.payload_json) {
         try {
           const parsed = JSON.parse(cachedRow.payload_json) as SensemakingSynthesis;
-          const safeCached = math ? dropUnreportableGroups(parsed, math.result) : parsed;
+          const safeRaw = math ? dropUnreportableGroups(parsed, math.result) : parsed;
+          const safeCached = lang === "zh-TW" ? normalizeZhTwSynthesis(safeRaw) : safeRaw;
           if (isTranslatedSynthesisComplete(safeCached, publicSynthesis, lang)) {
             return {
               ok: true,

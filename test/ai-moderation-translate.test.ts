@@ -29,6 +29,7 @@ import {
   INKLING_TRANSLATION_MODEL,
   isValidAiTranslation,
   moderateStatementWithSystemOne,
+  normalizeZhTwTerms,
   OPENAI_DECISIONS_MODEL,
   translateConversationMeta,
   translateIntoAllOtherLocales,
@@ -37,7 +38,7 @@ import {
   translateSynthesisPayload,
   SYNTHESIS_WORKERS_CHUNK_THRESHOLD_BYTES,
 } from "../src/ai-moderation-translate";
-import { CANONICAL_LOCALES } from "../src/cache";
+import { CANONICAL_LOCALES, LOCALE_ENGLISH_NAMES } from "../src/cache";
 import { Conversation } from "../src/conversation";
 import { NeuronCoordinator } from "../src/neuron-coordinator";
 import { SYNTHESIS_PRIVACY_VERSION } from "../src/sensemaking";
@@ -3142,5 +3143,250 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       { synthesis: largeAmSynth, targetLang: "am", conversationId: "mmjan4nhog" },
     );
     expect(rPartialFail).toBeNull();
+  });
+
+  it("enforces Taiwanese Mandarin (zh-TW) terminology in prompts, normalizes cached & live translations, and preserves AI", async () => {
+    expect(LOCALE_ENGLISH_NAMES["zh-TW"]).toBe("Traditional Chinese (Taiwan)");
+
+    // 1. normalizeZhTwTerms normalizes Mainland/HK phrasing without double-prefixing or breaking 統計數據
+    expect(
+      normalizeZhTwTerms("人工智能與數據中心的算法、軟件、硬件、網絡、信息、視頻、默認、實時、反饋、質量、計劃、用戶數據與演算法和統計數據。"),
+    ).toBe("人工智慧與資料中心的演算法、軟體、硬體、網路、資訊、影片、預設、即時、回饋、品質、計畫、使用者資料與演算法和統計數據。");
+    expect(normalizeZhTwTerms(normalizeZhTwTerms("演算法與人工智能"))).toBe("演算法與人工智慧");
+
+    const h = createHarness({ PER_POLL_DAILY_NEURON_CEILING: "100000" });
+
+    // 2. Statement batch & meta prompts inject Taiwan rule ONLY when zh-TW is targeted
+    const promptChecks: Array<{ kind: string; sys: string }> = [];
+    const aiPrompt = vi.fn(async (_model: string, payload: any) => {
+      const sys = String(payload.input?.[0]?.content ?? payload.messages?.[0]?.content ?? "");
+      const usr = String(payload.input?.[1]?.content ?? payload.messages?.[1]?.content ?? "");
+      if (usr.includes('"targetLocales":["zh-TW"]')) {
+        promptChecks.push({ kind: "batch-tw", sys });
+        return { output_text: JSON.stringify({ "zh-TW": "人工智能系統與AI模型須公開。" }) };
+      }
+      if (usr.includes('"targetLocales":["ja"]')) {
+        promptChecks.push({ kind: "batch-ja", sys });
+        return { output_text: JSON.stringify({ ja: "AIモデルは公開されるべきです。" }) };
+      }
+      if (usr.includes('"targetLang":"zh-TW"') && usr.includes('"title"')) {
+        promptChecks.push({ kind: "meta-tw", sys });
+        return { output_text: JSON.stringify({ title: "人工智能治理", description: "用戶數據計劃。" }) };
+      }
+      if (usr.includes('"targetLang":"ja"') && usr.includes('"title"')) {
+        promptChecks.push({ kind: "meta-ja", sys });
+        return { output_text: JSON.stringify({ title: "AIガバナンス", description: "公開議論。" }) };
+      }
+      if (usr.includes("Participants agreed")) {
+        promptChecks.push({ kind: "syn-tw", sys });
+        return {
+          output_text: JSON.stringify({
+            overview: {
+              summary: "AI 治理需要人工智能模型與AI安全透明。",
+              participantContext: "540 位參與者。",
+            },
+            themes: [],
+            commonGround: { summary: "AI 須負責任。", keyPoints: [] },
+            groupPortraits: [],
+            tensions: [],
+          }),
+        };
+      }
+      throw new Error(`Unexpected prompt: ${usr}`);
+    });
+
+    const env = { AI: { run: aiPrompt }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR, AI_GATEWAY_ID: "default" };
+    const bTw = await translateStatementBatch(env, {
+      text: "AI models should be transparent.",
+      originalLang: "en",
+      targetLocales: ["zh-TW"],
+    });
+    const bJa = await translateStatementBatch(env, {
+      text: "AI models should be transparent.",
+      originalLang: "en",
+      targetLocales: ["ja"],
+    });
+    const mTw = await translateConversationMeta(env, {
+      title: "AI Governance",
+      description: "User data plan.",
+      originalLang: "en",
+      targetLang: "zh-TW",
+    });
+    const mJa = await translateConversationMeta(env, {
+      title: "AI Governance",
+      description: "Open deliberation.",
+      originalLang: "en",
+      targetLang: "ja",
+    });
+    const sTw = await translateSynthesisPayload(env, {
+      synthesis: {
+        version: "v1",
+        privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+        status: "ready",
+        generationMode: "ai",
+        model: DEFAULT_TRANSLATION_MODEL,
+        generatedAt: 9800,
+        mathRevision: 9799,
+        provenance: {
+          generatedAt: 9800,
+          mathRevision: 9799,
+          participantCount: 540,
+          clusteredCount: 399,
+          statementCount: 92,
+          voteCount: 20612,
+          groupCount: 2,
+        },
+        lang: "en",
+        overview: { summary: "Participants agreed on AI oversight.", participantContext: "540 voters.", citedStatementIds: [1] },
+        themes: [],
+        commonGround: { summary: "AI must be accountable.", keyPoints: [] },
+        groupPortraits: [],
+        tensions: [],
+      } as any,
+      targetLang: "zh-TW",
+      conversationId: "mmjan4nhog",
+    });
+
+    expect(bTw.translations["zh-TW"]).toBe("人工智慧系統與AI模型須公開。");
+    expect(bJa.translations["ja"]).toBe("AIモデルは公開されるべきです。");
+    expect(mTw).toMatchObject({ title: "人工智慧治理", description: "使用者資料計畫。" });
+    expect(mJa).toMatchObject({ title: "AIガバナンス" });
+    expect(sTw?.synthesis.overview.summary).toBe("AI 治理需要人工智慧模型與AI安全透明。");
+
+    for (const kind of ["batch-tw", "meta-tw", "syn-tw"]) {
+      const entry = promptChecks.find((c) => c.kind === kind);
+      expect(entry?.sys).toContain("NEVER \"人工智能\"");
+      expect(entry?.sys).toContain("Traditional Chinese (Taiwan)");
+    }
+    for (const kind of ["batch-ja", "meta-ja"]) {
+      const entry = promptChecks.find((c) => c.kind === kind);
+      expect(entry?.sys).not.toContain("NEVER \"人工智能\"");
+    }
+
+    // 3. Cached SQLite synthesis_translations for zh-TW normalizes stale 人工智能 -> 人工智慧 on serve with 0 AI calls
+    const createCachedRes = await worker.fetch(
+      new Request("https://example.test/api/conversations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "AI Deliberation",
+          description: "Open",
+          originalLang: "en",
+          seedStatements: ["One.", "Two."],
+          autoApprove: true,
+        }),
+      }),
+      h.env,
+      h.execCtx,
+    );
+    const { conversationId: cid } = (await createCachedRes.json()) as any;
+    const convStub = h.convInstances.get(`conv:${cid}`)!;
+    const baseSyn: any = {
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      generationMode: "ai",
+      model: DEFAULT_TRANSLATION_MODEL,
+      generatedAt: 9900,
+      mathRevision: 9899,
+      provenance: {
+        generatedAt: 9900,
+        mathRevision: 9899,
+        participantCount: 10,
+        clusteredCount: 10,
+        statementCount: 2,
+        voteCount: 20,
+        groupCount: 2,
+      },
+      lang: "en",
+      overview: { summary: "AI oversight consensus.", participantContext: "10 voters.", citedStatementIds: [1] },
+      themes: [{ id: "t1", title: "AI", description: "Rules for AI.", primaryStatementIds: [1], secondaryStatementIds: [], statementIds: [1] }],
+      commonGround: {
+        summary: "Broad consensus.",
+        keyPoints: [{ title: "Govern AI", description: "Submit recommendations.", direction: "agree", citedStatementIds: [1] }],
+      },
+      groupPortraits: [
+        { groupId: 0, groupLabel: "A", size: 5, title: "Group A", summary: "Group A.", keyStances: [{ sid: 1, stance: "agree", summary: "Pause AI." }], citedStatementIds: [1] },
+        { groupId: 1, groupLabel: "B", size: 5, title: "Group B", summary: "Group B.", keyStances: [{ sid: 2, stance: "agree", summary: "Guide AI." }], citedStatementIds: [2] },
+      ],
+      tensions: [
+        {
+          groupAId: 0,
+          groupALabel: "A",
+          groupBId: 1,
+          groupBLabel: "B",
+          topic: "Pace",
+          groupAPerspective: "Pause AI.",
+          groupBPerspective: "Guide AI.",
+          tensions: "Speed vs governance.",
+          bridgingQuestion: "How to govern safely?",
+          citedStatementIds: [1, 2],
+        },
+      ],
+    };
+    const staleLegacyTw = {
+      ...baseSyn,
+      overview: { ...baseSyn.overview, summary: "人工智能監管共識。", participantContext: "10 位參與者。" },
+      themes: [{ ...baseSyn.themes[0], title: "人工智能原則", description: "人工智能紅線與數據中心規則。" }],
+      commonGround: {
+        summary: "普遍共識。",
+        keyPoints: [{ ...baseSyn.commonGround.keyPoints[0], title: "監管人工智能", description: "讓人工智能公司承擔環境成本。" }],
+      },
+      groupPortraits: baseSyn.groupPortraits.map((gp: any, i: number) => ({
+        ...gp,
+        title: `人工智能立場 ${i}`,
+        summary: `這個群體討論人工智能計劃與軟件安全。`,
+        keyStances: gp.keyStances.map((ks: any) => ({ ...ks, summary: "關切人工智能發展與算法透明。" })),
+      })),
+      tensions: [
+        {
+          ...baseSyn.tensions[0],
+          topic: "是否暫停人工智能",
+          groupAPerspective: "支持立即暫停人工智能。",
+          groupBPerspective: "主張治理人工智能。",
+          tensions: "人工智能發展速度與安全之間的張力。",
+          bridgingQuestion: "人工智能如何在安全與創新間取得平衡？",
+        },
+      ],
+    };
+    (convStub as any).setMeta("synthesis_data", JSON.stringify(baseSyn));
+    (convStub as any)
+      .sql()
+      .exec(
+        `INSERT INTO synthesis_translations (generated_at, lang, payload_json, source, updated_at) VALUES (?, 'zh-TW', ?, 'ai-ember', ?)`,
+        9900,
+        JSON.stringify(staleLegacyTw),
+        9901,
+      );
+    vi.spyOn(convStub, "getResults").mockResolvedValue({
+      result: {
+        computedAt: 9899,
+        nParticipantsTotal: 10,
+        nParticipantsClustered: 10,
+        nVotes: 20,
+        nStatements: 2,
+        inclusionThreshold: 2,
+        k: 2,
+        silhouette: 0.8,
+        points: [],
+        groups: [
+          { id: 0, label: "A", size: 5, center: [1, 0], representative: [{ sid: 1, direction: "agree", repness: 2, prob: 0.9 }], statementStats: [{ sid: 1, agrees: 5, disagrees: 0, passes: 0, seen: 5 }, { sid: 2, agrees: 1, disagrees: 4, passes: 0, seen: 5 }] },
+          { id: 1, label: "B", size: 5, center: [-1, 0], representative: [{ sid: 2, direction: "agree", repness: 2, prob: 0.9 }], statementStats: [{ sid: 1, agrees: 1, disagrees: 4, passes: 0, seen: 5 }, { sid: 2, agrees: 5, disagrees: 0, passes: 0, seen: 5 }] },
+        ],
+        consensus: { agree: [], disagree: [] },
+        metaStatements: [],
+      } as any,
+      computedAt: 9899,
+      cached: true,
+    });
+    const cachedOut = await convStub.translateSynthesis("zh-TW", 9950, 9900);
+    expect(cachedOut.ok).toBe(true);
+    if (!cachedOut.ok) return;
+    const outStr = JSON.stringify(cachedOut.result);
+    expect(outStr).not.toContain("人工智能");
+    expect(cachedOut.result.overview.summary).toBe("人工智慧監管共識。");
+    expect(cachedOut.result.themes[0]?.description).toBe("人工智慧紅線與資料中心規則。");
+    expect(cachedOut.result.groupPortraits[0]?.summary).toBe("這個群體討論人工智慧計畫與軟體安全。");
+    expect(cachedOut.result.groupPortraits[0]?.keyStances[0]?.summary).toBe("關切人工智慧發展與演算法透明。");
   });
 });
