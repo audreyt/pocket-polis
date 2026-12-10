@@ -1328,6 +1328,75 @@ describe("張力配對證據：引用必須真的區分被指名的那一對群�
     const flatDet = generateDeterministicSensemaking({ lang: "en", title: "T", mathResult: flat, statements: fourStatements, mathRevision: 1, now: 1 });
     expect(flatDet.tensions).toEqual([]);
   });
+
+  it("三群以上：模型混入同一張力池中不區分該對的陳述時，僅剔除無效引用、保留合法張力", async () => {
+    const mathResult = threeGroupMathResult();
+    const aiRun = vi.fn();
+    queuePhases(aiRun, {
+      overview: { summary: "S", citedStatementIds: [1] },
+      commonGround: { keyPoints: [] },
+      groupPortraits: [],
+      tensions: [
+        // s1 與 s3 都在張力池，但對 (A, C) 只有 s1 區分、s3（A 與 C 同為 100% 同意）不區分 → 剔除 3、保留 [1]
+        { groupAId: 0, groupBId: 2, topic: "A vs C with extra in-pool sid", groupAPerspective: "a", groupBPerspective: "c", tensions: "t", bridgingQuestion: "q", citedStatementIds: [1, 3] },
+      ],
+    });
+    const res = (await generateSensemaking({
+      ai: { run: aiRun } as unknown as Ai,
+      reserveGlobal: async () => true,
+      lang: "en",
+      title: "Title",
+      description: "Desc",
+      mathResult,
+      statements: fourStatements,
+      mathRevision: 1,
+      now: 1000,
+    })) as SensemakingResponse;
+    expect(res.status).toBe("ready");
+    if (res.status !== "ready") return;
+    expect(res.tensions).toHaveLength(1);
+    expect(res.tensions[0]!.topic).toBe("A vs C with extra in-pool sid");
+    expect(res.tensions[0]!.citedStatementIds).toEqual([1]);
+  });
+
+  it("模型回傳空張力或張力全遭驗證捨棄時，只要存在統計張力池即退回 pickDeterministicTensionPair", async () => {
+    const mathResult = threeGroupMathResult([12, 11, 10]);
+    for (const payload of [
+      { overview: { summary: "S", citedStatementIds: [1] }, commonGround: { keyPoints: [] }, groupPortraits: [], tensions: [] },
+      {
+        overview: { summary: "S", citedStatementIds: [1] },
+        commonGround: { keyPoints: [] },
+        groupPortraits: [],
+        // 所有張力引用皆不合法（A/B 對 s1 一致、B/C 混入共識 s2）→ 全遭捨棄後退回確定性統計張力對
+        tensions: [
+          { groupAId: 0, groupBId: 1, topic: "bogus A vs B", groupAPerspective: "a", groupBPerspective: "b", tensions: "t", bridgingQuestion: "q", citedStatementIds: [1] },
+          { groupAId: 1, groupBId: 2, topic: "mixed B vs C", groupAPerspective: "b", groupBPerspective: "c", tensions: "t", bridgingQuestion: "q", citedStatementIds: [1, 2] },
+        ],
+      },
+    ]) {
+      const aiRun = vi.fn();
+      queuePhases(aiRun, payload);
+      const res = (await generateSensemaking({
+        ai: { run: aiRun } as unknown as Ai,
+        reserveGlobal: async () => true,
+        lang: "en",
+        title: "Title",
+        description: "Desc",
+        mathResult,
+        statements: fourStatements,
+        mathRevision: 1,
+        now: 1000,
+      })) as SensemakingResponse;
+      expect(res.status).toBe("ready");
+      if (res.status !== "ready") return;
+      expect(res.generationMode).toBe("ai");
+      expect(res.tensions).toHaveLength(1);
+      expect([res.tensions[0]!.groupAId, res.tensions[0]!.groupBId]).toEqual([1, 2]);
+      expect([...res.tensions[0]!.citedStatementIds].sort()).toEqual([1, 3]);
+      expect(res.tensions[0]!.groupAPerspective).toContain("100%");
+      expect(res.tensions[0]!.groupBPerspective).toContain("0%");
+    }
+  });
 });
 
 describe("4-tier Sensemaking Cascade (Muse Ember 1.1 Max -> Gemini 4 Hydrogen -> Inkling 2 Small -> Gemma 4)", () => {

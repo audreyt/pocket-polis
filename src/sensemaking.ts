@@ -1654,19 +1654,23 @@ ${groupPortraitsPrompt}`;
         // 必須為 1..4 筆引用且全部為數字
         const allNumeric = rawCitations.length >= 1 && rawCitations.length <= 4 && numericCitations.length === rawCitations.length;
 
-        // 嚴格 Fail Closed：全部引用必須在 shownTensionSids 且真的區分「這一對」群體
-        // （兩群皆有觀測且同意率極差 >= 0.35，或雙群情境下為其中一群的代表性陳述），任一不合整條張力捨棄
-        const allValidEvidence =
+        // 嚴格 Fail Closed：全部引用必須為數字、在 shownTensionSids 內且兩群皆有真實觀測（seen > 0，防止幻覺/未觀測/共識句子）；
+        // 若僅有個別兩群皆有觀測的張力池陳述不區分「這一對」群體，僅剔除該無效引用並保留其餘合法對比引用，不再誤殺整條張力
+        const allObservedInPool =
           allNumeric &&
           numericCitations.every(
             (sid) =>
               shownTensionSids.has(sid) &&
-              distinguishesPair(groupStatsMap, reportable.length, sid, groupA, groupB),
+              pairAgreeRateGap(groupStatsMap, sid, groupA.id, groupB.id) !== null,
           );
+        const validPairCitations = allObservedInPool
+          ? numericCitations.filter((sid) =>
+              distinguishesPair(groupStatsMap, reportable.length, sid, groupA, groupB),
+            )
+          : [];
+        const dedupeCitations = [...new Set(validPairCitations)];
 
-        const dedupeCitations = allValidEvidence ? [...new Set(numericCitations)] : [];
-
-        if (topicClean && questionClean && allValidEvidence && dedupeCitations.length > 0) {
+        if (topicClean && questionClean && allObservedInPool && dedupeCitations.length > 0) {
           const groupAPerspective =
             typeof rec.groupAPerspective === "string" ? sanitizeText(rec.groupAPerspective, 300) : "";
           const groupBPerspective =
@@ -1674,7 +1678,7 @@ ${groupPortraitsPrompt}`;
           const tensionsText =
             typeof rec.tensions === "string" ? sanitizeText(rec.tensions, 600) : "";
           const tensionGroundedPcts = buildGroundedPercentages(
-            dedupeCitations,
+            [...new Set(numericCitations)],
             [groupA, groupB],
             false,
           );
@@ -1709,6 +1713,54 @@ ${groupPortraitsPrompt}`;
           if (tensions.length >= 6) break;
         }
       }
+    }
+  }
+  // 確定性備援張力（若模型未產出有效張力或全數被驗證捨棄，但統計上確實存在跨群分歧）
+  if (tensions.length === 0 && eligibleTensionSids.size > 0) {
+    const known = new Set(statements.map((s) => s.sid));
+    const pair = pickDeterministicTensionPair(reportable, groupStatsMap, eligibleTensionSids, known);
+    if (pair) {
+      const { gA, gB, cites } = pair;
+      const leadSid = cites[0]!;
+      const aStat = groupStatsMap.get(gA.id)?.get(leadSid);
+      const bStat = groupStatsMap.get(gB.id)?.get(leadSid);
+      const aPct = aStat && aStat.seen > 0 ? Math.round((aStat.agrees / aStat.seen) * 100) : null;
+      const bPct = bStat && bStat.seen > 0 ? Math.round((bStat.agrees / bStat.seen) * 100) : null;
+      tensions.push({
+        groupAId: gA.id,
+        groupALabel: gA.label,
+        groupBId: gB.id,
+        groupBLabel: gB.label,
+        topic:
+          lang === "en"
+            ? `Key divide between Group ${gA.label} and Group ${gB.label}`
+            : `第 ${gA.label} 群與第 ${gB.label} 群的主要分歧`,
+        groupAPerspective:
+          aPct !== null && aStat
+            ? lang === "en"
+              ? `Group ${gA.label}: ${aPct}% agree on #${leadSid} (${aStat.agrees}/${aStat.seen}).`
+              : `第 ${gA.label} 群對 #${leadSid} 有 ${aPct}% 同意（${aStat.agrees}/${aStat.seen}）。`
+            : lang === "en"
+              ? `Group ${gA.label} distinctive voting pattern.`
+              : `第 ${gA.label} 群的代表性投票傾向。`,
+        groupBPerspective:
+          bPct !== null && bStat
+            ? lang === "en"
+              ? `Group ${gB.label}: ${bPct}% agree on #${leadSid} (${bStat.agrees}/${bStat.seen}).`
+              : `第 ${gB.label} 群對 #${leadSid} 有 ${bPct}% 同意（${bStat.agrees}/${bStat.seen}）。`
+            : lang === "en"
+              ? `Group ${gB.label} distinctive voting pattern.`
+              : `第 ${gB.label} 群的代表性投票傾向。`,
+        tensions:
+          lang === "en"
+            ? `Groups ${gA.label} and ${gB.label} vote differently on these statements (agree-rate gap of at least ${Math.round(TENSION_AGREE_RATE_GAP * 100)} points, or a distinctive statement of one of the two groups).`
+            : `第 ${gA.label} 群與第 ${gB.label} 群在這些陳述上的投票方向不同（同意率差距至少 ${Math.round(TENSION_AGREE_RATE_GAP * 100)} 個百分點，或為其中一群的代表性陳述）。`,
+        bridgingQuestion:
+          lang === "en"
+            ? "Which of these differences could be bridged first?"
+            : "哪些分歧最有機會先被拉近？",
+        citedStatementIds: cites,
+      });
     }
   }
   const provenance: SensemakingProvenance = {
