@@ -23,7 +23,7 @@ export const GENERATION_NEURON_CEILING = 9_000;
 /** Per-generation local ceiling when multi-tier AI Gateway cascade is enabled. */
 export const GATEWAY_GENERATION_NEURON_CEILING = 25_000;
 /** Hard upper bound for deployment-configured daily neuron ceilings (safe positive integer). */
-export const MAX_DAILY_NEURON_CEILING = 10_000_000;
+export const MAX_DAILY_NEURON_CEILING = 50_000_000;
 /** Default per-conversation UTC-day neuron ceiling under the global pool (clamped to global ceiling). */
 export const DEFAULT_PER_POLL_DAILY_NEURON_CEILING = 25_000;
 /** Per-conversation rolling window: at most one AI-backed generateSensemaking. */

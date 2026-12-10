@@ -11,9 +11,9 @@ interface Env {
   TURNSTILE_SECRET_KEY?: string;
   /** Optional deployment-wide HMAC secret mixed into per-conversation admission token signing. */
   ADMISSION_SECRET?: string;
-  /** Optional deployment-wide UTC-day neuron ceiling override (default env: 9,000; env.production: 10,000,000). */
+  /** Optional deployment-wide UTC-day neuron ceiling override (default env: 9,000; env.production: 50,000,000). */
   DAILY_NEURON_CEILING?: string;
-  /** Optional per-conversation UTC-day neuron cap under DAILY_NEURON_CEILING (default: 25,000; env.production: 8,000,000). */
+  /** Optional per-conversation UTC-day neuron cap under DAILY_NEURON_CEILING (default: 25,000; env.production: 40,000,000). */
   PER_POLL_DAILY_NEURON_CEILING?: string;
   /** Optional max new participant IDs admitted per IP window before throttling. */
   MAX_NEW_PIDS_PER_IP_WINDOW?: string;
