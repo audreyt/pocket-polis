@@ -17,7 +17,7 @@ interface Env {
   PER_POLL_DAILY_NEURON_CEILING?: string;
   /** Optional max new participant IDs admitted per IP window before throttling. */
   MAX_NEW_PIDS_PER_IP_WINDOW?: string;
-  /** Optional per-conversation AI synthesis cooldown override in ms (default env: 24h; env.production: 300,000 / 5 min). */
+  /** Optional per-conversation AI synthesis cooldown override in ms (default env: 24h; env.production: 600,000 / 10 min). */
   SYNTHESIS_COOLDOWN_MS?: string;
   /** Optional vote shard count per conversation (defaults to 16; persisted per conversation at creation). */
   VOTE_SHARD_COUNT?: string;
