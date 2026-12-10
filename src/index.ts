@@ -868,7 +868,7 @@ async function handleRequest(
     const subPath = match[2] ?? "/";
     if (!CONVERSATION_ID_PATTERN.test(conversationId)) return jsonError("not found", 404);
     const stub = env.CONVERSATION.getByName(`conv:${conversationId}`) as ExtendedConvStub;
-    return await handleConversationApi(request, url, env, stub, subPath, conversationId);
+    return await handleConversationApi(request, url, env, stub, subPath, conversationId, ctx);
   } catch (error) {
     logEvent("error", "http.unhandled_error", {
       method: request.method,
@@ -1278,6 +1278,7 @@ async function handleConversationApi(
   stub: ExtendedConvStub,
   subPath: string,
   conversationId: string,
+  ctx?: ExecutionContext,
 ): Promise<Response> {
   const now = Date.now();
   const requestedLang = canonicalizeLocale(url.searchParams.get("lang"));
@@ -1458,7 +1459,7 @@ async function handleConversationApi(
       return jsonError("conversation not found", 404);
     }
 
-    const response = await handleSynthesisEnqueue(env, stub, conversationId, now, checkResult);
+    const response = await handleSynthesisEnqueue(env, stub, conversationId, now, checkResult, ctx);
     let cacheControl = "no-store, no-cache, must-revalidate";
 
     if (response.status === "ready") {
@@ -1890,7 +1891,7 @@ async function handleConversationApi(
         extraHeaders,
       );
     }
-    const response = await handleSynthesisEnqueue(env, stub, conversationId, now, refresh);
+    const response = await handleSynthesisEnqueue(env, stub, conversationId, now, refresh, ctx);
     await invalidateConversationPublicCache(url.origin, conversationId, {
       synthesisRev: refresh.synthesisRev ?? null,
     });
@@ -2594,38 +2595,44 @@ async function handleSynthesisEnqueue(
   conversationId: string,
   now: number,
   checkResult: Awaited<ReturnType<Conversation["checkOrStartSynthesis"]>>,
+  ctx?: ExecutionContext,
 ) {
   if (!checkResult.needsEnqueue) return checkResult.response;
-  if (!env.SENSEMAKING_QUEUE) {
-    logEvent("error", "queue.missing_binding", {
-      conversationId,
-      binding: "SENSEMAKING_QUEUE",
-    });
-    await stub.markSensemakingEnqueueFailed(
-      checkResult.needsEnqueue.jobId,
-      now,
-      "AI synthesis is temporarily unavailable.",
-    );
-    const fallback = await stub.checkOrStartSynthesis(conversationId, now);
-    return fallback.response;
-  }
-  try {
-    await env.SENSEMAKING_QUEUE.send(checkResult.needsEnqueue);
-    return checkResult.response;
-  } catch (enqueueError) {
-    logEvent("error", "queue.enqueue_error", {
-      conversationId,
-      kind: "sensemaking",
-      error: enqueueError,
-    });
-    await stub.markSensemakingEnqueueFailed(
-      checkResult.needsEnqueue.jobId,
-      now,
-      "AI synthesis is temporarily unavailable.",
-    );
-    const fallback = await stub.checkOrStartSynthesis(conversationId, now);
-    return fallback.response;
-  }
+  const runEnqueue = async () => {
+    if (!env.SENSEMAKING_QUEUE) {
+      logEvent("error", "queue.missing_binding", {
+        conversationId,
+        binding: "SENSEMAKING_QUEUE",
+      });
+      await stub.markSensemakingEnqueueFailed(
+        checkResult.needsEnqueue!.jobId,
+        now,
+        "AI synthesis is temporarily unavailable.",
+      );
+      const fallback = await stub.checkOrStartSynthesis(conversationId, now);
+      return fallback.response;
+    }
+    try {
+      await env.SENSEMAKING_QUEUE.send(checkResult.needsEnqueue!);
+      return checkResult.response;
+    } catch (enqueueError) {
+      logEvent("error", "queue.enqueue_error", {
+        conversationId,
+        kind: "sensemaking",
+        error: enqueueError,
+      });
+      await stub.markSensemakingEnqueueFailed(
+        checkResult.needsEnqueue!.jobId,
+        now,
+        "AI synthesis is temporarily unavailable.",
+      );
+      const fallback = await stub.checkOrStartSynthesis(conversationId, now);
+      return fallback.response;
+    }
+  };
+  const enqueuePromise = runEnqueue();
+  ctx?.waitUntil(enqueuePromise.catch(() => {}));
+  return await enqueuePromise;
 }
 
 async function exportUnauthorizedOrNotFound(stub: ExtendedConvStub): Promise<Response> {

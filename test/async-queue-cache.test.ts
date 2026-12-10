@@ -15,6 +15,7 @@ import worker, { type SensemakingQueueMessage } from "../src/index";
 import { AI_ATTEMPT_WINDOW_MS, SYNTHESIS_AI_CLAIM_KEY } from "../src/ai-budget";
 import {
   Conversation,
+  SYNTHESIS_PENDING_TIMEOUT_MS,
   SYNTHESIS_PREWARM_IMMEDIATE_COUNT,
   SYNTHESIS_PREWARM_TAIL_DELAY_SECONDS,
   orderedSynthesisPrewarmLocales,
@@ -588,6 +589,68 @@ describe("Async Queue & 24小時預算快取生命週期", () => {
     });
   });
 
+  it("protects SENSEMAKING_QUEUE.send on GET /synthesis with ctx.waitUntil so client aborts cannot orphan pending jobs", async () => {
+    const ctx = {
+      storage: {
+        sql: new MockSqlStorage(),
+        transactionSync: (fn: () => void) => fn(),
+      },
+    } as any;
+    const conv = new Conversation(ctx, {} as any);
+    ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+      "settings",
+      JSON.stringify({ title: "標題", description: "說明", autoApprove: true }),
+    );
+    ctx.storage.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", "id", "waituntl01");
+    vi.spyOn(conv as any, "getResults").mockResolvedValue({
+      result: {
+        computedAt: 42,
+        k: 2,
+        nParticipantsClustered: 10,
+        nParticipantsTotal: 10,
+        nVotes: 50,
+        statementStats: [],
+        consensus: { agree: [], disagree: [] },
+        groups: [
+          { id: 0, label: "A", size: 5, representative: [], statementStats: [] },
+          { id: 1, label: "B", size: 5, representative: [], statementStats: [] },
+        ],
+      },
+      you: null,
+    });
+    vi.spyOn(conv, "publicStatements").mockResolvedValue({
+      statements: [{ sid: 1, text: "s1" }, { sid: 2, text: "s2" }, { sid: 3, text: "s3" }],
+    });
+    vi.spyOn(conv, "isConversation").mockResolvedValue(true);
+
+    let sendResolved = false;
+    const send = vi.fn(async () => {
+      await Promise.resolve();
+      sendResolved = true;
+    });
+    const waitUntilPromises: Array<Promise<unknown>> = [];
+    const execCtx = {
+      waitUntil: vi.fn((p: Promise<unknown>) => {
+        waitUntilPromises.push(p);
+      }),
+    } as any;
+    const env = {
+      CONVERSATION: { getByName: vi.fn().mockReturnValue(conv) },
+      SENSEMAKING_QUEUE: { send },
+    } as any;
+
+    const req = new Request("https://example.com/api/conversations/waituntl01/synthesis", {
+      headers: { "Cache-Control": "no-cache" },
+    });
+    const res = await worker.fetch(req, env, execCtx);
+    expect(res.status).toBe(200);
+    expect(execCtx.waitUntil).toHaveBeenCalledTimes(1);
+    await Promise.all(waitUntilPromises);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(sendResolved).toBe(true);
+  });
+
   it("meta revision 未變但 math.result.computedAt 改變時（滿 24h）能正確判定 stale 並觸發 enqueue", async () => {
     const ctx = {
       storage: {
@@ -1039,16 +1102,17 @@ describe("Per-conversation AI claim and deployment coordinator", () => {
       statements: [{ sid: 1, text: "s1" }, { sid: 2, text: "s2" }, { sid: 3, text: "s3" }],
     });
     const MIN = 60 * 1000;
+    expect(SYNTHESIS_PENDING_TIMEOUT_MS).toBe(5 * MIN);
 
     // 第一次：送件
     const first = await conv.checkOrStartSynthesis("conv123456", 0);
     expect(first.needsEnqueue?.sourceRevision).toBe(42);
-    // 15 分鐘內：pending，不重送
-    const during = await conv.checkOrStartSynthesis("conv123456", 10 * MIN);
+    // 5 分鐘內：pending，不重送
+    const during = await conv.checkOrStartSynthesis("conv123456", 3 * MIN);
     expect(during.response.status).toBe("pending");
     expect(during.needsEnqueue).toBeUndefined();
     // 逾時：以確定性摘要結案，不重送
-    const after = await conv.checkOrStartSynthesis("conv123456", 16 * MIN);
+    const after = await conv.checkOrStartSynthesis("conv123456", 6 * MIN);
     expect(after.needsEnqueue).toBeUndefined();
     expect(after.response.status).toBe("ready");
     if (after.response.status !== "ready") return;
@@ -1069,6 +1133,93 @@ describe("Per-conversation AI claim and deployment coordinator", () => {
     expect(blocked.needsEnqueue).toBeUndefined();
     const retry = await conv.checkOrStartSynthesis("conv123456", 25 * 60 * MIN + 31 * 1000);
     expect(retry.needsEnqueue?.sourceRevision).toBe(99);
+  });
+
+  it("clears orphaned synthesis_pending after 5m SYNTHESIS_PENDING_TIMEOUT_MS and enqueues fresh job when currentRevision advances", async () => {
+    const { ctx } = convCtx();
+    const conv = new Conversation(ctx, { SYNTHESIS_COOLDOWN_MS: "120000" } as any);
+    ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+      "settings",
+      JSON.stringify({ title: "標題", description: "說明", autoApprove: true }),
+    );
+    ctx.storage.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", "id", "orphaned01");
+    const mathFor = (computedAt: number) => ({
+      computedAt,
+      k: 2,
+      nParticipantsClustered: 10,
+      nParticipantsTotal: 10,
+      nVotes: 50,
+      statementStats: [],
+      consensus: { agree: [], disagree: [] },
+      groups: [
+        { id: 0, label: "A", size: 5, representative: [], statementStats: [] },
+        { id: 1, label: "B", size: 5, representative: [], statementStats: [] },
+      ],
+    });
+    const results = vi.spyOn(conv as any, "getResults").mockResolvedValue({ result: mathFor(42), you: null });
+    vi.spyOn(conv, "publicStatements").mockResolvedValue({
+      statements: [{ sid: 1, text: "s1" }, { sid: 2, text: "s2" }, { sid: 3, text: "s3" }],
+    });
+    ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+      "synthesis_data",
+      JSON.stringify({
+        version: "v1",
+        privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+        status: "ready",
+        generationMode: "ai",
+        model: "meta/muse-ember-1.1",
+        generatedAt: 1000,
+        mathRevision: 42,
+        lang: "zh",
+        overview: { summary: "AI overview", participantContext: "10 voters", citedStatementIds: [1] },
+        themes: [],
+        commonGround: { summary: "CG", keyPoints: [] },
+        groupPortraits: [
+          { groupId: 0, groupLabel: "A", size: 5, title: "A", summary: "A", keyStances: [], citedStatementIds: [1] },
+          { groupId: 1, groupLabel: "B", size: 5, title: "B", summary: "B", keyStances: [], citedStatementIds: [2] },
+        ],
+        tensions: [],
+        provenance: {
+          generatedAt: 1000,
+          mathRevision: 42,
+          participantCount: 10,
+          clusteredCount: 10,
+          statementCount: 3,
+          voteCount: 50,
+          groupCount: 2,
+        },
+      }),
+    );
+    const MIN = 60 * 1000;
+    const tStart = 10 * MIN;
+    ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+      "synthesis_pending",
+      JSON.stringify({ jobId: "orphaned-job", sourceRevision: 77, startedAt: tStart }),
+    );
+    ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+      "synthesis_enqueued_revision",
+      "77",
+    );
+
+    // Within 5m pending window with newer math revision: keeps reporting refreshPending without enqueueing
+    results.mockResolvedValue({ result: mathFor(77), you: null });
+    const stillPending = await conv.checkOrStartSynthesis("orphaned01", tStart + 4 * MIN);
+    expect(stillPending.needsEnqueue).toBeUndefined();
+    expect(stillPending.response).toMatchObject({ status: "ready", refreshPending: true });
+
+    // Once 5m elapses and math revision has advanced: clears orphaned pending and immediately enqueues rev 99
+    results.mockResolvedValue({ result: mathFor(99), you: null });
+    const recovered = await conv.checkOrStartSynthesis("orphaned01", tStart + SYNTHESIS_PENDING_TIMEOUT_MS + 1);
+    expect(recovered.needsEnqueue).toMatchObject({
+      conversationId: "orphaned01",
+      sourceRevision: 99,
+    });
+    expect(recovered.response).toMatchObject({ status: "ready", isStale: true, refreshPending: true });
+    expect(recovered.needsEnqueue!.jobId).not.toBe("orphaned-job");
   });
 
   it("a duplicate Queue delivery of the active job while the model call is in flight is a no-op and does not replace the AI result with fallback", async () => {

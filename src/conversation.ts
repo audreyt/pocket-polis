@@ -264,6 +264,7 @@ const ALARM_CIRCUIT_OPEN_MS = 10 * 60 * 1000;
 const MAX_UPSERT_TRANSLATION_ITEMS = 2_000;
 export const TRANSLATION_REFRESH_COOLDOWN_MS = 60_000;
 export const SYNTHESIS_FORCE_REFRESH_COOLDOWN_MS = 60_000;
+export const SYNTHESIS_PENDING_TIMEOUT_MS = 5 * 60 * 1000;
 const PUBLIC_REFRESH_MIN_VOTE_DELTA = 3;
 const PUBLIC_REFRESH_MIN_PARTICIPANT_DELTA = 3;
 const PUBLIC_REFRESH_MAX_DEFER_MS = 60_000;
@@ -2612,8 +2613,7 @@ export class Conversation extends DurableObject<Env> {
     if (rawPending) {
       try {
         const pending = JSON.parse(rawPending) as { jobId: string; sourceRevision: number; startedAt: number };
-        const PENDING_TIMEOUT_MS = 15 * 60 * 1000;
-        if (now - pending.startedAt < PENDING_TIMEOUT_MS) {
+        if (now - pending.startedAt < SYNTHESIS_PENDING_TIMEOUT_MS) {
           if (cached) {
             return { response: { ...cached, isStale: true, refreshPending: true } };
           }
@@ -2654,7 +2654,7 @@ export class Conversation extends DurableObject<Env> {
     }
 
     // 4. 發起新生成任務——每個 revision 最多送件一次（文件承諾的 4 次 Queue 操作上限）。
-    // 已送件但 15 分鐘逾時的任務（consumer 延遲、重試耗盡）不再重送：直接以確定性摘要結案。
+    // 已送件但 5 分鐘逾時的任務（consumer 延遲、重試耗盡）不再重送：直接以確定性摘要結案。
     if (this.getMeta(SYNTHESIS_ENQUEUED_REVISION_KEY) === String(currentRevision)) {
       if (cached && cached.status === "ready" && cached.mathRevision === currentRevision) {
         return { response: cached };
