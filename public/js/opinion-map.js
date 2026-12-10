@@ -644,7 +644,7 @@ export function createOpinionMapController(options) {
 
     const subHeader = el("div", { class: "inspector-sub-header" }, [
       el("h4", {
-        text: `◈ ${tf("r.diverseTensionsTitle", "多元張力光譜（DiverseBJR）", "Diverse tension spectrum (DiverseBJR)")}`,
+        text: `◈ ${tf("r.diverseTensionsTitle", "多元張力光譜", "Diverse tension spectrum")}`,
       }),
       el("span", { class: "badge diverse-coverage-badge", text: covText }),
     ]);
@@ -653,8 +653,8 @@ export function createOpinionMapController(options) {
       class: "muted map-inspector-sub",
       text: tf(
         "r.diverseTensionsHint",
-        "不依賴分群切塊，以 DiverseBJR 挑出互不重複的分歧立場，與跨群共識互補。",
-        "Selected directly from contested statements via DiverseBJR without cluster slicing, complementing common ground.",
+        "不依賴分群切塊，以 DiverseBJR (arXiv:2602.15439) 挑出互不重複的分歧立場，與跨群共識互補。",
+        "Selected directly from contested statements via DiverseBJR (arXiv:2602.15439) without cluster slicing, complementing common ground.",
       ),
     });
 
@@ -690,21 +690,10 @@ export function createOpinionMapController(options) {
       list.append(item);
     }
 
-    const credit = el("p", { class: "muted diverse-credit" }, [
-      "DiverseBJR — ",
-      el("a", {
-        href: "https://arxiv.org/abs/2602.15439",
-        target: "_blank",
-        rel: "noopener",
-        text: "Hafid, Berriche & Cointet (2026, arXiv:2602.15439)",
-      }),
-    ]);
-
     return el("div", { class: "inspector-subsection inspector-diverse-sub" }, [
       subHeader,
       hint,
       list,
-      credit,
     ]);
   }
 

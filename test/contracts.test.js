@@ -901,7 +901,7 @@ describe("即時互動意見地圖與本地投影（#live-map-section / opinion-
     expect(reportJs).toContain("primaryStmt.text.startsWith(kp.title)");
   });
 
-  it("DiverseBJR 多元張力光譜收斂於罕見共識分頁、致謝連結、30語系鍵與無 innerHTML 契約", () => {
+  it("DiverseBJR 多元張力光譜收斂於罕見共識分頁、純文字 arXiv 引註（無外部連結）、30語系鍵與無 innerHTML 契約", () => {
     const reportHtml = read("public/report.html");
     const reportJs = read("public/js/report.js");
     const opinionMapJs = read("public/js/opinion-map.js");
@@ -912,13 +912,20 @@ describe("即時互動意見地圖與本地投影（#live-map-section / opinion-
     expect(reportHtml).toContain('id="diverse-tensions-present"');
     expect(reportJs).toContain("function buildDiverseTensionsCard");
     expect(reportJs).toContain("function renderDiverseTensions");
-    expect(reportJs).toContain("https://arxiv.org/abs/2602.15439");
+    expect(reportJs).not.toContain("https://arxiv.org/abs/2602.15439");
     expect(opinionMapJs).toContain("function buildDiverseTensionsSubSection");
-    expect(opinionMapJs).toContain("https://arxiv.org/abs/2602.15439");
+    expect(opinionMapJs).not.toContain("https://arxiv.org/abs/2602.15439");
     expect(opinionMapJs).not.toContain("selectDiverse");
     expect(opinionMapJs).not.toContain("diverse-pill");
-    expect(guideZh).toContain("https://arxiv.org/abs/2602.15439");
-    expect(guideEn).toContain("https://arxiv.org/abs/2602.15439");
+    expect(guideZh).not.toContain("https://arxiv.org/abs/2602.15439");
+    expect(guideEn).not.toContain("https://arxiv.org/abs/2602.15439");
+    expect(guideZh).toContain("arXiv:2602.15439");
+    expect(guideEn).toContain("arXiv:2602.15439");
+
+    expect(STRINGS["r.diverseTensionsTitle"]).toEqual(["多元張力光譜", "Diverse tension spectrum"]);
+    expect(STRINGS["r.diverseTensionsHint"][0]).toBe(
+      "不依賴分群切塊，以 DiverseBJR (arXiv:2602.15439) 挑出互不重複的分歧立場，與跨群共識互補。",
+    );
 
     for (const key of ["m.interactHint", "r.diverseTensionsTitle", "r.diverseTensionsHint", "r.diverseTensionsCoverage"]) {
       expect(STRINGS[key]).toHaveLength(2);

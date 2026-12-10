@@ -3064,8 +3064,7 @@ body.present-mode #bridging-container > .statement-row:nth-child(n+7) {
 
 .diverse-tensions-present:empty,
 body:not(.present-mode) .diverse-tensions-present,
-body.present-mode .inspector-diverse-sub,
-body.present-mode .diverse-credit {
+body.present-mode .inspector-diverse-sub {
   display: none;
 }
 
@@ -3165,11 +3164,6 @@ body.present-mode .diverse-tensions-present {
 
 .diverse-stance-row .vote-bar {
   margin-top: 0.4rem;
-}
-
-.diverse-credit {
-  margin: 0.7rem 0 0;
-  font-size: 0.78rem;
 }
 
 body.present-mode .diverse-tensions-card {

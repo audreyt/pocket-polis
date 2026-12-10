@@ -55,6 +55,7 @@ function stripProperNouns(str) {
     .replace(/vTaiwan Sensemaker/g, "")
     .replace(/Gemma 4 26B/g, "")
     .replace(/DiverseBJR/g, "")
+    .replace(/arXiv(?::[0-9.]+)?/g, "")
     .replace(/pol\.is/gi, "")
     .replace(/red-dwarf/gi, "")
     .replace(/sessionStorage/g, "")
