@@ -2556,15 +2556,29 @@ export class Conversation extends DurableObject<Env> {
 
     // 1. 若已有快取
     if (cached && cached.status === "ready") {
-      // 資料完全未變更：快取永遠有效且為最新 (isStale = false)
-      if (cached.mathRevision === currentRevision) {
+      const isDeterministicFallback =
+        cached.model === "deterministic" || cached.generationMode === "deterministic";
+      // 資料完全未變更：AI 綜整永遠有效且為最新 (isStale = false)。
+      // 若為冷卻期內寫入的 deterministic 暫代快取且尚未送過本版 AI 任務，
+      // 冷卻期滿後允許往下自動排程升級為 AI 綜整（避免永久鎖死在統計摘要）。
+      if (!isDeterministicFallback && cached.mathRevision === currentRevision) {
         return { response: { ...cached, isStale: false } };
       }
 
-      // 資料有變動：未滿冷卻時間前，沿用已驗證隱私與引用皆有效的舊快取（stale）
+      // 資料有變動（或 deterministic 暫代快取等待冷卻期滿）：未滿冷卻時間前沿用已驗證快取
       const cooldownMs = resolveSynthesisCooldownMs(this.env?.SYNTHESIS_COOLDOWN_MS);
       if (now - cached.generatedAt < cooldownMs) {
-        return { response: { ...cached, isStale: true } };
+        return { response: { ...cached, isStale: cached.mathRevision !== currentRevision } };
+      }
+
+      // 已滿冷卻期：若為同一 revision 且先前已送過 AI 任務（逾時／預算耗盡結案），
+      // 保留不重送契約直接回傳；未曾送件者則往下排程升級。
+      if (
+        isDeterministicFallback &&
+        cached.mathRevision === currentRevision &&
+        this.getMeta(SYNTHESIS_ENQUEUED_REVISION_KEY) === String(currentRevision)
+      ) {
+        return { response: { ...cached, isStale: false } };
       }
 
       // 已滿冷卻期：可進行背景刷新
@@ -4073,7 +4087,8 @@ export class Conversation extends DurableObject<Env> {
     }
     this.migrate();
     const now = Date.now();
-    const prevSynthesisRev = status === "rejected" ? (this.readReadySynthesis()?.generatedAt ?? null) : null;
+    const revokingApproved = prevStatus === "approved" && status === "rejected";
+    const prevSynthesisRev = revokingApproved ? (this.readReadySynthesis()?.generatedAt ?? null) : null;
     const translatedLangsBefore = this.sql()
       .exec(`SELECT lang FROM statement_translations WHERE sid = ?`, sid)
       .toArray()
@@ -4086,23 +4101,27 @@ export class Conversation extends DurableObject<Env> {
       if (status === "rejected") {
         // C-F1: Bound rejected retention.
         this.pruneRejectedStatements();
-        // M-23: Invalidate cross-isolate hot metadata snapshots on rejection.
-        bumpedCloseGen = this.bumpCloseGeneration();
       }
-      this.markDirty(now, true);
-      if (status === "rejected") {
-        // 撤銷陳述會使舊綜整的 prose / citations 可能引用已下架內容：
+      if (revokingApproved) {
+        // M-23: Invalidate cross-isolate hot metadata snapshots on rejection of an approved statement.
+        bumpedCloseGen = this.bumpCloseGeneration();
+        this.markDirty(now, true);
+        // 撤銷已核准陳述會使舊綜整的 prose / citations 可能引用已下架內容：
         // 立即清除綜整與翻譯快取，不走冷卻期 stale。
         this.clearSynthesisForModeration();
-      } else {
+      } else if (status === "approved") {
+        this.markDirty(now, true);
         // 核准新陳述不會讓既有綜整引用遭撤銷內容：保留現有 AI 綜整與多語翻譯直到下次冷卻期滿刷新。
         this.setMeta(SYNTHESIS_ENQUEUED_REVISION_KEY, "");
       }
+      // pending -> rejected 未動到公開陳述或投票矩陣：保留既有綜整、數學結果與 closeGeneration。
     });
     if (bumpedCloseGen !== null) {
       await this.pushCloseGenerationToShards(bumpedCloseGen);
     }
-    await this.scheduleMathAlarmIfNeeded(now);
+    if (revokingApproved || status === "approved") {
+      await this.scheduleMathAlarmIfNeeded(now);
+    }
     const langs = this.getAvailableLanguages(this.getOriginalLang(settings));
     return {
       ok: true,
@@ -4142,6 +4161,8 @@ export class Conversation extends DurableObject<Env> {
     let updated = 0;
     let skipped = 0;
     let rejectedAny = false;
+    let rejectedApproved = false;
+    let approvedAny = false;
     const approvedSids: number[] = [];
     const translatedPairs: Array<{ sid: number; lang: string }> = [];
     const seenPairs = new Set<string>();
@@ -4187,10 +4208,12 @@ export class Conversation extends DurableObject<Env> {
           }
           approvedCount++;
           approvedSids.push(item.sid);
+          approvedAny = true;
         } else {
           rejectedAny = true;
           if (prevStatus === "approved") {
             approvedCount = Math.max(0, approvedCount - 1);
+            rejectedApproved = true;
           }
         }
         addPair(item.sid, stmtOrigLang);
@@ -4203,11 +4226,13 @@ export class Conversation extends DurableObject<Env> {
       }
       if (rejectedAny) {
         this.pruneRejectedStatements();
+      }
+      if (rejectedApproved) {
         bumpedCloseGen = this.bumpCloseGeneration();
       }
-      if (updated > 0) {
+      if (approvedAny || rejectedApproved) {
         this.markDirty(now, true);
-        if (rejectedAny) {
+        if (rejectedApproved) {
           this.clearSynthesisForModeration();
         } else {
           this.setMeta(SYNTHESIS_ENQUEUED_REVISION_KEY, "");
@@ -4218,7 +4243,7 @@ export class Conversation extends DurableObject<Env> {
     if (bumpedCloseGen !== null) {
       await this.pushCloseGenerationToShards(bumpedCloseGen);
     }
-    if (updated > 0) {
+    if (approvedAny || rejectedApproved) {
       await this.scheduleMathAlarmIfNeeded(now);
     }
     const langs = this.getAvailableLanguages(defaultOrigLang);
@@ -4229,7 +4254,7 @@ export class Conversation extends DurableObject<Env> {
       langs,
       approvedSids,
       translatedPairs,
-      synthesisRev: rejectedAny ? prevSynthesisRev : null,
+      synthesisRev: rejectedApproved ? prevSynthesisRev : null,
     };
   }
 

@@ -2576,4 +2576,241 @@ describe("C-F5 & C-F6: Post-await revalidation on translations and pre-claim/pre
       errSpy.mockRestore();
     }
   });
+
+  it("rejecting a pending statement via moderateStatement or bulkModerateStatements preserves AI synthesis, translations, and closeGeneration", async () => {
+    const h = createDoHarness({ SYNTHESIS_COOLDOWN_MS: "120000" });
+    const now = Date.UTC(2026, 11, 10, 6, 0, 0);
+    const { id, token, conv, sql } = await h.initPoll(
+      "pendrej001",
+      { autoApprove: false, allowSubmissions: true },
+      ["Seed statement one.", "Seed statement two.", "Seed statement three.", "Seed statement four."],
+      now,
+    );
+
+    const readyAi: SensemakingSynthesis = {
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      generationMode: "ai",
+      model: "meta/muse-ember-1.1",
+      generatedAt: now,
+      mathRevision: now + 1,
+      lang: "en",
+      overview: {
+        summary: "AI synthesis covering all initial groups.",
+        participantContext: "20 participants voted.",
+        citedStatementIds: [1, 2],
+      },
+      themes: [
+        {
+          id: "t1",
+          title: "Governance pace",
+          description: "Key theme.",
+          primaryStatementIds: [1, 2],
+          secondaryStatementIds: [],
+          statementIds: [1, 2],
+        },
+      ],
+      commonGround: { summary: "Broad agreement on transparency.", keyPoints: [] },
+      groupPortraits: [
+        { groupId: 0, groupLabel: "A", size: 10, title: "Group A", summary: "A view.", keyStances: [], citedStatementIds: [1] },
+        { groupId: 1, groupLabel: "B", size: 10, title: "Group B", summary: "B view.", keyStances: [], citedStatementIds: [2] },
+      ],
+      tensions: [],
+      provenance: {
+        generatedAt: now,
+        mathRevision: now + 1,
+        participantCount: 20,
+        clusteredCount: 20,
+        statementCount: 3,
+        voteCount: 60,
+        groupCount: 2,
+      },
+    };
+    (conv as any).setMeta("synthesis_data", JSON.stringify(readyAi));
+    (conv as any).setMeta(SYNTHESIS_AI_CLAIM_KEY, JSON.stringify({ claimedAt: now, jobId: "job-ai" }));
+    (conv as any).setMeta("synthesis_enqueued_revision", String(now + 1));
+    sql.exec(
+      `INSERT OR REPLACE INTO synthesis_translations (generated_at, lang, payload_json, source, updated_at)
+       VALUES (?, 'zh-TW', ?, 'ai-ember', ?)`,
+      now,
+      JSON.stringify({ ...readyAi, translated: true, translatedLang: "zh-TW" }),
+      now,
+    );
+
+    vi.spyOn(conv, "getResults").mockResolvedValue({
+      result: {
+        conversationId: id,
+        computedAt: now + 1,
+        nParticipantsTotal: 20,
+        nParticipantsClustered: 20,
+        nVotes: 60,
+        nStatements: 3,
+        inclusionThreshold: 2,
+        k: 2,
+        silhouette: 0.7,
+        points: [],
+        groups: [
+          { id: 0, label: "A", size: 10, center: [1, 0], representative: [], statementStats: [] },
+          { id: 1, label: "B", size: 10, center: [-1, 0], representative: [], statementStats: [] },
+        ],
+        consensus: { agree: [], disagree: [] },
+        statementStats: [],
+      },
+      you: null,
+    });
+
+    sql.exec(
+      `INSERT INTO statements (text, submitter_pid, status, is_seed, created_at, original_lang)
+       VALUES ('Pending one to reject.', NULL, 'pending', 0, ?, 'en'),
+              ('Pending two to reject.', NULL, 'pending', 0, ?, 'en')`,
+      now + 1000,
+      now + 2000,
+    );
+    const pendingSids = sql
+      .exec(`SELECT sid FROM statements WHERE status = 'pending' ORDER BY sid ASC`)
+      .toArray()
+      .map((r) => Number(r.sid));
+    expect(pendingSids).toHaveLength(2);
+    const closeGenBefore = (conv as any).closeGeneration();
+
+    const singleReject = await conv.moderateStatement(token, pendingSids[0]!, "reject");
+    expect(singleReject).toMatchObject({ ok: true, synthesisRev: null });
+    expect((conv as any).closeGeneration()).toBe(closeGenBefore);
+    expect(sql.exec(`SELECT COUNT(*) AS n FROM synthesis_translations`).one().n).toBe(1);
+
+    const bulkReject = await conv.bulkModerateStatements(token, [{ sid: pendingSids[1]!, action: "reject" }]);
+    expect(bulkReject).toMatchObject({ ok: true, updated: 1, synthesisRev: null });
+    expect((conv as any).closeGeneration()).toBe(closeGenBefore);
+    expect(sql.exec(`SELECT COUNT(*) AS n FROM synthesis_translations`).one().n).toBe(1);
+
+    const check = await conv.checkOrStartSynthesis(id, now + 10_000);
+    expect(check.needsEnqueue).toBeUndefined();
+    expect(check.response.status).toBe("ready");
+    if (check.response.status === "ready") {
+      expect(check.response.model).toBe("meta/muse-ember-1.1");
+      expect(check.response.generationMode).toBe("ai");
+      expect(check.response.isStale).toBe(false);
+    }
+
+    // Sanity check: rejecting an already-approved statement MUST still revoke synthesis and bump closeGeneration
+    const approvedReject = await conv.moderateStatement(token, 1, "reject");
+    expect(approvedReject).toMatchObject({ ok: true, synthesisRev: now });
+    expect((conv as any).closeGeneration()).toBe(closeGenBefore + 1);
+    expect((conv as any).getMeta("synthesis_data")).toBe("");
+    expect(sql.exec(`SELECT COUNT(*) AS n FROM synthesis_translations`).one().n).toBe(0);
+  });
+
+  it("auto-upgrades cooldown-deferred deterministic fallback once SYNTHESIS_COOLDOWN_MS elapses without re-enqueueing timed-out revisions", async () => {
+    const h = createDoHarness({ SYNTHESIS_COOLDOWN_MS: "120000" });
+    const now = Date.UTC(2026, 11, 10, 6, 4, 0);
+    const { id, token, conv, sql } = await h.initPoll(
+      "autoupgr01",
+      { autoApprove: true, allowSubmissions: true },
+      ["Seed statement one.", "Seed statement two.", "Seed statement three.", "Seed statement four."],
+      now,
+    );
+
+    const mathRev = now + 2_000;
+    const readyAi: SensemakingSynthesis = {
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      generationMode: "ai",
+      model: "meta/muse-ember-1.1",
+      generatedAt: now,
+      mathRevision: now,
+      lang: "en",
+      overview: { summary: "Initial AI summary.", participantContext: "20 participants voted.", citedStatementIds: [1, 2] },
+      themes: [],
+      commonGround: { summary: "Shared ground.", keyPoints: [] },
+      groupPortraits: [
+        { groupId: 0, groupLabel: "A", size: 10, title: "Group A", summary: "A view.", keyStances: [], citedStatementIds: [1] },
+        { groupId: 1, groupLabel: "B", size: 10, title: "Group B", summary: "B view.", keyStances: [], citedStatementIds: [2] },
+      ],
+      tensions: [],
+      provenance: {
+        generatedAt: now,
+        mathRevision: now,
+        participantCount: 20,
+        clusteredCount: 20,
+        statementCount: 3,
+        voteCount: 60,
+        groupCount: 2,
+      },
+    };
+    (conv as any).setMeta("synthesis_data", JSON.stringify(readyAi));
+    (conv as any).setMeta(SYNTHESIS_AI_CLAIM_KEY, JSON.stringify({ claimedAt: now, jobId: "job-prev" }));
+
+    vi.spyOn(conv, "getResults").mockResolvedValue({
+      result: {
+        conversationId: id,
+        computedAt: mathRev,
+        nParticipantsTotal: 20,
+        nParticipantsClustered: 20,
+        nVotes: 60,
+        nStatements: 3,
+        inclusionThreshold: 2,
+        k: 2,
+        silhouette: 0.7,
+        points: [],
+        groups: [
+          { id: 0, label: "A", size: 10, center: [1, 0], representative: [], statementStats: [] },
+          { id: 1, label: "B", size: 10, center: [-1, 0], representative: [], statementStats: [] },
+        ],
+        consensus: { agree: [], disagree: [] },
+        statementStats: [],
+      },
+      you: null,
+    });
+
+    // Rejecting an approved statement inside active claim cooldown clears synthesis_data
+    await conv.moderateStatement(token, 1, "reject");
+    expect((conv as any).getMeta("synthesis_data")).toBe("");
+    expect((conv as any).getMeta("synthesis_enqueued_revision")).toBe("");
+
+    // First read inside cooldown writes deterministic fallback with same mathRevision and empty enqueued key
+    const insideCooldown = await conv.checkOrStartSynthesis(id, now + 5_000);
+    expect(insideCooldown.needsEnqueue).toBeUndefined();
+    expect(insideCooldown.response.status).toBe("ready");
+    if (insideCooldown.response.status === "ready") {
+      expect(insideCooldown.response.generationMode).toBe("deterministic");
+      expect(insideCooldown.response.mathRevision).toBe(mathRev);
+      expect(insideCooldown.response.isStale).toBe(false);
+    }
+
+    // Still inside cooldown: continues serving deterministic without enqueueing
+    const midCooldown = await conv.checkOrStartSynthesis(id, now + 60_000);
+    expect(midCooldown.needsEnqueue).toBeUndefined();
+    expect(midCooldown.response.status).toBe("ready");
+    if (midCooldown.response.status === "ready") {
+      expect(midCooldown.response.generationMode).toBe("deterministic");
+    }
+
+    // Once cooldown expires: auto-enqueues upgrade while returning deterministic with isStale + refreshPending
+    const afterCooldown = await conv.checkOrStartSynthesis(id, now + 130_000);
+    expect(afterCooldown.needsEnqueue).toMatchObject({
+      conversationId: id,
+      sourceRevision: mathRev,
+    });
+    expect(afterCooldown.response.status).toBe("ready");
+    if (afterCooldown.response.status === "ready") {
+      expect(afterCooldown.response.generationMode).toBe("deterministic");
+      expect(afterCooldown.response.isStale).toBe(true);
+      expect(afterCooldown.response.refreshPending).toBe(true);
+    }
+
+    // Simulate job timing out without AI completion -> settled to deterministic WITH enqueued key matching mathRev:
+    // after timeout + cooldown, must NOT re-enqueue the already-attempted revision.
+    (conv as any).setMeta("synthesis_pending", "");
+    (conv as any).setMeta("synthesis_enqueued_revision", String(mathRev));
+    expect(sql.exec(`SELECT COUNT(*) AS n FROM synthesis_translations`).one().n).toBe(0);
+    const alreadyTried = await conv.checkOrStartSynthesis(id, now + 300_000);
+    expect(alreadyTried.needsEnqueue).toBeUndefined();
+    expect(alreadyTried.response.status).toBe("ready");
+    if (alreadyTried.response.status === "ready") {
+      expect(alreadyTried.response.generationMode).toBe("deterministic");
+      expect(alreadyTried.response.isStale).toBe(false);
+    }
+  });
 });
