@@ -1096,16 +1096,21 @@ async function rewritePageMeta(response: Response, env: Env, url: URL): Promise<
   return rewriter.transform(response);
 }
 
-const AUDREYT_DECK_ORIGIN = "https://audreyt.org";
-const AUDREYT_PUBLIC_READ_PATH = /^\/api\/conversations\/[a-z0-9]{10}(?:\/(?:results|statements-public|synthesis(?:\/translate)?))?$/;
+const PUBLIC_READ_CORS_ORIGINS: ReadonlySet<string> = new Set([
+  "https://audreyt.org",
+  "https://humanity-sets-the-pace.ai",
+]);
+const PUBLIC_READ_CORS_PATH = /^\/api\/conversations\/[a-z0-9]{10}(?:\/(?:results|statements-public|synthesis(?:\/translate)?))?$/;
 
-/** Read-only, anonymous public report data for the audreyt.org presentation deck. */
+/** Read-only, anonymous public report data for approved presentation origins. */
 function withPublicReadCors(request: Request, response: Response): Response {
+  const origin = request.headers.get("Origin");
+  if (!origin || !PUBLIC_READ_CORS_ORIGINS.has(origin)) return response;
+
   const url = new URL(request.url);
   const isAnonymousPublicRead =
     request.method === "GET" &&
-    request.headers.get("Origin") === AUDREYT_DECK_ORIGIN &&
-    AUDREYT_PUBLIC_READ_PATH.test(url.pathname) &&
+    PUBLIC_READ_CORS_PATH.test(url.pathname) &&
     !url.searchParams.has("pid") &&
     !request.headers.has("Authorization") &&
     !request.headers.has("X-Participant-Id") &&
@@ -1113,7 +1118,7 @@ function withPublicReadCors(request: Request, response: Response): Response {
   if (!isAnonymousPublicRead) return response;
 
   const headers = new Headers(response.headers);
-  headers.set("Access-Control-Allow-Origin", AUDREYT_DECK_ORIGIN);
+  headers.set("Access-Control-Allow-Origin", origin);
   headers.set("Access-Control-Allow-Methods", "GET");
   const varyTokens = (headers.get("Vary") || "").split(",").map(token => token.trim().toLowerCase());
   if (!varyTokens.includes("origin")) headers.append("Vary", "Origin");

@@ -1385,57 +1385,71 @@ describe("Edge HTTP Security Hardening", () => {
     });
   });
 
-  describe("audreyt.org public report CORS", () => {
+  describe("public report CORS allowlist (audreyt.org and humanity-sets-the-pace.ai)", () => {
     it("allows anonymous deck reads without opening personalized, write, or other-origin responses", () => {
-      for (const suffix of ["", "/results", "/statements-public?lang=en", "/synthesis?lang=en", "/synthesis/translate?lang=en&rev=123"]) {
-        const request = new Request(`https://polis.tw/api/conversations/${VALID_CID}${suffix}`, {
-          headers: { Origin: "https://audreyt.org" },
-        });
-        const response = _internal.withPublicReadCors(request, new Response("{}"));
-        expect(response.headers.get("Access-Control-Allow-Origin")).toBe("https://audreyt.org");
-        expect(response.headers.get("Access-Control-Allow-Methods")).toBe("GET");
-        expect(response.headers.get("Vary")).toContain("Origin");
-      }
+      const allowedOrigins = ["https://audreyt.org", "https://humanity-sets-the-pace.ai"];
+      for (const origin of allowedOrigins) {
+        for (const suffix of ["", "/results", "/statements-public?lang=en", "/synthesis?lang=en", "/synthesis/translate?lang=en&rev=123"]) {
+          const request = new Request(`https://polis.tw/api/conversations/${VALID_CID}${suffix}`, {
+            headers: { Origin: origin },
+          });
+          const response = _internal.withPublicReadCors(request, new Response("{}"));
+          expect(response.headers.get("Access-Control-Allow-Origin")).toBe(origin);
+          expect(response.headers.get("Access-Control-Allow-Methods")).toBe("GET");
+          expect(response.headers.get("Vary")).toContain("Origin");
+        }
 
-      const existingVary = _internal.withPublicReadCors(
-        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, { headers: { Origin: "https://audreyt.org" } }),
-        new Response("{}", { headers: { Vary: "Accept-Encoding, origin" } }),
-      );
-      expect(existingVary.headers.get("Vary")?.toLowerCase().split(",").map(token => token.trim())).toEqual(["accept-encoding", "origin"]);
+        const existingVary = _internal.withPublicReadCors(
+          new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, { headers: { Origin: origin } }),
+          new Response("{}", { headers: { Vary: "Accept-Encoding, origin" } }),
+        );
+        expect(existingVary.headers.get("Vary")?.toLowerCase().split(",").map(token => token.trim())).toEqual(["accept-encoding", "origin"]);
+      }
 
       const deniedRequests = [
         new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, {
           headers: { Origin: "https://evil.example" },
         }),
-        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results?pid=${VALID_PID}`, {
-          headers: { Origin: "https://audreyt.org" },
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, {
+          headers: { Origin: "https://humanity-sets-the-pace.ai/" },
         }),
         new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, {
-          headers: { Origin: "https://audreyt.org", Authorization: "Bearer private" },
+          headers: { Origin: "http://humanity-sets-the-pace.ai" },
         }),
         new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, {
-          headers: { Origin: "https://audreyt.org", "X-Participant-Id": VALID_PID },
+          headers: { Origin: "https://humanity-sets-the-pace.ai.evil.example" },
         }),
-        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, {
-          headers: { Origin: "https://audreyt.org", Cookie: "session=private" },
-        }),
-        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, {
-          method: "POST",
-          headers: { Origin: "https://audreyt.org" },
-        }),
-        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, {
-          method: "OPTIONS",
-          headers: { Origin: "https://audreyt.org" },
-        }),
-        new Request("https://polis.tw/api/conversations/not-valid/results", {
-          headers: { Origin: "https://audreyt.org" },
-        }),
-        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results/extra`, {
-          headers: { Origin: "https://audreyt.org" },
-        }),
-        new Request(`https://polis.tw/api/conversations/${VALID_CID}/votes`, {
-          headers: { Origin: "https://audreyt.org" },
-        }),
+        ...allowedOrigins.flatMap((origin) => [
+          new Request(`https://polis.tw/api/conversations/${VALID_CID}/results?pid=${VALID_PID}`, {
+            headers: { Origin: origin },
+          }),
+          new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, {
+            headers: { Origin: origin, Authorization: "Bearer private" },
+          }),
+          new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, {
+            headers: { Origin: origin, "X-Participant-Id": VALID_PID },
+          }),
+          new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, {
+            headers: { Origin: origin, Cookie: "session=private" },
+          }),
+          new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, {
+            method: "POST",
+            headers: { Origin: origin },
+          }),
+          new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, {
+            method: "OPTIONS",
+            headers: { Origin: origin },
+          }),
+          new Request("https://polis.tw/api/conversations/not-valid/results", {
+            headers: { Origin: origin },
+          }),
+          new Request(`https://polis.tw/api/conversations/${VALID_CID}/results/extra`, {
+            headers: { Origin: origin },
+          }),
+          new Request(`https://polis.tw/api/conversations/${VALID_CID}/votes`, {
+            headers: { Origin: origin },
+          }),
+        ]),
       ];
       for (const request of deniedRequests) {
         const response = _internal.withPublicReadCors(request, new Response("{}"));
