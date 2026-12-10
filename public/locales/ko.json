@@ -160,7 +160,7 @@
   "r.diverseTensionsCoverage": "핵심 입장 {count}개 · {pct}% 포괄 ({covered}/{total}명)",
   "m.liveTitle": "실시간 의견 지도",
   "m.fullReport": "전체 보고서",
-  "m.interactHint": "클러스터를 클릭해 요약을 보거나, ‘공통 기반’과 ‘다원적 긴장’으로 전체 시야를 전환하세요.",
+  "m.interactHint": "클러스터를 클릭해 요약을 보거나, ‘초당적 공통 기반’으로 돌아가 공통 원칙과 다원적 긴장을 함께 살펴보세요.",
   "m.uncommonGround": "초당적 공통 기반",
   "m.diverseTensions": "다원적 긴장",
   "m.uncommonHint": "서로 다른 입장의 그룹들이 함께 공유하는 원칙과 의견입니다.",

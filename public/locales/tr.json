@@ -160,7 +160,7 @@
   "r.diverseTensionsCoverage": "{count} tutum · %{pct} kapsama ({covered}/{total} kişi)",
   "m.liveTitle": "Canlı görüş haritası",
   "m.fullReport": "Tam rapor",
-  "m.interactHint": "Özeti görmek için bir kümeye tıklayın veya tüm salon görünümü için Ortak zemin ile Çeşitli gerilimler arasında geçin.",
+  "m.interactHint": "Özeti görmek için bir kümeye tıklayın veya ortak ilkelerle çeşitli gerilimleri birlikte görmek için “Beklenmedik ortak zemin”e dönün.",
   "m.uncommonGround": "Beklenmedik ortak zemin",
   "m.diverseTensions": "Çeşitli gerilimler",
   "m.uncommonHint": "Farklı düşünen grupların dahi üzerinde birleştiği ilke ve ifadeler.",

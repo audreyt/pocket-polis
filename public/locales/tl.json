@@ -160,7 +160,7 @@
   "r.diverseTensionsCoverage": "{count} paninindigan · sakop ang {pct}% ({covered}/{total} katao)",
   "m.liveTitle": "Live na mapa ng opinyon",
   "m.fullReport": "Buong ulat",
-  "m.interactHint": "I-click ang anumang kumpol para sa buod nito, o lumipat sa Karaniwang batayan at Magkakaibang tensyon para sa buong silid.",
+  "m.interactHint": "I-click ang anumang kumpol para sa buod nito, o bumalik sa “Hindi karaniwang pagkakaisa” para makita ang pinagsasaluhang prinsipyo at magkakaibang tensyon.",
   "m.uncommonGround": "Hindi karaniwang pagkakaisa",
   "m.diverseTensions": "Magkakaibang tensyon",
   "m.uncommonHint": "Mga prinsipyo at pahayag na pinagsasaluhan ng magkakaibang grupo.",

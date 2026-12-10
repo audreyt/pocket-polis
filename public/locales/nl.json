@@ -160,7 +160,7 @@
   "r.diverseTensionsCoverage": "{count} standpunten · dekt {pct}% ({covered}/{total} personen)",
   "m.liveTitle": "Live meningenkaart",
   "m.fullReport": "Volledig rapport",
-  "m.interactHint": "Klik op een cluster voor de groepssamenvatting, of wissel tussen Overeenstemming en Diverse spanningen voor de hele zaal.",
+  "m.interactHint": "Klik op een cluster voor de groepssamenvatting, of ga terug naar ‘Onverwachte overeenstemming’ voor zowel gedeelde principes als diverse spanningen.",
   "m.uncommonGround": "Onverwachte overeenstemming",
   "m.diverseTensions": "Diverse spanningen",
   "m.uncommonHint": "Principes en stellingen die uiteenlopende groepen toch delen.",

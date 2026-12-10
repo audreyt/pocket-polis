@@ -53,6 +53,8 @@ export interface ConsensusStatement {
   probTest: number;
   /** 各群機率的乘積（group-aware consensus metric） */
   metric: number;
+  /** 可報告群（size >= 3）皆滿足 seen >= 3 時，各可報告群偽機率 (succ+1)/(seen+2) 之最小值；僅依入圖者計算，不洩漏未分群餘數。條件未達為 null，舊版快取為 undefined。 */
+  minGroupProb?: number | null;
 }
 
 export interface OpinionPoint {

@@ -11,6 +11,7 @@ import {
 } from "./repness";
 import { hashSeed, mulberry32 } from "./rng";
 import type {
+  ConsensusStatement,
   GroupResult,
   MathResult,
   OpinionPoint,
@@ -154,7 +155,7 @@ export function computeMath(input: PipelineInput): PipelineOutput {
   const tallies = tallyByGroup(matrix, assignments, grouping.k);
   const groupStats = groupStatementStatsFromTallies(statementIds, tallies);
   const reps = representativeStatements(matrix, assignments, grouping.k, 5, tallies);
-  const consensus = consensusStatements(matrix, assignments, grouping.k, 5, tallies);
+  const consensus = consensusStatements(matrix, assignments, grouping.k, 5, tallies, MIN_GROUP_STATS_SIZE);
 
   const groups: GroupResult[] = [];
   const groupCenters: [number, number][] = [];
@@ -436,9 +437,23 @@ export function privacySafeMathResult(result: MathResult, k = MIN_GROUP_STATS_SI
       ? rawDiverse
       : null;
 
+  const sanitizeConsensus = (list: ConsensusStatement[]): ConsensusStatement[] => {
+    if (result.nParticipantsClustered < k || reportable.length < 2) {
+      return list.map((c) => ({ ...c, minGroupProb: null }));
+    }
+    if (k !== MIN_GROUP_STATS_SIZE) {
+      return list.map((c) => (publishableSids.has(c.sid) ? c : { ...c, minGroupProb: null }));
+    }
+    return list;
+  };
+
   return {
     ...result,
     pcaModel: result.nParticipantsClustered >= k ? result.pcaModel : undefined,
+    consensus: {
+      agree: sanitizeConsensus(result.consensus.agree),
+      disagree: sanitizeConsensus(result.consensus.disagree),
+    },
     diverseTensions: safeDiverse,
     groups: result.groups.map((g) => {
       if (g.size < k) {

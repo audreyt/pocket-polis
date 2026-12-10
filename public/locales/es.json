@@ -160,7 +160,7 @@
   "r.diverseTensionsCoverage": "{count} posturas · cubre el {pct}% ({covered}/{total} personas)",
   "m.liveTitle": "Mapa de opinión en vivo",
   "m.fullReport": "Informe completo",
-  "m.interactHint": "Haz clic en un grupo para ver su resumen, o cambia entre Terreno común y Tensiones diversas para ver toda la sala.",
+  "m.interactHint": "Haz clic en un grupo para ver su resumen, o vuelve a «Terreno común inesperado» para explorar principios compartidos y tensiones diversas.",
   "m.uncommonGround": "Terreno común inesperado",
   "m.diverseTensions": "Tensiones diversas",
   "m.uncommonHint": "Principios y afirmaciones compartidas entre grupos con posturas distintas.",

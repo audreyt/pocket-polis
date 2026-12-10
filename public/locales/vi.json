@@ -160,7 +160,7 @@
   "r.diverseTensionsCoverage": "{count} lập trường · bao phủ {pct}% ({covered}/{total} người)",
   "m.liveTitle": "Bản đồ ý kiến trực tiếp",
   "m.fullReport": "Báo cáo đầy đủ",
-  "m.interactHint": "Nhấp vào một cụm để xem tóm tắt nhóm, hoặc chuyển giữa Điểm chung và Căng thẳng đa chiều để xem toàn phòng.",
+  "m.interactHint": "Nhấp vào một cụm để xem tóm tắt nhóm, hoặc quay lại “Điểm chung bất ngờ” để xem cả nguyên tắc chung lẫn căng thẳng đa chiều.",
   "m.uncommonGround": "Điểm chung bất ngờ",
   "m.diverseTensions": "Căng thẳng đa chiều",
   "m.uncommonHint": "Những nguyên tắc và ý kiến được các nhóm khác biệt cùng chia sẻ.",

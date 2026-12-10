@@ -160,7 +160,7 @@
   "r.diverseTensionsCoverage": "{count} ståndpunkter · täcker {pct}% ({covered}/{total} personer)",
   "m.liveTitle": "Åsiktskarta i realtid",
   "m.fullReport": "Fullständig rapport",
-  "m.interactHint": "Klicka på ett kluster för dess sammanfattning, eller växla mellan Oväntad samsyn och Skilda ståndpunkter.",
+  "m.interactHint": "Klicka på ett kluster för dess sammanfattning, eller återgå till ”Oväntad samsyn” för att se både gemensamma principer och skilda ståndpunkter.",
   "m.uncommonGround": "Oväntad samsyn",
   "m.diverseTensions": "Skilda ståndpunkter",
   "m.uncommonHint": "Principer och påståenden som delas mellan annars oense grupper.",

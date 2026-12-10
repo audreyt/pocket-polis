@@ -160,7 +160,7 @@
   "r.diverseTensionsCoverage": "{count} stanowisk · obejmuje {pct}% ({covered}/{total} osób)",
   "m.liveTitle": "Mapa opinii na żywo",
   "m.fullReport": "Pełny raport",
-  "m.interactHint": "Kliknij klaster, aby zobaczyć podsumowanie grupy, lub przełącz się między Punktami wspólnymi a Różnorodnymi napięciami.",
+  "m.interactHint": "Kliknij klaster, aby zobaczyć podsumowanie grupy, lub wróć do „Nieoczywistych punktów wspólnych”, by zobaczyć wspólne zasady i różnorodne napięcia.",
   "m.uncommonGround": "Nieoczywiste punkty wspólne",
   "m.diverseTensions": "Różnorodne napięcia",
   "m.uncommonHint": "Zasady i stwierdzenia podzielane mimo różnic między grupami.",

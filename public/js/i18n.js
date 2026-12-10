@@ -282,8 +282,8 @@ export const STRINGS = {
   "m.liveTitle": ["即時意見地圖", "Live opinion map"],
   "m.fullReport": ["完整報告", "Full report"],
   "m.interactHint": [
-    "點選群組查看該群摘要；或點選「罕見共識」與「多元張力」切換全場視角。",
-    "Click any cluster for its summary, or toggle Uncommon ground and Diverse tensions for room-wide views.",
+    "點選群組查看該群摘要；回到「罕見共識」可同時瀏覽跨群共識與多元張力。",
+    "Click a group to inspect its summary, or return to Uncommon Ground for both shared principles and diverse tensions.",
   ],
   "m.uncommonGround": ["罕見共識", "Uncommon ground"],
   "m.diverseTensions": ["多元張力", "Diverse tensions"],

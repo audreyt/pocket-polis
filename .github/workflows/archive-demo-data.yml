@@ -110,9 +110,16 @@ jobs:
           if [ -n "$EXISTING_PR" ]; then
             echo "Updated existing PR #${EXISTING_PR} on branch ${BRANCH}"
           else
-            gh pr create \
+            if PR_OUT=$(gh pr create \
               --base main \
               --head "$BRANCH" \
               --title "chore(data): demo snapshot ${DATE}" \
-              --body "Automated public demo data snapshot fetched from https://polis.tw and validated by \`scripts/validate-demo-archive.mjs\` (approved statements only, header and schema verified)."
+              --body "Automated public demo data snapshot fetched from https://polis.tw and validated by \`scripts/validate-demo-archive.mjs\` (approved statements only, header and schema verified)." 2>&1); then
+              echo "$PR_OUT"
+            elif echo "$PR_OUT" | grep -q "not permitted to create or approve pull requests"; then
+              echo "::notice::Snapshot branch ${BRANCH} pushed, but GitHub Actions is not permitted to open PRs in this repo. Create it at: https://github.com/${GITHUB_REPOSITORY}/compare/main...${BRANCH}?expand=1"
+            else
+              echo "$PR_OUT" >&2
+              exit 1
+            fi
           fi

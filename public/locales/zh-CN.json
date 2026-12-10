@@ -160,7 +160,7 @@
   "r.diverseTensionsCoverage": "精选 {count} 则立场 · 涵盖 {pct}%（{covered}／{total} 人）",
   "m.liveTitle": "实时意见地图",
   "m.fullReport": "完整报告",
-  "m.interactHint": "点击群组查看该群摘要；或点击“罕见共识”与“多元张力”切换全场视角。",
+  "m.interactHint": "点击群组查看该群摘要；回到“罕见共识”可同时浏览跨群共识与多元张力。",
   "m.uncommonGround": "罕见共识",
   "m.diverseTensions": "多元张力",
   "m.uncommonHint": "不同立场群组之间依然共同认同的原则与意见。",

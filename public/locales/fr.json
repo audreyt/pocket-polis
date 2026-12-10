@@ -160,7 +160,7 @@
   "r.diverseTensionsCoverage": "{count} positions · couvre {pct}% ({covered}/{total} personnes)",
   "m.liveTitle": "Carte des opinions en direct",
   "m.fullReport": "Rapport complet",
-  "m.interactHint": "Cliquez sur un groupe pour voir son résumé, ou basculez entre Terrains d’entente et Tensions diverses pour une vue globale.",
+  "m.interactHint": "Cliquez sur un groupe pour voir son résumé, ou revenez à « Terrains d’entente inattendus » pour consulter principes partagés et tensions diverses.",
   "m.uncommonGround": "Terrains d’entente inattendus",
   "m.diverseTensions": "Tensions diverses",
   "m.uncommonHint": "Principes et propositions partagés malgré les divergences entre groupes.",

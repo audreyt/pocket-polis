@@ -160,7 +160,7 @@
   "r.diverseTensionsCoverage": "Misimamo {count} · inafikia {pct}% ({covered}/{total} washiriki)",
   "m.liveTitle": "Ramani ya maoni mubashara",
   "m.fullReport": "Ripoti kamili",
-  "m.interactHint": "Bofya kundi kuona muhtasari wake, au chagua Msimamo wa pamoja na Mitazamo pinzani kwa mwonekano wa ukumbi mzima.",
+  "m.interactHint": "Bofya kundi kuona muhtasari wake, au rudi kwenye “Msimamo wa pamoja wa kipekee” kutazama misingi ya pamoja na mitazamo pinzani kwa pamoja.",
   "m.uncommonGround": "Msimamo wa pamoja wa kipekee",
   "m.diverseTensions": "Mitazamo pinzani",
   "m.uncommonHint": "Kanuni na kauli zinazoshirikiwa na makundi yanayotofautiana.",

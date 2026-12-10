@@ -16,7 +16,7 @@ import {
   type SensemakingResponse,
 } from "../src/sensemaking";
 import type { MathResult, StatementStat, VoteRow } from "../src/math/types";
-import { computeMath, MIN_GROUP_STATS_SIZE } from "../src/math/pipeline";
+import { computeMath, MIN_GROUP_STATS_SIZE, privacySafeMathResult } from "../src/math/pipeline";
 
 function createMockMathResult(): { mathResult: MathResult; votes: VoteRow[] } {
   const votes: VoteRow[] = [];
@@ -1997,5 +1997,68 @@ describe("dropUnreportableGroups：跨輪換群仍保留合法張力且嚴守 k-
     expect(filtered.groupPortraits.map((p) => p.groupId)).toEqual([0]);
     expect(filtered.groupPortraits[0]!.keyStances.map((s) => s.sid)).toEqual([12]);
     expect(filtered.tensions).toEqual([]);
+  });
+
+  it("未分群餘數 1..2 人觸發逐格抑制時，仍憑 k-匿名 minGroupProb 保留真正跨群共識，且細胞不足 k 時維持 fail-closed", () => {
+    const sids = [1, 2, 3, 4, 5, 6, 7, 8];
+    const votes: VoteRow[] = [];
+    for (let i = 0; i < 7; i++) {
+      // s1/s7 挺 X、s2/s8 挺 Y，讓 X/Y 全員即使略過 s5 仍達 inclusionThreshold=7
+      votes.push(
+        { pid: `x${i}`, sid: 1, value: 1 },
+        { pid: `x${i}`, sid: 2, value: -1 },
+        { pid: `x${i}`, sid: 3, value: 1 },
+        { pid: `x${i}`, sid: 4, value: 1 },
+        { pid: `x${i}`, sid: 6, value: i === 0 ? -1 : 1 },
+        { pid: `x${i}`, sid: 7, value: 1 },
+        { pid: `x${i}`, sid: 8, value: -1 },
+      );
+      if (i < 2) votes.push({ pid: `x${i}`, sid: 5, value: 1 }); // X 群對 s5 僅 seen=2 (< k)
+    }
+    for (let i = 0; i < 7; i++) {
+      votes.push(
+        { pid: `y${i}`, sid: 1, value: -1 },
+        { pid: `y${i}`, sid: 2, value: 1 },
+        { pid: `y${i}`, sid: 3, value: 1 },
+        { pid: `y${i}`, sid: 4, value: 1 },
+        { pid: `y${i}`, sid: 5, value: 1 },
+        { pid: `y${i}`, sid: 6, value: 1 },
+        { pid: `y${i}`, sid: 7, value: -1 },
+        { pid: `y${i}`, sid: 8, value: 1 },
+      );
+    }
+    // 1 位未分群參與者只投 s3，導致 s3 的 residual = 1 (< k)，在公開版觸發整列抑制
+    votes.push({ pid: "unclustered0", sid: 3, value: 1 });
+
+    const { publicResult } = computeMath({
+      conversationId: "residual-consensus",
+      statementIds: sids,
+      votes,
+      computedAt: 1000,
+    });
+    expect(publicResult.k).toBe(2);
+    expect(publicResult.nParticipantsClustered).toBe(14);
+    expect(publicResult.nParticipantsTotal).toBe(15);
+
+    const safe = privacySafeMathResult(publicResult, MIN_GROUP_STATS_SIZE);
+    // s3 因 residual=1 被逐格抑制，而 s4、s6 仍留在群統計中
+    expect(safe.groups.every((g) => !g.statementStats?.some((st) => st.sid === 3))).toBe(true);
+    expect(safe.groups.every((g) => g.statementStats?.some((st) => st.sid === 4))).toBe(true);
+
+    const s3Cons = safe.consensus.agree.find((c) => c.sid === 3);
+    const s5Cons = safe.consensus.agree.find((c) => c.sid === 5);
+    expect(s3Cons?.minGroupProb).toBeGreaterThanOrEqual(0.6);
+    expect(s5Cons).toBeDefined();
+    expect(s5Cons!.minGroupProb).toBeNull(); // s5 在 X 群僅 seen=2，嚴格 fail-closed
+
+    const buckets = computeEvidenceBuckets(safe, sids);
+    expect(buckets.eligibleConsensusSids.has(3)).toBe(true);
+    expect(buckets.consensusAgreeSids.has(3)).toBe(true);
+    expect(buckets.eligibleConsensusSids.has(4)).toBe(true);
+    expect(buckets.eligibleConsensusSids.has(5)).toBe(false);
+
+    // 排序應採用 minGroupProb（s3 為 8/9 > s6 的 7/9），不會被當作 0.5 往後掉
+    const ranked = rankConsensusSids([6, 3], buckets.groupStatsMap, safe.groups, buckets.consensusMinProbMap);
+    expect(ranked).toEqual([3, 6]);
   });
 });

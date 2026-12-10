@@ -3042,31 +3042,29 @@ body.present-mode #bridging-container > .statement-row:nth-child(n+7) {
 }
 
 /* DiverseBJR 多元張力光譜（置於 prefers-reduced-motion 前） */
-.legend-pill.diverse-pill .pill-spark {
-  color: var(--accent);
-  font-weight: 700;
-}
-
-.map-inspector-card.mode-diverse {
-  border-inline-start: 4px solid var(--accent);
-}
-
-.inspector-switch-row {
-  margin-top: 0.75rem;
-  padding-top: 0.65rem;
+.inspector-diverse-sub {
+  margin-top: 1rem;
+  padding-top: 0.9rem;
   border-top: 1px solid var(--border);
+}
+
+.inspector-sub-header {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.7rem;
+  margin-bottom: 0.35rem;
 }
 
-.diverse-tensions-main {
-  margin: 0.9rem 0 1.2rem;
+.inspector-sub-header h4 {
+  margin: 0;
+  font-size: 0.98rem;
 }
 
-.diverse-tensions-main:empty,
 .diverse-tensions-present:empty,
-body.present-mode .diverse-tensions-main,
 body:not(.present-mode) .diverse-tensions-present,
+body.present-mode .inspector-diverse-sub,
 body.present-mode .diverse-credit {
   display: none;
 }

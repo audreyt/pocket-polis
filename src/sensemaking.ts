@@ -206,6 +206,7 @@ export interface EvidenceBuckets {
   consensusAgreeSids: Set<number>;
   consensusDisagreeSids: Set<number>;
   eligibleConsensusSids: Set<number>;
+  consensusMinProbMap: Map<number, number>;
   eligibleTensionSids: Set<number>;
   statementStatsMap: Map<number, StatementStat>;
   groupStatsMap: Map<number, Map<number, StatementStat>>;
@@ -281,21 +282,30 @@ export function computeEvidenceBuckets(
   const consensusAgreeSids = new Set<number>();
   const consensusDisagreeSids = new Set<number>();
   const eligibleConsensusSids = new Set<number>();
+  const consensusMinProbMap = new Map<number, number>();
 
   if (mathResult.groups.length >= 2) {
     // 同意共識：全體檢定通過 且 每一個可報告群體的 pAgree >= 0.60
+    // 若僅因 1..k-1 位未分群餘數造成整列逐格抑制，改採僅依入圖群體計算的 k-匿名 minGroupProb（仍 fail-closed）
     for (const c of mathResult.consensus.agree) {
+      if (typeof c.minGroupProb === "number") consensusMinProbMap.set(c.sid, c.minGroupProb);
+      let allGroupsObserved = true;
       let allGroupsGte60 = true;
       for (const g of mathResult.groups) {
         if (!reportableGroupIds.has(g.id)) continue; // 僅小群無公開統計，僅由數學管線 consensus 檢定把關
         const gs = groupStatsMap.get(g.id)?.get(c.sid);
-        const agrees = gs ? gs.agrees : 0;
-        const seen = gs ? gs.seen : 0;
-        const pAgree = (agrees + 1) / (seen + 2);
+        if (!gs) {
+          allGroupsObserved = false;
+          break;
+        }
+        const pAgree = (gs.agrees + 1) / (gs.seen + 2);
         if (pAgree < 0.6) {
           allGroupsGte60 = false;
           break;
         }
+      }
+      if (!allGroupsObserved) {
+        allGroupsGte60 = typeof c.minGroupProb === "number" && c.minGroupProb >= 0.6;
       }
       if (allGroupsGte60) {
         consensusAgreeSids.add(c.sid);
@@ -305,17 +315,24 @@ export function computeEvidenceBuckets(
 
     // 不同意共識：全體檢定通過 且 每一個可報告群體的 pDisagree >= 0.60
     for (const c of mathResult.consensus.disagree) {
+      if (typeof c.minGroupProb === "number") consensusMinProbMap.set(c.sid, c.minGroupProb);
+      let allGroupsObserved = true;
       let allGroupsGte60 = true;
       for (const g of mathResult.groups) {
         if (!reportableGroupIds.has(g.id)) continue;
         const gs = groupStatsMap.get(g.id)?.get(c.sid);
-        const disagrees = gs ? gs.disagrees : 0;
-        const seen = gs ? gs.seen : 0;
-        const pDisagree = (disagrees + 1) / (seen + 2);
+        if (!gs) {
+          allGroupsObserved = false;
+          break;
+        }
+        const pDisagree = (gs.disagrees + 1) / (gs.seen + 2);
         if (pDisagree < 0.6) {
           allGroupsGte60 = false;
           break;
         }
+      }
+      if (!allGroupsObserved) {
+        allGroupsGte60 = typeof c.minGroupProb === "number" && c.minGroupProb >= 0.6;
       }
       if (allGroupsGte60) {
         consensusDisagreeSids.add(c.sid);
@@ -357,6 +374,7 @@ export function computeEvidenceBuckets(
     consensusAgreeSids,
     consensusDisagreeSids,
     eligibleConsensusSids,
+    consensusMinProbMap,
     eligibleTensionSids,
     statementStatsMap,
     groupStatsMap,
@@ -1044,17 +1062,27 @@ export function rankConsensusSids(
   sids: Iterable<number>,
   groupStatsMap: Map<number, Map<number, StatementStat>>,
   groups: { id: number }[],
+  consensusMinProbMap?: Map<number, number>,
 ): number[] {
   const strength = (sid: number): number => {
     let min = 1;
+    let missingCell = false;
     for (const g of groups) {
       // 無逐陳述統計的群（低於 k-匿名下限）不參與排序，否則所有 sid 都被壓成 0.5 而退化為 sid 順序
       if ((groupStatsMap.get(g.id)?.size ?? 0) === 0) continue;
       const gs = groupStatsMap.get(g.id)?.get(sid);
-      const seen = gs ? gs.seen : 0;
-      const succ = gs ? Math.max(gs.agrees, gs.disagrees) : 0;
-      const p = (succ + 1) / (seen + 2);
+      if (!gs) {
+        missingCell = true;
+        continue;
+      }
+      const p = (Math.max(gs.agrees, gs.disagrees) + 1) / (gs.seen + 2);
       if (p < min) min = p;
+    }
+    if (missingCell && consensusMinProbMap?.has(sid)) {
+      return consensusMinProbMap.get(sid)!;
+    }
+    if (missingCell) {
+      return Math.min(min, 0.5);
     }
     return min;
   };
@@ -1085,6 +1113,7 @@ async function synthesizeDeliberation(
     consensusAgreeSids,
     consensusDisagreeSids,
     eligibleConsensusSids,
+    consensusMinProbMap,
     eligibleTensionSids,
     statementStatsMap,
     groupStatsMap,
@@ -1103,10 +1132,12 @@ async function synthesizeDeliberation(
 
   const shownConsensusSids = new Set<number>();
   const consensusItems: string[] = [];
-  const rankedConsensus = rankConsensusSids(eligibleConsensusSids, groupStatsMap, mathResult.groups).slice(
-    0,
-    MAX_CONSENSUS_PROMPT_STATEMENTS,
-  );
+  const rankedConsensus = rankConsensusSids(
+    eligibleConsensusSids,
+    groupStatsMap,
+    mathResult.groups,
+    consensusMinProbMap,
+  ).slice(0, MAX_CONSENSUS_PROMPT_STATEMENTS);
   for (const sid of rankedConsensus) {
     const text = statementMap.get(sid);
     const stat = statementStatsMap.get(sid);
@@ -1802,8 +1833,16 @@ export function buildDeterministicSynthesis(
   mathRevision: number,
   now: number,
 ): SensemakingSynthesis {
-  const { consensusAgreeSids, consensusDisagreeSids, eligibleConsensusSids, eligibleTensionSids, statementStatsMap, groupStatsMap, reportableGroupIds } =
-    buckets;
+  const {
+    consensusAgreeSids,
+    consensusDisagreeSids,
+    eligibleConsensusSids,
+    consensusMinProbMap,
+    eligibleTensionSids,
+    statementStatsMap,
+    groupStatsMap,
+    reportableGroupIds,
+  } = buckets;
   const known = new Set(statements.map((s) => s.sid));
   const assigned = new Set<number>();
   const themes: SensemakingTheme[] = [];
@@ -1861,7 +1900,7 @@ export function buildDeterministicSynthesis(
     });
   }
   const keyPoints: SensemakingCommonGroundPoint[] = [];
-  for (const sid of rankConsensusSids(eligibleConsensusSids, groupStatsMap, mathResult.groups).slice(0, 5)) {
+  for (const sid of rankConsensusSids(eligibleConsensusSids, groupStatsMap, mathResult.groups, consensusMinProbMap).slice(0, 5)) {
     if (!known.has(sid)) continue;
     const text = statementMap.get(sid);
     const stat = statementStatsMap.get(sid);

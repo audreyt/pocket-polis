@@ -160,7 +160,7 @@
   "r.diverseTensionsCoverage": "{count} posizioni · copre il {pct}% ({covered}/{total} persone)",
   "m.liveTitle": "Mappa delle opinioni dal vivo",
   "m.fullReport": "Rapporto completo",
-  "m.interactHint": "Fai clic su un gruppo per vederne la sintesi, oppure scegli tra Punti in comune e Tensioni diverse per la vista d’insieme.",
+  "m.interactHint": "Fai clic su un gruppo per vederne la sintesi, oppure torna a «Punti in comune inattesi» per consultare principi condivisi e tensioni diverse.",
   "m.uncommonGround": "Punti in comune inattesi",
   "m.diverseTensions": "Tensioni diverse",
   "m.uncommonHint": "Principi e affermazioni condivisi tra gruppi altrimenti divisi.",

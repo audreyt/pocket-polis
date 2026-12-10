@@ -978,13 +978,11 @@ function buildDiverseTensionsCard(result) {
 }
 
 function renderDiverseTensions(result) {
-  for (const id of ["diverse-tensions-main", "diverse-tensions-present"]) {
-    const container = document.getElementById(id);
-    if (!container) continue;
-    container.replaceChildren();
-    const card = buildDiverseTensionsCard(result);
-    if (card) container.append(card);
-  }
+  const container = document.getElementById("diverse-tensions-present");
+  if (!container) return;
+  container.replaceChildren();
+  const card = buildDiverseTensionsCard(result);
+  if (card) container.append(card);
 }
 
 function renderGroups(result) {
@@ -1423,24 +1421,14 @@ function stageUrlSync() {
 }
 
 function buildPresenterSteps() {
-  const steps = [{ stage: "map", mode: "uncommon", groupId: null, label: tf("m.uncommonGround", "罕見共識", "Uncommon ground") }];
-  if (currentMathResult?.diverseTensions?.stances?.length) {
+  const steps = [{ stage: "map", groupId: null, label: tf("m.uncommonGround", "罕見共識", "Uncommon ground") }];
+  const groups = currentMathResult?.groups || [];
+  for (const g of groups) {
     steps.push({
       stage: "map",
-      mode: "diverse",
-      groupId: null,
-      label: tf("m.diverseTensions", "多元張力", "Diverse tensions"),
+      groupId: g.id,
+      label: t("r.groupChip", { label: g.label, size: formatNumber(g.size, lang) }),
     });
-  } else {
-    const groups = currentMathResult?.groups || [];
-    for (const g of groups) {
-      steps.push({
-        stage: "map",
-        mode: "group",
-        groupId: g.id,
-        label: t("r.groupChip", { label: g.label, size: formatNumber(g.size, lang) }),
-      });
-    }
   }
   const tCount = currentSynthesis?.tensions?.length || 0;
   const tPages = tCount > 2 ? Math.ceil(tCount / 2) : 1;
@@ -1458,13 +1446,8 @@ function buildPresenterSteps() {
 
 function findCurrentStepIndex(steps) {
   if (presentStage === "map") {
-    const mode = typeof reportMap.getSelectedMode === "function" ? reportMap.getSelectedMode() : null;
-    if (mode === "diverse") {
-      const idx = steps.findIndex((s) => s.stage === "map" && s.mode === "diverse");
-      return idx >= 0 ? idx : 0;
-    }
     const gid = reportMap.getSelectedGroupId();
-    const idx = steps.findIndex((s) => s.stage === "map" && s.groupId === gid && s.mode !== "diverse");
+    const idx = steps.findIndex((s) => s.stage === "map" && s.groupId === gid);
     return idx >= 0 ? idx : 0;
   }
   if (presentStage === "tensions") {
@@ -1521,11 +1504,7 @@ function stepPresenter(delta) {
   if (!step) return;
   if (step.stage === "map") {
     if (presentStage !== "map") setPresentStage("map");
-    if (step.mode === "diverse" && typeof reportMap.selectDiverse === "function") {
-      reportMap.selectDiverse();
-    } else {
-      reportMap.selectGroup(step.groupId);
-    }
+    reportMap.selectGroup(step.groupId);
   } else if (step.stage === "tensions") {
     setPresentStage("tensions", { page: step.page ?? 0 });
   } else {

@@ -250,7 +250,6 @@ export function createOpinionMapController(options) {
   let you = null;
   let synthesis = null;
   let selectedGroupId = null;
-  let selectedMode = "uncommon";
   let viewport = null;
   let svgNode = null;
   let canvasNodeRef = null;
@@ -398,10 +397,9 @@ export function createOpinionMapController(options) {
       for (const pill of legendContainer.querySelectorAll(".legend-pill")) {
         const view = pill.getAttribute("data-view");
         const raw = pill.getAttribute("data-group-id");
-        let isSel = false;
-        if (view === "uncommon") isSel = selectedMode === "uncommon";
-        else if (view === "diverse") isSel = selectedMode === "diverse";
-        else isSel = selectedMode === "group" && raw !== "" && Number(raw) === selectedGroupId;
+        const isSel = view === "uncommon"
+          ? selectedGroupId === null
+          : raw !== "" && Number(raw) === selectedGroupId;
         pill.classList.toggle("is-selected", isSel);
         pill.setAttribute("aria-pressed", String(isSel));
       }
@@ -460,7 +458,7 @@ export function createOpinionMapController(options) {
         class: "legend-pill uncommon-pill",
         "data-view": "uncommon",
         "data-group-id": "",
-        "aria-pressed": String(selectedMode === "uncommon"),
+        "aria-pressed": String(selectedGroupId === null),
       },
       [
         el("span", { class: "pill-spark", text: "✦" }),
@@ -469,25 +467,6 @@ export function createOpinionMapController(options) {
     );
     uncommonBtn.addEventListener("click", () => selectGroup(null));
     legendContainer.append(uncommonBtn);
-
-    if (mathResult?.diverseTensions?.stances?.length > 0) {
-      const diverseBtn = el(
-        "button",
-        {
-          type: "button",
-          class: "legend-pill diverse-pill",
-          "data-view": "diverse",
-          "data-group-id": "",
-          "aria-pressed": String(selectedMode === "diverse"),
-        },
-        [
-          el("span", { class: "pill-spark", text: "◈" }),
-          tf("m.diverseTensions", "多元張力", "Diverse tensions"),
-        ],
-      );
-      diverseBtn.addEventListener("click", () => selectDiverse());
-      legendContainer.append(diverseBtn);
-    }
 
     const isPresent = Boolean(document.body?.classList.contains("present-mode"));
     for (const g of mathResult.groups || []) {
@@ -636,15 +615,8 @@ export function createOpinionMapController(options) {
       }
     }
 
-    if (mathResult?.diverseTensions?.stances?.length > 0) {
-      const pct = Math.round((mathResult.diverseTensions.coverageRatio || 0) * 100);
-      const switchBtn = el("button", { type: "button", class: "pill-toggle" }, [
-        `◈ ${tf("m.diverseTensions", "多元張力", "Diverse tensions")} · ${formatNumber(pct, lang)}% `,
-        el("span", { class: "rtl-flip", "aria-hidden": "true", text: "→" }),
-      ]);
-      switchBtn.addEventListener("click", () => selectDiverse());
-      bodyNodes.push(el("div", { class: "inspector-switch-row" }, [switchBtn]));
-    }
+    const diverseSub = buildDiverseTensionsSubSection(stmtMap);
+    if (diverseSub) bodyNodes.push(diverseSub);
 
     return el(
       "div",
@@ -653,52 +625,41 @@ export function createOpinionMapController(options) {
     );
   }
 
-  function renderDiverseTensionsInspector(stmtMap) {
+  function buildDiverseTensionsSubSection(stmtMap) {
     const dt = mathResult?.diverseTensions;
-    const count = dt?.stances?.length || 0;
-    const pct = Math.round((dt?.coverageRatio || 0) * 100);
-    const subText = dt
-      ? tf(
-          "r.diverseTensionsCoverage",
-          "精選 {count} 則立場 · 涵蓋 {pct}%（{covered}／{total} 人）",
-          "{count} stances · covers {pct}% ({covered}/{total} placed)",
-          {
-            count: formatNumber(count, lang),
-            pct: formatNumber(pct, lang),
-            covered: formatNumber(dt.coveredCount, lang),
-            total: formatNumber(dt.nParticipants, lang),
-          },
-        )
-      : "";
+    if (!dt || !Array.isArray(dt.stances) || dt.stances.length === 0) return null;
+    const count = dt.stances.length;
+    const pct = Math.round((dt.coverageRatio || 0) * 100);
+    const covText = tf(
+      "r.diverseTensionsCoverage",
+      "精選 {count} 則立場 · 涵蓋 {pct}%（{covered}／{total} 人）",
+      "{count} stances · covers {pct}% ({covered}/{total} placed)",
+      {
+        count: formatNumber(count, lang),
+        pct: formatNumber(pct, lang),
+        covered: formatNumber(dt.coveredCount, lang),
+        total: formatNumber(dt.nParticipants, lang),
+      },
+    );
 
-    const backBtn = el("button", {
-      type: "button",
-      class: "pill-toggle",
-      text: tf("m.backToUncommon", "回到罕見共識", "Show uncommon ground"),
-    });
-    backBtn.addEventListener("click", () => selectGroup(null));
-
-    const header = el("div", { class: "map-inspector-header" }, [
-      el("div", {}, [
-        el("h3", { text: `◈ ${tf("m.diverseTensions", "多元張力", "Diverse tensions")}` }),
-        subText ? el("p", { class: "muted map-inspector-sub", text: subText }) : null,
-      ]),
-      el("div", { class: "map-inspector-actions" }, [backBtn]),
+    const subHeader = el("div", { class: "inspector-sub-header" }, [
+      el("h4", {
+        text: `◈ ${tf("r.diverseTensionsTitle", "多元張力光譜（DiverseBJR）", "Diverse tension spectrum (DiverseBJR)")}`,
+      }),
+      el("span", { class: "badge diverse-coverage-badge", text: covText }),
     ]);
 
-    const bodyNodes = [
-      el("p", {
-        class: "muted map-inspector-sub",
-        text: tf(
-          "r.diverseTensionsHint",
-          "不依賴分群切塊，以 DiverseBJR 挑出互不重複的分歧立場，與跨群共識互補。",
-          "Selected directly from contested statements via DiverseBJR without cluster slicing, complementing common ground.",
-        ),
-      }),
-    ];
+    const hint = el("p", {
+      class: "muted map-inspector-sub",
+      text: tf(
+        "r.diverseTensionsHint",
+        "不依賴分群切塊，以 DiverseBJR 挑出互不重複的分歧立場，與跨群共識互補。",
+        "Selected directly from contested statements via DiverseBJR without cluster slicing, complementing common ground.",
+      ),
+    });
 
     const list = el("div", { class: "inspector-points-list" });
-    for (const stance of dt?.stances || []) {
+    for (const stance of dt.stances) {
       const stmt = stmtMap.get(stance.sid);
       const seen = Math.max(1, stance.seen || 1);
       const dirVotes = stance.direction === "agree" ? stance.agrees : stance.disagrees;
@@ -728,13 +689,23 @@ export function createOpinionMapController(options) {
       bindCardClick(item, stance.sid);
       list.append(item);
     }
-    bodyNodes.push(list);
 
-    return el(
-      "div",
-      { class: "card map-inspector-card mode-diverse", "data-mode": "diverse-tensions" },
-      [header, ...bodyNodes],
-    );
+    const credit = el("p", { class: "muted diverse-credit" }, [
+      "DiverseBJR — ",
+      el("a", {
+        href: "https://arxiv.org/abs/2602.15439",
+        target: "_blank",
+        rel: "noopener",
+        text: "Hafid, Berriche & Cointet (2026, arXiv:2602.15439)",
+      }),
+    ]);
+
+    return el("div", { class: "inspector-subsection inspector-diverse-sub" }, [
+      subHeader,
+      hint,
+      list,
+      credit,
+    ]);
   }
 
   function renderGroupInspector(group, stmtMap) {
@@ -842,14 +813,9 @@ export function createOpinionMapController(options) {
     const selectedGroup =
       selectedGroupId !== null ? mathResult.groups?.find((g) => g.id === selectedGroupId) ?? null : null;
 
-    let card;
-    if (selectedGroup) {
-      card = renderGroupInspector(selectedGroup, stmtMap);
-    } else if (selectedMode === "diverse" && mathResult.diverseTensions?.stances?.length) {
-      card = renderDiverseTensionsInspector(stmtMap);
-    } else {
-      card = renderUncommonInspector(stmtMap);
-    }
+    const card = selectedGroup
+      ? renderGroupInspector(selectedGroup, stmtMap)
+      : renderUncommonInspector(stmtMap);
     inspectorContainer.append(card);
   }
 
@@ -860,21 +826,11 @@ export function createOpinionMapController(options) {
     } else {
       selectedGroupId = next;
     }
-    selectedMode = selectedGroupId === null ? "uncommon" : "group";
     syncSelectionVisuals();
     renderInspector();
-    if (typeof onSelectChange === "function") onSelectChange(selectedGroupId, selectedMode);
-  }
-
-  function selectDiverse() {
-    if (!mathResult?.diverseTensions?.stances?.length) {
-      return selectGroup(null);
+    if (typeof onSelectChange === "function") {
+      onSelectChange(selectedGroupId, selectedGroupId === null ? "uncommon" : "group");
     }
-    selectedGroupId = null;
-    selectedMode = "diverse";
-    syncSelectionVisuals();
-    renderInspector();
-    if (typeof onSelectChange === "function") onSelectChange(selectedGroupId, selectedMode);
   }
 
   function renderMapGeometry() {
@@ -1132,10 +1088,6 @@ export function createOpinionMapController(options) {
         (!mathResult?.groups || !mathResult.groups.some((g) => g.id === selectedGroupId))
       ) {
         selectedGroupId = null;
-        selectedMode = "uncommon";
-      }
-      if (selectedMode === "diverse" && !mathResult?.diverseTensions?.stances?.length) {
-        selectedMode = "uncommon";
       }
       const nextStamp = mathResult
         ? `${mathResult.computedAt}:${mathResult.points?.length ?? 0}:${mathResult.k}:${colorSchemeKey()}`
@@ -1175,8 +1127,6 @@ export function createOpinionMapController(options) {
 
     selectGroup,
 
-    selectDiverse,
-
     rerenderTheme() {
       renderedStamp = "";
       renderMapGeometry();
@@ -1187,7 +1137,7 @@ export function createOpinionMapController(options) {
     },
 
     getSelectedMode() {
-      return selectedMode;
+      return selectedGroupId === null ? "uncommon" : "group";
     },
 
     getGroupIds() {

@@ -160,7 +160,7 @@
   "r.diverseTensionsCoverage": "{count} Positionen · deckt {pct}% ab ({covered}/{total} Personen)",
   "m.liveTitle": "Live-Meinungskarte",
   "m.fullReport": "Vollständiger Bericht",
-  "m.interactHint": "Klicken Sie auf eine Gruppe für ihre Zusammenfassung oder wechseln Sie zwischen Gemeinsamkeiten und Spannungsspektrum.",
+  "m.interactHint": "Klicken Sie auf eine Gruppe für ihre Zusammenfassung, oder kehren Sie zu „Unerwartete Gemeinsamkeiten“ zurück, um gemeinsame Prinzipien und Spannungsspektrum gemeinsam zu sehen.",
   "m.uncommonGround": "Unerwartete Gemeinsamkeiten",
   "m.diverseTensions": "Spannungsspektrum",
   "m.uncommonHint": "Grundsätze und Aussagen, die sonst getrennte Gruppen miteinander teilen.",

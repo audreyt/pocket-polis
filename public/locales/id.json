@@ -160,7 +160,7 @@
   "r.diverseTensionsCoverage": "{count} sikap · mencakup {pct}% ({covered}/{total} peserta)",
   "m.liveTitle": "Peta opini langsung",
   "m.fullReport": "Laporan lengkap",
-  "m.interactHint": "Klik klaster untuk ringkasan kelompok, atau pilih Titik temu dan Ketegangan beragam untuk tampilan seluruh ruang.",
+  "m.interactHint": "Klik klaster untuk ringkasan kelompok, atau kembali ke “Titik temu lintas kelompok” untuk melihat prinsip bersama dan ketegangan beragam.",
   "m.uncommonGround": "Titik temu lintas kelompok",
   "m.diverseTensions": "Ketegangan beragam",
   "m.uncommonHint": "Prinsip dan pernyataan yang disepakati bersama di antara kelompok yang berbeda pendapat.",
