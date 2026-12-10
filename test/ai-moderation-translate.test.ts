@@ -35,6 +35,7 @@ import {
   translateSingleLocale,
   translateStatementBatch,
   translateSynthesisPayload,
+  SYNTHESIS_WORKERS_CHUNK_THRESHOLD_BYTES,
 } from "../src/ai-moderation-translate";
 import { CANONICAL_LOCALES } from "../src/cache";
 import { Conversation } from "../src/conversation";
@@ -2889,5 +2890,257 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     expect(gemmaPathModels).toEqual([INKLING_TRANSLATION_MODEL, FALLBACK_TRANSLATION_MODEL]);
     expect(rGemmaAm?.source).toBe("ai-gemma");
     expect(rGemmaAm?.synthesis.commonGround.summary).toBe(amTranslated.commonGround.summary);
+  });
+
+  it("splits large (>4.5 KB) Amharic synthesis translations into 3 parallel section chunks with per-chunk fallback and fail-closed merging", async () => {
+    const h = createHarness({ PER_POLL_DAILY_NEURON_CEILING: "100000" });
+    const padding = "Deliberation on public AI governance, institutional transparency, and democratic oversight across borders. ".repeat(5);
+    const amPad = " " + "በሕዝባዊ አስተዳደር እና በዓለም አቀፍ ግልጽነት ላይ ሰፊ መግባባት አለ። በሕዝባዊ አስተዳደር እና በዓለም አቀፍ ግልጽነት ላይ ሰፊ መግባባት አለ።";
+    const largeAmSynth: any = {
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      generationMode: "ai",
+      model: DEFAULT_TRANSLATION_MODEL,
+      generatedAt: 9700,
+      mathRevision: 9699,
+      provenance: {
+        generatedAt: 9700,
+        mathRevision: 9699,
+        participantCount: 525,
+        clusteredCount: 389,
+        statementCount: 87,
+        voteCount: 19628,
+        groupCount: 2,
+      },
+      lang: "en",
+      overview: {
+        summary: `Overview: ${padding}`,
+        participantContext: `525 participants across 2 groups. ${padding}`,
+        citedStatementIds: [1],
+      },
+      themes: [
+        {
+          id: "th-1",
+          title: "Public Accountability",
+          description: `Theme description: ${padding}`,
+          primaryStatementIds: [1],
+          secondaryStatementIds: [],
+          statementIds: [1],
+        },
+        {
+          id: "th-2",
+          title: "Global Standards",
+          description: `Theme two description: ${padding}`,
+          primaryStatementIds: [2],
+          secondaryStatementIds: [],
+          statementIds: [2],
+        },
+      ],
+      commonGround: {
+        summary: `Common ground summary: ${padding}`,
+        keyPoints: [
+          {
+            title: "Independent Oversight",
+            description: `Key point description: ${padding}`,
+            citedStatementIds: [1],
+          },
+        ],
+      },
+      groupPortraits: [
+        {
+          groupId: 0,
+          title: "Group A Advocates",
+          summary: `Group A portrait: ${padding}`,
+          keyStances: [
+            {
+              sid: 10,
+              summary: `Key stance 10: ${padding}`,
+            },
+          ],
+          citedStatementIds: [10],
+        },
+        {
+          groupId: 1,
+          title: "Group B Realists",
+          summary: `Group B portrait: ${padding}`,
+          keyStances: [
+            {
+              sid: 20,
+              summary: `Key stance 20: ${padding}`,
+            },
+          ],
+          citedStatementIds: [20],
+        },
+      ],
+      tensions: [
+        {
+          topic: "Enforcement Speed vs Innovation",
+          groupAPerspective: `Group A asks for binding rules. ${padding}`,
+          groupBPerspective: `Group B favors phased flexibility. ${padding}`,
+          tensions: `Core tension narrative: ${padding}`,
+          bridgingQuestion: `How might phased safeguards verify compliance? ${padding}`,
+          citedStatementIds: [10, 20],
+        },
+      ],
+    };
+
+    const compactBytes = new TextEncoder().encode(
+      JSON.stringify({
+        overview: { summary: largeAmSynth.overview.summary, participantContext: largeAmSynth.overview.participantContext },
+        themes: largeAmSynth.themes.map((th: any) => ({ id: th.id, title: th.title, description: th.description })),
+        commonGround: {
+          summary: largeAmSynth.commonGround.summary,
+          keyPoints: largeAmSynth.commonGround.keyPoints.map((kp: any, idx: number) => ({ idx, title: kp.title, description: kp.description })),
+        },
+        groupPortraits: largeAmSynth.groupPortraits.map((gp: any) => ({
+          groupId: gp.groupId,
+          title: gp.title,
+          summary: gp.summary,
+          keyStances: gp.keyStances.map((ks: any) => ({ sid: ks.sid, summary: ks.summary })),
+        })),
+        tensions: largeAmSynth.tensions.map((tn: any, idx: number) => ({
+          idx,
+          topic: tn.topic,
+          groupAPerspective: tn.groupAPerspective,
+          groupBPerspective: tn.groupBPerspective,
+          tensions: tn.tensions,
+          bridgingQuestion: tn.bridgingQuestion,
+        })),
+      }),
+    ).length;
+    expect(compactBytes).toBeGreaterThan(SYNTHESIS_WORKERS_CHUNK_THRESHOLD_BYTES);
+
+    const amCore = {
+      overview: {
+        summary: `ተሳታፊዎች በግልጽ የሕዝብ አስተዳደር ላይ ተስማምተዋል።${amPad}`,
+        participantContext: `525 ተሳታፊዎች በ2 ቡድኖች ተከፍለዋል።${amPad}`,
+      },
+      themes: [
+        { id: "th-1", title: "የሕዝብ ተጠያቂነት", description: `ገለልተኛ ቁጥጥር እና ተጠያቂነት አስፈላጊ ነው።${amPad}` },
+        { id: "th-2", title: "ዓለም አቀፍ ደረጃዎች", description: `ጋራ ዓለም አቀፍ መመዘኛዎች ያስፈልጋሉ።${amPad}` },
+      ],
+      commonGround: {
+        summary: `በተጠያቂነት ላይ ሰፊ መግባባት አለ።${amPad}`,
+        keyPoints: [{ idx: 0, title: "ገለልተኛ ቁጥጥር", description: `ገለልተኛ የክትትል ተቋም መኖር አለበት።${amPad}` }],
+      },
+    };
+    const amPortraits = {
+      groupPortraits: [
+        {
+          groupId: 0,
+          title: "ቡድን A ደጋፊዎች",
+          summary: `ቡድን A አስገዳጅ ሕጎችን ይደግፋል።${amPad}`,
+          keyStances: [{ sid: 10, summary: `ቁልፍ አቋም 10 በአማርኛ ተተርጉሟል።${amPad}` }],
+        },
+        {
+          groupId: 1,
+          title: "ቡድን B ተግባራውያን",
+          summary: `ቡድን B በደረጃ የሚተገበር አቀራረብን ይደግፋል።${amPad}`,
+          keyStances: [{ sid: 20, summary: `ቁልፍ አቋም 20 በአማርኛ ተተርጉሟል።${amPad}` }],
+        },
+      ],
+    };
+    const amTensions = {
+      tensions: [
+        {
+          idx: 0,
+          topic: "የአፈጻጸም ፍጥነት እና ፈጠራ",
+          groupAPerspective: `ቡድን A አስገዳጅ ደንቦችን ይጠይቃል።${amPad}`,
+          groupBPerspective: `ቡድን B ተለዋዋጭነትን ይመርጣል።${amPad}`,
+          tensions: `በፍጥነት እና በተለዋዋጭነት መካከል ውጥረት አለ።${amPad}`,
+          bridgingQuestion: `ደረጃ በደረጃ የሚተገበሩ መከላከያዎች እንዴት ሊረጋገጡ ይችላሉ?${amPad}`,
+        },
+      ],
+    };
+
+    // 1. All 3 chunks succeed on Inkling in parallel (3 calls, max_tokens=10240), ignoring stray keys from other chunks
+    const chunkCalls: Array<{ model: string; keys: string[]; maxTokens: number }> = [];
+    const aiParallel = vi.fn(async (model: string, payload: any, opts?: any) => {
+      expect(model).toBe(INKLING_TRANSLATION_MODEL);
+      expect(opts?.gateway?.id).toBe("default");
+      expect(payload.max_tokens).toBe(10240);
+      expect(payload.reasoning_effort).toBe("minimal");
+      const userObj = JSON.parse(payload.messages[1].content);
+      const keys = Object.keys(userObj);
+      chunkCalls.push({ model, keys, maxTokens: payload.max_tokens });
+      if (userObj.overview) {
+        return { choices: [{ message: { content: [{ type: "output_text", text: JSON.stringify(amCore) }] } }] };
+      }
+      if (userObj.groupPortraits) {
+        return { response: amPortraits };
+      }
+      if (userObj.tensions) {
+        // Return an extra bogus overview key to verify whitelisted merging drops stray keys.
+        return {
+          response: {
+            ...amTensions,
+            overview: { summary: "stray english override should be ignored", participantContext: "ignored" },
+          },
+        };
+      }
+      throw new Error(`Unexpected chunk payload: ${JSON.stringify(keys)}`);
+    });
+
+    const rParallel = await translateSynthesisPayload(
+      { AI: { run: aiParallel }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR, AI_GATEWAY_ID: "default" },
+      { synthesis: largeAmSynth, targetLang: "am", conversationId: "mmjan4nhog" },
+    );
+    expect(aiParallel).toHaveBeenCalledTimes(3);
+    expect(chunkCalls.map((c) => c.keys)).toEqual([
+      ["overview", "themes", "commonGround"],
+      ["groupPortraits"],
+      ["tensions"],
+    ]);
+    expect(rParallel?.source).toBe("ai-inkling");
+    expect(rParallel?.synthesis.translated).toBe(true);
+    expect(rParallel?.synthesis.overview.summary).toBe(amCore.overview.summary);
+    expect(rParallel?.synthesis.themes.map((t) => t.id)).toEqual(["th-1", "th-2"]);
+    expect(rParallel?.synthesis.groupPortraits[1]?.keyStances[0]?.summary).toBe(
+      amPortraits.groupPortraits[1]!.keyStances[0]!.summary,
+    );
+    expect(rParallel?.synthesis.tensions[0]?.topic).toBe(amTensions.tensions[0]!.topic);
+
+    // 2. Per-chunk fallback: when tensions fails on Inkling, only tensions falls back to Gemma 4 (4 calls total)
+    const fallbackCalls: string[] = [];
+    const aiPerChunkFallback = vi.fn(async (model: string, payload: any) => {
+      const userObj = JSON.parse(payload.messages[1].content);
+      const kind = userObj.overview ? "core" : userObj.groupPortraits ? "groupPortraits" : "tensions";
+      fallbackCalls.push(`${kind}:${model}`);
+      if (kind === "core") return { response: amCore };
+      if (kind === "groupPortraits") return { response: amPortraits };
+      if (model === INKLING_TRANSLATION_MODEL) {
+        throw new Error("inkling timeout on tensions");
+      }
+      expect(model).toBe(FALLBACK_TRANSLATION_MODEL);
+      expect(payload.max_tokens).toBe(10240);
+      expect(payload.chat_template_kwargs).toEqual({ enable_thinking: false });
+      return { response: amTensions };
+    });
+
+    const rFallback = await translateSynthesisPayload(
+      { AI: { run: aiPerChunkFallback }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR, AI_GATEWAY_ID: "default" },
+      { synthesis: largeAmSynth, targetLang: "am", conversationId: "mmjan4nhog" },
+    );
+    expect(aiPerChunkFallback).toHaveBeenCalledTimes(4);
+    expect(fallbackCalls).toContain(`tensions:${INKLING_TRANSLATION_MODEL}`);
+    expect(fallbackCalls).toContain(`tensions:${FALLBACK_TRANSLATION_MODEL}`);
+    expect(rFallback?.source).toBe("ai-gemma");
+    expect(rFallback?.synthesis.overview.summary).toBe(amCore.overview.summary);
+    expect(rFallback?.synthesis.tensions[0]?.bridgingQuestion).toBe(amTensions.tensions[0]!.bridgingQuestion);
+
+    // 3. Fail-closed when one chunk fails both Inkling and Gemma 4 -> returns null (never partial)
+    const aiPartialFail = vi.fn(async (model: string, payload: any) => {
+      const userObj = JSON.parse(payload.messages[1].content);
+      if (userObj.overview) return { response: amCore };
+      if (userObj.groupPortraits) return { response: amPortraits };
+      throw new Error(`${model} failed on tensions`);
+    });
+
+    const rPartialFail = await translateSynthesisPayload(
+      { AI: { run: aiPartialFail }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR, AI_GATEWAY_ID: "default" },
+      { synthesis: largeAmSynth, targetLang: "am", conversationId: "mmjan4nhog" },
+    );
+    expect(rPartialFail).toBeNull();
   });
 });

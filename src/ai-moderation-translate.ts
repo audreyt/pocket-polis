@@ -1582,6 +1582,8 @@ export function hasSynthesisTranslationQualityLeak(
   return false;
 }
 
+type SynthesisChunkKind = "core" | "groupPortraits" | "tensions";
+
 type OverlayTranslatedSynthesisResult =
   | { synthesis: SensemakingSynthesis }
   | { synthesis: null; rejectField: string; rejectDetail: AiTranslationRejectReason | "absent" };
@@ -1591,7 +1593,12 @@ function overlayTranslatedSynthesis(
   parsed: Record<string, unknown>,
   targetLang: CanonicalLocale,
   source: TranslationProviderSource,
+  sections?: ReadonlySet<SynthesisChunkKind>,
 ): OverlayTranslatedSynthesisResult {
+  const checkCore = !sections || sections.has("core");
+  const checkPortraits = !sections || sections.has("groupPortraits");
+  const checkTensions = !sections || sections.has("tensions");
+
   let rejected = false;
   let rejectField = "";
   let rejectDetail: AiTranslationRejectReason = "empty";
@@ -1615,138 +1622,171 @@ function overlayTranslatedSynthesis(
     return res.value;
   };
 
-  const overviewObj = isPlainObject(parsed.overview) ? parsed.overview : null;
-  const overviewSummaryRes = cleanSynthesisField(
-    overviewObj?.summary,
-    1400,
-    base.overview.summary,
-    targetLang,
-  );
-  if (overviewSummaryRes.status !== "ok") {
-    return {
-      synthesis: null,
-      rejectField: "overview.summary",
-      rejectDetail: overviewSummaryRes.status === "invalid" ? overviewSummaryRes.reason : "absent",
-    };
-  }
-  const overviewSummary = overviewSummaryRes.value;
-
-  const participantContext = pickField(
-    "overview.participantContext",
-    overviewObj?.participantContext,
-    700,
-    base.overview.participantContext,
-  );
-
-  const rawThemes = Array.isArray(parsed.themes) ? parsed.themes.filter(isPlainObject) : [];
-  const themeById = new Map<string, Record<string, unknown>>();
-  for (const item of rawThemes) {
-    if (typeof item.id === "string" && item.id.trim()) {
-      themeById.set(item.id.trim(), item);
-    }
-  }
-  const themes = base.themes.map((th, idx) => {
-    const match = themeById.get(th.id) ?? rawThemes[idx];
-    return {
-      ...th,
-      title: pickField(`themes[${idx}].title`, match?.title, 240, th.title),
-      description: pickField(`themes[${idx}].description`, match?.description, 700, th.description),
-      primaryStatementIds: [...th.primaryStatementIds],
-      secondaryStatementIds: [...th.secondaryStatementIds],
-      statementIds: [...th.statementIds],
-    };
-  });
-
-  const cgObj = isPlainObject(parsed.commonGround) ? parsed.commonGround : null;
-  const rawPoints = Array.isArray(cgObj?.keyPoints) ? cgObj.keyPoints.filter(isPlainObject) : [];
-  const pointByIdx = new Map<number, Record<string, unknown>>();
-  for (const item of rawPoints) {
-    if (typeof item.idx === "number" && Number.isInteger(item.idx)) {
-      pointByIdx.set(item.idx, item);
-    }
-  }
-  const commonGround = {
-    summary: pickField("commonGround.summary", cgObj?.summary, 800, base.commonGround.summary),
-    keyPoints: base.commonGround.keyPoints.map((kp, idx) => {
-      const match = pointByIdx.get(idx) ?? rawPoints[idx];
-      return {
-        ...kp,
-        title: pickField(`commonGround.keyPoints[${idx}].title`, match?.title, 400, kp.title),
-        description: pickField(`commonGround.keyPoints[${idx}].description`, match?.description, 700, kp.description),
-        citedStatementIds: [...kp.citedStatementIds],
-      };
-    }),
+  let overviewSummary = base.overview.summary;
+  let participantContext = base.overview.participantContext;
+  let themes = base.themes.map((th) => ({
+    ...th,
+    primaryStatementIds: [...th.primaryStatementIds],
+    secondaryStatementIds: [...th.secondaryStatementIds],
+    statementIds: [...th.statementIds],
+  }));
+  let commonGround = {
+    summary: base.commonGround.summary,
+    keyPoints: base.commonGround.keyPoints.map((kp) => ({
+      ...kp,
+      citedStatementIds: [...kp.citedStatementIds],
+    })),
   };
 
-  const rawPortraits = Array.isArray(parsed.groupPortraits) ? parsed.groupPortraits.filter(isPlainObject) : [];
-  const portraitByGroupId = new Map<number, Record<string, unknown>>();
-  for (const item of rawPortraits) {
-    const gid =
-      item.groupId === undefined || item.groupId === null || item.groupId === ""
-        ? NaN
-        : Number(item.groupId);
-    if (Number.isInteger(gid) && gid >= 0) {
-      portraitByGroupId.set(gid, item);
+  if (checkCore) {
+    const overviewObj = isPlainObject(parsed.overview) ? parsed.overview : null;
+    const overviewSummaryRes = cleanSynthesisField(
+      overviewObj?.summary,
+      1400,
+      base.overview.summary,
+      targetLang,
+    );
+    if (overviewSummaryRes.status !== "ok") {
+      return {
+        synthesis: null,
+        rejectField: "overview.summary",
+        rejectDetail: overviewSummaryRes.status === "invalid" ? overviewSummaryRes.reason : "absent",
+      };
     }
-  }
-  const groupPortraits = base.groupPortraits.map((gp, gpIdx) => {
-    const posPortrait = rawPortraits[gpIdx];
-    const posGid =
-      posPortrait?.groupId === undefined || posPortrait?.groupId === null || posPortrait?.groupId === ""
-        ? NaN
-        : Number(posPortrait.groupId);
-    const match =
-      portraitByGroupId.get(gp.groupId) ??
-      (posPortrait && (!Number.isInteger(posGid) || posGid === gp.groupId) ? posPortrait : undefined);
-    const rawStances = Array.isArray(match?.keyStances) ? match.keyStances.filter(isPlainObject) : [];
-    const stanceBySid = new Map<number, Record<string, unknown>>();
-    for (const st of rawStances) {
-      const sid = st.sid === undefined || st.sid === null || st.sid === "" ? NaN : Number(st.sid);
-      if (Number.isInteger(sid) && sid > 0) {
-        stanceBySid.set(sid, st);
+    overviewSummary = overviewSummaryRes.value;
+
+    participantContext = pickField(
+      "overview.participantContext",
+      overviewObj?.participantContext,
+      700,
+      base.overview.participantContext,
+    );
+
+    const rawThemes = Array.isArray(parsed.themes) ? parsed.themes.filter(isPlainObject) : [];
+    const themeById = new Map<string, Record<string, unknown>>();
+    for (const item of rawThemes) {
+      if (typeof item.id === "string" && item.id.trim()) {
+        themeById.set(item.id.trim(), item);
       }
     }
-    return {
-      ...gp,
-      title: pickField(`groupPortraits[${gpIdx}].title`, match?.title, 240, gp.title),
-      summary: pickField(`groupPortraits[${gpIdx}].summary`, match?.summary, 900, gp.summary),
-      keyStances: gp.keyStances.map((ks, ksIdx) => {
-        const posStance = rawStances[ksIdx];
-        const posSid =
-          posStance?.sid === undefined || posStance?.sid === null || posStance?.sid === ""
-            ? NaN
-            : Number(posStance.sid);
-        const stMatch =
-          stanceBySid.get(ks.sid) ??
-          (posStance && (!Number.isInteger(posSid) || posSid === ks.sid) ? posStance : undefined);
+    themes = base.themes.map((th, idx) => {
+      const match = themeById.get(th.id) ?? rawThemes[idx];
+      return {
+        ...th,
+        title: pickField(`themes[${idx}].title`, match?.title, 240, th.title),
+        description: pickField(`themes[${idx}].description`, match?.description, 700, th.description),
+        primaryStatementIds: [...th.primaryStatementIds],
+        secondaryStatementIds: [...th.secondaryStatementIds],
+        statementIds: [...th.statementIds],
+      };
+    });
+
+    const cgObj = isPlainObject(parsed.commonGround) ? parsed.commonGround : null;
+    const rawPoints = Array.isArray(cgObj?.keyPoints) ? cgObj.keyPoints.filter(isPlainObject) : [];
+    const pointByIdx = new Map<number, Record<string, unknown>>();
+    for (const item of rawPoints) {
+      if (typeof item.idx === "number" && Number.isInteger(item.idx)) {
+        pointByIdx.set(item.idx, item);
+      }
+    }
+    commonGround = {
+      summary: pickField("commonGround.summary", cgObj?.summary, 800, base.commonGround.summary),
+      keyPoints: base.commonGround.keyPoints.map((kp, idx) => {
+        const match = pointByIdx.get(idx) ?? rawPoints[idx];
         return {
-          ...ks,
-          summary: pickField(`groupPortraits[${gpIdx}].keyStances[${ksIdx}].summary`, stMatch?.summary, 700, ks.summary),
+          ...kp,
+          title: pickField(`commonGround.keyPoints[${idx}].title`, match?.title, 400, kp.title),
+          description: pickField(`commonGround.keyPoints[${idx}].description`, match?.description, 700, kp.description),
+          citedStatementIds: [...kp.citedStatementIds],
         };
       }),
-      citedStatementIds: [...gp.citedStatementIds],
     };
-  });
-
-  const rawTensions = Array.isArray(parsed.tensions) ? parsed.tensions.filter(isPlainObject) : [];
-  const tensionByIdx = new Map<number, Record<string, unknown>>();
-  for (const item of rawTensions) {
-    if (typeof item.idx === "number" && Number.isInteger(item.idx)) {
-      tensionByIdx.set(item.idx, item);
-    }
   }
-  const tensions = base.tensions.map((tn, idx) => {
-    const match = tensionByIdx.get(idx) ?? rawTensions[idx];
-    return {
-      ...tn,
-      topic: pickField(`tensions[${idx}].topic`, match?.topic, 240, tn.topic),
-      groupAPerspective: pickField(`tensions[${idx}].groupAPerspective`, match?.groupAPerspective, 700, tn.groupAPerspective),
-      groupBPerspective: pickField(`tensions[${idx}].groupBPerspective`, match?.groupBPerspective, 700, tn.groupBPerspective),
-      tensions: pickField(`tensions[${idx}].tensions`, match?.tensions, 1000, tn.tensions),
-      bridgingQuestion: pickField(`tensions[${idx}].bridgingQuestion`, match?.bridgingQuestion, 700, tn.bridgingQuestion),
-      citedStatementIds: [...tn.citedStatementIds],
-    };
-  });
+
+  let groupPortraits = base.groupPortraits.map((gp) => ({
+    ...gp,
+    keyStances: gp.keyStances.map((ks) => ({ ...ks })),
+    citedStatementIds: [...gp.citedStatementIds],
+  }));
+
+  if (checkPortraits) {
+    const rawPortraits = Array.isArray(parsed.groupPortraits) ? parsed.groupPortraits.filter(isPlainObject) : [];
+    const portraitByGroupId = new Map<number, Record<string, unknown>>();
+    for (const item of rawPortraits) {
+      const gid =
+        item.groupId === undefined || item.groupId === null || item.groupId === ""
+          ? NaN
+          : Number(item.groupId);
+      if (Number.isInteger(gid) && gid >= 0) {
+        portraitByGroupId.set(gid, item);
+      }
+    }
+    groupPortraits = base.groupPortraits.map((gp, gpIdx) => {
+      const posPortrait = rawPortraits[gpIdx];
+      const posGid =
+        posPortrait?.groupId === undefined || posPortrait?.groupId === null || posPortrait?.groupId === ""
+          ? NaN
+          : Number(posPortrait.groupId);
+      const match =
+        portraitByGroupId.get(gp.groupId) ??
+        (posPortrait && (!Number.isInteger(posGid) || posGid === gp.groupId) ? posPortrait : undefined);
+      const rawStances = Array.isArray(match?.keyStances) ? match.keyStances.filter(isPlainObject) : [];
+      const stanceBySid = new Map<number, Record<string, unknown>>();
+      for (const st of rawStances) {
+        const sid = st.sid === undefined || st.sid === null || st.sid === "" ? NaN : Number(st.sid);
+        if (Number.isInteger(sid) && sid > 0) {
+          stanceBySid.set(sid, st);
+        }
+      }
+      return {
+        ...gp,
+        title: pickField(`groupPortraits[${gpIdx}].title`, match?.title, 240, gp.title),
+        summary: pickField(`groupPortraits[${gpIdx}].summary`, match?.summary, 900, gp.summary),
+        keyStances: gp.keyStances.map((ks, ksIdx) => {
+          const posStance = rawStances[ksIdx];
+          const posSid =
+            posStance?.sid === undefined || posStance?.sid === null || posStance?.sid === ""
+              ? NaN
+              : Number(posStance.sid);
+          const stMatch =
+            stanceBySid.get(ks.sid) ??
+            (posStance && (!Number.isInteger(posSid) || posSid === ks.sid) ? posStance : undefined);
+          return {
+            ...ks,
+            summary: pickField(`groupPortraits[${gpIdx}].keyStances[${ksIdx}].summary`, stMatch?.summary, 700, ks.summary),
+          };
+        }),
+        citedStatementIds: [...gp.citedStatementIds],
+      };
+    });
+  }
+
+  let tensions = base.tensions.map((tn) => ({
+    ...tn,
+    citedStatementIds: [...tn.citedStatementIds],
+  }));
+
+  if (checkTensions) {
+    const rawTensions = Array.isArray(parsed.tensions) ? parsed.tensions.filter(isPlainObject) : [];
+    const tensionByIdx = new Map<number, Record<string, unknown>>();
+    for (const item of rawTensions) {
+      if (typeof item.idx === "number" && Number.isInteger(item.idx)) {
+        tensionByIdx.set(item.idx, item);
+      }
+    }
+    tensions = base.tensions.map((tn, idx) => {
+      const match = tensionByIdx.get(idx) ?? rawTensions[idx];
+      return {
+        ...tn,
+        topic: pickField(`tensions[${idx}].topic`, match?.topic, 240, tn.topic),
+        groupAPerspective: pickField(`tensions[${idx}].groupAPerspective`, match?.groupAPerspective, 700, tn.groupAPerspective),
+        groupBPerspective: pickField(`tensions[${idx}].groupBPerspective`, match?.groupBPerspective, 700, tn.groupBPerspective),
+        tensions: pickField(`tensions[${idx}].tensions`, match?.tensions, 1000, tn.tensions),
+        bridgingQuestion: pickField(`tensions[${idx}].bridgingQuestion`, match?.bridgingQuestion, 700, tn.bridgingQuestion),
+        citedStatementIds: [...tn.citedStatementIds],
+      };
+    });
+  }
 
   if (rejected) {
     return {
@@ -1832,6 +1872,9 @@ function buildGatewaySynthesisTranslationPayload(
 
 /** Locales where Meta Muse Ember consistently fails full-synthesis overlay/timeout and should route directly to open-weight Inkling -> Gemma. */
 const SYNTHESIS_SKIP_PRIMARY_MUSE_LOCALES: ReadonlySet<CanonicalLocale> = new Set(["am"]);
+/** Split oversized Workers AI synthesis translation payloads (>4.5 KB) into balanced parallel section chunks. */
+export const SYNTHESIS_WORKERS_CHUNK_THRESHOLD_BYTES = 4_500;
+const SYNTHESIS_WORKERS_CHUNK_MAX_TOKENS = 10_240;
 
 /** Translate prose fields of an existing AI/deterministic synthesis into `targetLang` across the open-weight cascade. */
 export async function translateSynthesisPayload(
@@ -1844,7 +1887,8 @@ export async function translateSynthesisPayload(
     shouldContinue?: () => boolean;
   },
 ): Promise<{ synthesis: SensemakingSynthesis; source: TranslationProviderSource } | null> {
-  if (!env.AI) return null;
+  const aiBinding = env.AI;
+  if (!aiBinding) return null;
 
   const { synthesis, targetLang } = input;
   const targetName = LOCALE_ENGLISH_NAMES[targetLang] ?? targetLang;
@@ -1931,7 +1975,7 @@ export async function translateSynthesisPayload(
     if (!granted) return null;
     try {
       const raw = await withTimeout(
-        env.AI.run(model, payload, { gateway: { id: gatewayId } }),
+        aiBinding.run(model, payload, { gateway: { id: gatewayId } }),
         SYNTHESIS_TRANSLATION_TIMEOUT_MS,
         `synthesis-translation:${model}`,
       );
@@ -1968,98 +2012,202 @@ export async function translateSynthesisPayload(
   }
 
   const workersGatewayOpts = resolveWorkersGatewayOptions(env);
-  const workersTiers = orderWorkersTiers<
-    {
-      model: string;
-      source: TranslationProviderSource;
-      maxOutputTokens: number;
-      payload: Record<string, unknown>;
+  const runWorkersTiersForJson = async (
+    chunkUserPrompt: string,
+    maxOutputTokens: number,
+    sections?: ReadonlySet<SynthesisChunkKind>,
+    chunkLabel?: SynthesisChunkKind,
+    shouldContinueOverride?: () => boolean,
+  ): Promise<{
+    parsed: Record<string, unknown>;
+    synthesis: SensemakingSynthesis;
+    source: TranslationProviderSource;
+  } | null> => {
+    const canContinue = shouldContinueOverride ?? input.shouldContinue;
+    const workersTiers = orderWorkersTiers<
+      {
+        model: string;
+        source: TranslationProviderSource;
+        maxOutputTokens: number;
+        payload: Record<string, unknown>;
+      }
+    >(
+      [
+        {
+          model: INKLING_TRANSLATION_MODEL,
+          source: "ai-inkling",
+          maxOutputTokens,
+          payload: {
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: chunkUserPrompt },
+            ],
+            max_tokens: maxOutputTokens,
+            temperature: 0.1,
+            reasoning_effort: "minimal",
+          },
+        },
+        {
+          model: FALLBACK_TRANSLATION_MODEL,
+          source: "ai-gemma",
+          maxOutputTokens,
+          payload: {
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: chunkUserPrompt },
+            ],
+            max_tokens: maxOutputTokens,
+            temperature: 0.1,
+            chat_template_kwargs: { enable_thinking: false },
+          },
+        },
+      ],
+      backupModel,
+    );
+
+    for (const tier of workersTiers) {
+      if (canContinue && !canContinue()) return null;
+      const granted = await reserveTranslationAttempt(
+        env,
+        tier.model,
+        systemPrompt,
+        chunkUserPrompt,
+        tier.maxOutputTokens,
+        input.conversationId,
+      );
+      if (!granted) return null;
+      try {
+        const raw = await withTimeout(
+          workersGatewayOpts
+            ? aiBinding.run(tier.model, tier.payload, workersGatewayOpts)
+            : aiBinding.run(tier.model, tier.payload),
+          SYNTHESIS_TRANSLATION_TIMEOUT_MS,
+          `synthesis-translation:${tier.model}`,
+        );
+        const rawText = extractGatewayResponseText(raw);
+        const parsed = parseJsonObjectSafe(rawText);
+        let overlayReject: { rejectField: string; rejectDetail: string } | null = null;
+        if (parsed) {
+          const overlay = overlayTranslatedSynthesis(synthesis, parsed, targetLang, tier.source, sections);
+          if (overlay.synthesis) {
+            return { parsed, synthesis: overlay.synthesis, source: tier.source };
+          }
+          overlayReject = {
+            rejectField: overlay.rejectField,
+            rejectDetail: overlay.rejectDetail,
+          };
+        }
+        logEvent("warn", "synthesis_translation.workers_ai_invalid", {
+          model: tier.model,
+          targetLang,
+          conversationId: input.conversationId,
+          ...(chunkLabel ? { chunk: chunkLabel } : {}),
+          reason: parsed ? "overlay_rejected" : "json_parse_failed",
+          ...(overlayReject ?? {}),
+          outputChars: rawText.length,
+        });
+      } catch (err) {
+        logEvent("warn", "synthesis_translation.workers_ai_error", {
+          model: tier.model,
+          targetLang,
+          conversationId: input.conversationId,
+          ...(chunkLabel ? { chunk: chunkLabel } : {}),
+          error: err,
+        });
+      }
     }
-  >(
-    [
-      {
-        model: INKLING_TRANSLATION_MODEL,
-        source: "ai-inkling",
-        maxOutputTokens: 16384,
-        payload: {
-          messages: [
-            { role: "system", content: systemPrompt },
-            { role: "user", content: userPrompt },
-          ],
-          max_tokens: 16384,
-          temperature: 0.1,
-          reasoning_effort: "minimal",
-        },
+
+    return null;
+  };
+
+  const shouldChunkWorkers =
+    utf8ByteLength(userPrompt) > SYNTHESIS_WORKERS_CHUNK_THRESHOLD_BYTES &&
+    (compactInput.groupPortraits.length > 0 || compactInput.tensions.length > 0);
+
+  if (!shouldChunkWorkers) {
+    const single = await runWorkersTiersForJson(userPrompt, 16384);
+    return single ? { synthesis: single.synthesis, source: single.source } : null;
+  }
+
+  interface SynthesisChunkSpec {
+    kind: SynthesisChunkKind;
+    keys: readonly string[];
+    payload: Record<string, unknown>;
+  }
+
+  const chunkSpecs: SynthesisChunkSpec[] = [
+    {
+      kind: "core",
+      keys: ["overview", "themes", "commonGround"],
+      payload: {
+        overview: compactInput.overview,
+        themes: compactInput.themes,
+        commonGround: compactInput.commonGround,
       },
-      {
-        model: FALLBACK_TRANSLATION_MODEL,
-        source: "ai-gemma",
-        maxOutputTokens: 16384,
-        payload: {
-          messages: [
-            { role: "system", content: systemPrompt },
-            { role: "user", content: userPrompt },
-          ],
-          max_tokens: 16384,
-          temperature: 0.1,
-          chat_template_kwargs: { enable_thinking: false },
-        },
-      },
-    ],
-    backupModel,
+    },
+  ];
+  if (compactInput.groupPortraits.length > 0) {
+    chunkSpecs.push({
+      kind: "groupPortraits",
+      keys: ["groupPortraits"],
+      payload: { groupPortraits: compactInput.groupPortraits },
+    });
+  }
+  if (compactInput.tensions.length > 0) {
+    chunkSpecs.push({
+      kind: "tensions",
+      keys: ["tensions"],
+      payload: { tensions: compactInput.tensions },
+    });
+  }
+
+  let aborted = false;
+  const chunkShouldContinue = () => !aborted && (!input.shouldContinue || input.shouldContinue());
+
+  const chunkResults = await Promise.all(
+    chunkSpecs.map(async (spec) => {
+      const res = await runWorkersTiersForJson(
+        JSON.stringify(spec.payload),
+        SYNTHESIS_WORKERS_CHUNK_MAX_TOKENS,
+        new Set<SynthesisChunkKind>([spec.kind]),
+        spec.kind,
+        chunkShouldContinue,
+      );
+      if (!res) {
+        aborted = true;
+      }
+      return { spec, res };
+    }),
   );
 
-  for (const tier of workersTiers) {
-    if (input.shouldContinue && !input.shouldContinue()) return null;
-    const granted = await reserveTranslationAttempt(
-      env,
-      tier.model,
-      systemPrompt,
-      userPrompt,
-      tier.maxOutputTokens,
-      input.conversationId,
-    );
-    if (!granted) return null;
-    try {
-      const raw = await withTimeout(
-        workersGatewayOpts
-          ? env.AI.run(tier.model, tier.payload, workersGatewayOpts)
-          : env.AI.run(tier.model, tier.payload),
-        SYNTHESIS_TRANSLATION_TIMEOUT_MS,
-        `synthesis-translation:${tier.model}`,
-      );
-      const rawText = extractGatewayResponseText(raw);
-      const parsed = parseJsonObjectSafe(rawText);
-      let overlayReject: { rejectField: string; rejectDetail: string } | null = null;
-      if (parsed) {
-        const overlay = overlayTranslatedSynthesis(synthesis, parsed, targetLang, tier.source);
-        if (overlay.synthesis) {
-          return { synthesis: overlay.synthesis, source: tier.source };
-        }
-        overlayReject = {
-          rejectField: overlay.rejectField,
-          rejectDetail: overlay.rejectDetail,
-        };
+  const mergedParsed: Record<string, unknown> = {};
+  const usedSources = new Set<TranslationProviderSource>();
+  for (const { spec, res } of chunkResults) {
+    if (!res) return null;
+    usedSources.add(res.source);
+    for (const key of spec.keys) {
+      if (Object.prototype.hasOwnProperty.call(res.parsed, key)) {
+        mergedParsed[key] = res.parsed[key];
       }
-      logEvent("warn", "synthesis_translation.workers_ai_invalid", {
-        model: tier.model,
-        targetLang,
-        conversationId: input.conversationId,
-        reason: parsed ? "overlay_rejected" : "json_parse_failed",
-        ...(overlayReject ?? {}),
-        outputChars: rawText.length,
-      });
-    } catch (err) {
-      logEvent("warn", "synthesis_translation.workers_ai_error", {
-        model: tier.model,
-        targetLang,
-        conversationId: input.conversationId,
-        error: err,
-      });
     }
   }
 
-  return null;
+  const firstSource = usedSources.values().next().value as TranslationProviderSource | undefined;
+  const resolvedSource: TranslationProviderSource =
+    usedSources.size === 1 && firstSource ? firstSource : "ai-gemma";
+
+  const finalOverlay = overlayTranslatedSynthesis(synthesis, mergedParsed, targetLang, resolvedSource);
+  if (!finalOverlay.synthesis) {
+    logEvent("warn", "synthesis_translation.workers_chunk_merge_invalid", {
+      targetLang,
+      conversationId: input.conversationId,
+      rejectField: finalOverlay.rejectField,
+      rejectDetail: finalOverlay.rejectDetail,
+    });
+    return null;
+  }
+
+  return { synthesis: finalOverlay.synthesis, source: resolvedSource };
 }
 
 const MAX_META_TITLE_LENGTH = 120;
