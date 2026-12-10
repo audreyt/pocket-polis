@@ -567,7 +567,8 @@ export function createOpinionMapController(options) {
         for (const entry of entries) {
           const st = stmtMap.get(entry.sid);
           const pct = `${Math.round(entry.prob * 100)}%`;
-          const item = el("div", { class: "inspector-point-item" }, [
+          const dirCls = entry.cls === "disagree" ? "stance-disagree" : "stance-agree";
+          const item = el("div", { class: `inspector-point-item inspector-stmt-card ${dirCls}` }, [
             el("div", { class: "inspector-stmt-line" }, [
               el("span", { dir: "auto", text: st ? st.text : `#${entry.sid}` }),
             ]),
@@ -680,7 +681,8 @@ export function createOpinionMapController(options) {
                 class: `tag ${r.direction}`,
                 text: t("r.repLine", { p: rawPct, dir: dirText, x: r.repness.toFixed(1) }),
               });
-          const item = el("div", { class: "inspector-point-item" }, [
+          const dirCls = r.direction === "disagree" ? "stance-disagree" : "stance-agree";
+          const item = el("div", { class: `inspector-point-item inspector-stmt-card ${dirCls}` }, [
             el("div", { class: "inspector-stmt-line" }, [
               el("span", { dir: "auto", text: st ? st.text : `#${r.sid}` }),
             ]),

@@ -978,6 +978,35 @@ label {
   background: var(--surface-2);
 }
 
+.inspector-point-item.inspector-stmt-card,
+.inspector-point-item.inspector-stmt-card:first-child {
+  border: 1px solid var(--border);
+  border-inline-start: 3px solid var(--border);
+  border-radius: 10px;
+  padding: 0.65rem 0.85rem;
+  background: var(--surface-2);
+}
+
+.inspector-point-item.inspector-stmt-card.stance-agree {
+  background: color-mix(in srgb, var(--agree) 6%, var(--surface));
+  border-color: color-mix(in srgb, var(--agree) 22%, var(--border));
+  border-inline-start-color: var(--agree);
+}
+
+.inspector-point-item.inspector-stmt-card.stance-disagree {
+  background: color-mix(in srgb, var(--disagree) 7%, var(--surface));
+  border-color: color-mix(in srgb, var(--disagree) 24%, var(--border));
+  border-inline-start-color: var(--disagree);
+}
+
+.inspector-point-item.inspector-stmt-card.stance-agree.is-clickable:hover {
+  background: color-mix(in srgb, var(--agree) 11%, var(--surface));
+}
+
+.inspector-point-item.inspector-stmt-card.stance-disagree.is-clickable:hover {
+  background: color-mix(in srgb, var(--disagree) 12%, var(--surface));
+}
+
 .tally-chip {
   display: inline-flex;
   align-items: center;
@@ -2467,6 +2496,19 @@ body.present-mode .inspector-point-item {
   padding-top: 0.28rem;
 }
 
+body.present-mode .inspector-point-item.inspector-stmt-card,
+body.present-mode .inspector-point-item.inspector-stmt-card:first-child {
+  padding: 0.42rem 0.65rem;
+}
+
+body.present-mode[data-present-theme="dark"] .inspector-point-item.inspector-stmt-card.stance-agree {
+  background: color-mix(in srgb, var(--agree) 12%, var(--surface));
+}
+
+body.present-mode[data-present-theme="dark"] .inspector-point-item.inspector-stmt-card.stance-disagree {
+  background: color-mix(in srgb, var(--disagree) 14%, var(--surface));
+}
+
 body.present-mode .mode-group .inspector-point-item:nth-child(n+4) {
   display: none;
 }
@@ -2773,6 +2815,11 @@ body.present-mode #bridging-container > .statement-row:nth-child(n+7) {
 
   body.present-mode .inspector-point-item {
     padding-top: 0.18rem;
+  }
+
+  body.present-mode .inspector-point-item.inspector-stmt-card,
+  body.present-mode .inspector-point-item.inspector-stmt-card:first-child {
+    padding: 0.3rem 0.52rem;
   }
 
   body.present-mode .cg-point-header {
