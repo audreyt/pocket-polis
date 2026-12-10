@@ -1480,6 +1480,21 @@ async function handleConversationApi(
     if (!res.ok) return jsonError(res.error, res.status);
     if (typeof res.result.generatedAt === "number") {
       recordSynthesisRev(conversationId, res.result.generatedAt);
+      if (res.result.translated && !res.result.cached) {
+        const cache = typeof caches !== "undefined" && caches.default ? caches.default : null;
+        if (cache) {
+          const encoded = encodeURIComponent(requestedLang);
+          const base = `${url.origin}/api/conversations/${conversationId}/synthesis/translate`;
+          await Promise.all([
+            cache
+              .delete(new Request(`${base}?lang=${encoded}&rev=${res.result.generatedAt}`, { method: "GET" }))
+              .catch(() => false),
+            cache
+              .delete(new Request(`${base}?lang=${encoded}`, { method: "GET" }))
+              .catch(() => false),
+          ]);
+        }
+      }
     }
     const hasValidRev = /^\d+$/.test(url.searchParams.get("rev") ?? "");
     // M-09: Rev-pinned synthesis translations stay cacheable for 300s (60s on fallback);

@@ -28,6 +28,7 @@ import {
   type CanonicalLocale,
 } from "./cache";
 import {
+  hasSynthesisTranslationQualityLeak,
   normalizeAiModerationMode,
   translateConversationMeta,
   translateSingleLocale,
@@ -438,6 +439,7 @@ export function orderedSynthesisPrewarmLocales(sourceLang: "zh" | "en"): Canonic
 function isTranslatedSynthesisComplete(
   cached: SensemakingSynthesis,
   expected: SensemakingSynthesis,
+  targetLang?: CanonicalLocale,
 ): boolean {
   if (!cached || !cached.overview || typeof cached.overview.summary !== "string" || !cached.overview.summary.trim()) {
     return false;
@@ -457,6 +459,9 @@ function isTranslatedSynthesisComplete(
   }
   const cachedTensions = Array.isArray(cached.tensions) ? cached.tensions : [];
   if (cachedTensions.length < expected.tensions.length) return false;
+  if (targetLang && hasSynthesisTranslationQualityLeak(cached, expected, targetLang)) {
+    return false;
+  }
   return true;
 }
 
@@ -3435,7 +3440,7 @@ export class Conversation extends DurableObject<Env> {
       try {
         const parsed = JSON.parse(cachedRow.payload_json) as SensemakingSynthesis;
         const safeCached = math ? dropUnreportableGroups(parsed, math.result) : parsed;
-        if (isTranslatedSynthesisComplete(safeCached, publicSynthesis)) {
+        if (isTranslatedSynthesisComplete(safeCached, publicSynthesis, lang)) {
           return {
             ok: true,
             result: {

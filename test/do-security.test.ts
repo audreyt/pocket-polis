@@ -1789,6 +1789,207 @@ describe("C-F5 & C-F6: Post-await revalidation on translations and pre-claim/pre
     expect(aiRun).toHaveBeenCalledTimes(1);
   });
 
+  it("translateSynthesis invalidates cached SQLite rows with untranslated Latin leaks while keeping clean cached locales untouched", async () => {
+    const aiRun = vi.fn().mockResolvedValue({
+      output_text: JSON.stringify({
+        overview: { summary: "完整繁中綜整。", participantContext: "99 位參與者分為 3 群。" },
+        themes: [{ id: "t1", title: "代表制度", description: "討論各國與個人代表權。" }],
+        commonGround: { summary: "共同基礎。", keyPoints: [{ idx: 0, title: "面向公部門", description: "建議應送交政府機構。" }] },
+        groupPortraits: [
+          { groupId: 0, title: "第 A 群", summary: "A 群摘要", keyStances: [{ sid: 1, summary: "支持意見一" }] },
+          { groupId: 1, title: "第 B 群", summary: "B 群摘要", keyStances: [{ sid: 2, summary: "支持意見二" }] },
+        ],
+        tensions: [
+          {
+            idx: 0,
+            topic: "保障國家席位與個人平等",
+            groupAPerspective: "A 群支持每國一席。",
+            groupBPerspective: "至於保障國家席位，意見較為分歧：48%同意。",
+            tensions: "主權席次與個人機會均等的張力。",
+            bridgingQuestion: "如何兼顧國家代表性與個人公平？",
+          },
+        ],
+      }),
+    });
+
+    const h = createDoHarness({
+      AI: { run: aiRun },
+      NEURON_COORDINATOR: { getByName: () => ({ reserve: vi.fn().mockResolvedValue(true) }) },
+    });
+    const now = Date.UTC(2026, 11, 10, 3, 45, 0);
+    const { id, conv, sql } = await h.initPoll("synleak001", { title: "AI Governance" }, ["S1", "S2", "S3"], now);
+
+    const readyEn: SensemakingSynthesis = {
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      generationMode: "ai",
+      model: "meta/muse-ember-1.1",
+      generatedAt: now,
+      mathRevision: now,
+      isStale: false,
+      provenance: { generatedAt: now, mathRevision: now, participantCount: 99, clusteredCount: 99, statementCount: 3, voteCount: 297, groupCount: 2 },
+      lang: "en",
+      overview: { summary: "Complete EN synthesis.", participantContext: "99 participants in 2 groups.", citedStatementIds: [1] },
+      themes: [{ id: "t1", title: "Representation", description: "Model of seats.", primaryStatementIds: [1], secondaryStatementIds: [], statementIds: [1] }],
+      commonGround: { summary: "Shared baseline.", keyPoints: [{ title: "Target public bodies", description: "Address governments.", direction: "agree", citedStatementIds: [3] }] },
+      groupPortraits: [
+        { groupId: 0, groupLabel: "A", size: 55, title: "Group A", summary: "A view", keyStances: [{ sid: 1, stance: "agree", summary: "Supports #1" }], citedStatementIds: [1] },
+        { groupId: 1, groupLabel: "B", size: 44, title: "Group B", summary: "B view", keyStances: [{ sid: 2, stance: "agree", summary: "Supports #2" }], citedStatementIds: [2] },
+      ],
+      tensions: [
+        {
+          topic: "Country guarantees",
+          groupAId: 0,
+          groupALabel: "A",
+          groupBId: 1,
+          groupBLabel: "B",
+          groupAPerspective: "Group A backs country seats.",
+          groupBPerspective: "Views are more mixed on guaranteed country seats: 48% agree.",
+          tensions: "Sovereign presence vs individual parity.",
+          bridgingQuestion: "How can both values be balanced?",
+          citedStatementIds: [1, 2],
+        },
+      ],
+    };
+    (conv as any).setMeta("synthesis_data", JSON.stringify(readyEn));
+
+    vi.spyOn(conv, "getResults").mockResolvedValue({
+      result: {
+        conversationId: id,
+        computedAt: now,
+        nParticipantsTotal: 99,
+        nParticipantsClustered: 99,
+        nVotes: 297,
+        nStatements: 3,
+        inclusionThreshold: 2,
+        k: 2,
+        silhouette: 0.45,
+        points: [],
+        groups: [
+          {
+            id: 0,
+            label: "A",
+            size: 55,
+            center: [1, 0],
+            representative: [{ sid: 1, direction: "agree", prob: 0.85, probTest: 1, repness: 2, repnessTest: 1, metric: 2, nSuccess: 17, nSeen: 20 }],
+            statementStats: [
+              { sid: 1, agrees: 17, disagrees: 3, passes: 0, seen: 20 },
+              { sid: 2, agrees: 4, disagrees: 16, passes: 0, seen: 20 },
+              { sid: 3, agrees: 19, disagrees: 1, passes: 0, seen: 20 },
+            ],
+          },
+          {
+            id: 1,
+            label: "B",
+            size: 44,
+            center: [-1, 0],
+            representative: [{ sid: 2, direction: "agree", prob: 0.8, probTest: 1, repness: 2, repnessTest: 1, metric: 2, nSuccess: 16, nSeen: 20 }],
+            statementStats: [
+              { sid: 1, agrees: 4, disagrees: 16, passes: 0, seen: 20 },
+              { sid: 2, agrees: 16, disagrees: 4, passes: 0, seen: 20 },
+              { sid: 3, agrees: 18, disagrees: 2, passes: 0, seen: 20 },
+            ],
+          },
+        ],
+        consensus: { agree: [{ sid: 3, prob: 0.9, pVal: 0.01 }], disagree: [] },
+        statementStats: [
+          { sid: 1, agrees: 21, disagrees: 19, passes: 0, seen: 40 },
+          { sid: 2, agrees: 20, disagrees: 20, passes: 0, seen: 40 },
+          { sid: 3, agrees: 37, disagrees: 3, passes: 0, seen: 40 },
+        ],
+      },
+      you: null,
+    });
+
+    // Seed poisoned zh-TW cached row containing "意見較為mixed：48%同意" AND a clean cached ko row
+    const poisonedZhTw: SensemakingSynthesis = {
+      ...readyEn,
+      overview: { ...readyEn.overview, summary: "完整繁中綜整。", participantContext: "99 位參與者分為 2 群。" },
+      themes: [{ ...readyEn.themes[0]!, title: "代表制度", description: "討論各國與個人代表權。" }],
+      commonGround: { summary: "共同基礎。", keyPoints: [{ ...readyEn.commonGround.keyPoints[0]!, title: "面向公部門", description: "建議應送交政府機構。" }] },
+      groupPortraits: [
+        { ...readyEn.groupPortraits[0]!, title: "第 A 群", summary: "A 群摘要", keyStances: [{ sid: 1, stance: "agree", summary: "支持意見一" }] },
+        { ...readyEn.groupPortraits[1]!, title: "第 B 群", summary: "B 群摘要", keyStances: [{ sid: 2, stance: "agree", summary: "支持意見二" }] },
+      ],
+      tensions: [
+        {
+          ...readyEn.tensions[0]!,
+          topic: "保障國家席位與個人平等",
+          groupAPerspective: "A 群支持每國一席。",
+          groupBPerspective: "至於保障國家席位，意見較為mixed：48%同意。",
+          tensions: "主權席次與個人機會均等的張力。",
+          bridgingQuestion: "如何兼顧國家代表性與個人公平？",
+        },
+      ],
+      translated: true,
+      translatedLang: "zh-TW",
+      translationSource: "ai-ember",
+    };
+    const cleanKo: SensemakingSynthesis = {
+      ...readyEn,
+      overview: { ...readyEn.overview, summary: "완전한 한국어 종합.", participantContext: "99명, 2개 집단." },
+      themes: [{ ...readyEn.themes[0]!, title: "대표성", description: "의석 배분 모델." }],
+      commonGround: { summary: "공통 기반.", keyPoints: [{ ...readyEn.commonGround.keyPoints[0]!, title: "공공기관 대상", description: "정부에 권고안을 전달해야 합니다." }] },
+      groupPortraits: [
+        { ...readyEn.groupPortraits[0]!, title: "집단 A", summary: "집단 A 요약", keyStances: [{ sid: 1, stance: "agree", summary: "의견 1 지지" }] },
+        { ...readyEn.groupPortraits[1]!, title: "집단 B", summary: "집단 B 요약", keyStances: [{ sid: 2, stance: "agree", summary: "의견 2 지지" }] },
+      ],
+      tensions: [
+        {
+          ...readyEn.tensions[0]!,
+          topic: "국가 의석 보장 대 개인 평등",
+          groupAPerspective: "집단 A는 국가 의석 보장을 지지합니다.",
+          groupBPerspective: "집단 B는 개인 균등 기회를 우선합니다.",
+          tensions: "주권 대표성과 개인 비례성 간의 긴장.",
+          bridgingQuestion: "두 가치를 어떻게 조화시킬 수 있을까요?",
+        },
+      ],
+      translated: true,
+      translatedLang: "ko",
+      translationSource: "ai-ember",
+    };
+    sql.exec(
+      `INSERT INTO synthesis_translations (generated_at, lang, payload_json, source, updated_at) VALUES (?, 'zh-TW', ?, 'ai-ember', ?)`,
+      now,
+      JSON.stringify(poisonedZhTw),
+      now,
+    );
+    sql.exec(
+      `INSERT INTO synthesis_translations (generated_at, lang, payload_json, source, updated_at) VALUES (?, 'ko', ?, 'ai-ember', ?)`,
+      now,
+      JSON.stringify(cleanKo),
+      now,
+    );
+
+    // 1. Clean ko row serves straight from cache with 0 AI calls
+    const koRes = await conv.translateSynthesis("ko", now + 10);
+    expect(koRes.ok).toBe(true);
+    if (koRes.ok) {
+      expect(koRes.result.cached).toBe(true);
+      expect(koRes.result.overview.summary).toBe("완전한 한국어 종합.");
+    }
+    expect(aiRun).not.toHaveBeenCalled();
+
+    // 2. Poisoned zh-TW row is rejected on read, re-translated cleanly, and overwrites SQLite
+    const zhRes = await conv.translateSynthesis("zh-TW", now + 20);
+    expect(zhRes.ok).toBe(true);
+    if (zhRes.ok) {
+      expect(zhRes.result.cached).toBe(false);
+      expect(zhRes.result.tensions[0]!.groupBPerspective).toBe("至於保障國家席位，意見較為分歧：48%同意。");
+    }
+    expect(aiRun).toHaveBeenCalledTimes(1);
+
+    // 3. Subsequent read serves the healed SQLite row from cache without calling AI again
+    const zhCachedRes = await conv.translateSynthesis("zh-TW", now + 30);
+    expect(zhCachedRes.ok).toBe(true);
+    if (zhCachedRes.ok) {
+      expect(zhCachedRes.result.cached).toBe(true);
+      expect(zhCachedRes.result.tensions[0]!.groupBPerspective).toBe("至於保障國家席位，意見較為分歧：48%同意。");
+    }
+    expect(aiRun).toHaveBeenCalledTimes(1);
+  });
+
   it("approving or adding statements during cooldown preserves AI synthesis and translations (isStale: true), while rejecting clears them immediately", async () => {
     const h = createDoHarness({ SYNTHESIS_COOLDOWN_MS: "120000" });
     const now = Date.UTC(2026, 11, 9, 16, 42, 0);

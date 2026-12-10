@@ -1214,14 +1214,21 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     const failSet = new Set<string>();
     const aiRun = vi.fn(async (model: string, inputs: any) => {
       if (failSet.has(model)) throw new Error(`${model} failed`);
-      const prefix =
+      const modelTag =
         model === DEFAULT_TRANSLATION_MODEL
-          ? "[ember]"
+          ? "Ember"
           : model === HYDROGEN_TRANSLATION_MODEL
-            ? "[hydrogen]"
+            ? "Hydrogen"
             : model === INKLING_TRANSLATION_MODEL
-              ? "[inkling]"
-              : "[gemma]";
+              ? "Inkling"
+              : "Gemma";
+      const systemText =
+        model === DEFAULT_TRANSLATION_MODEL
+          ? inputs.input[0].content
+          : model === HYDROGEN_TRANSLATION_MODEL
+            ? inputs.systemInstruction.parts[0].text
+            : inputs.messages[0].content;
+      const isJa = typeof systemText === "string" && systemText.includes("(ja)");
       const rawUser =
         model === DEFAULT_TRANSLATION_MODEL
           ? inputs.input[1].content
@@ -1229,40 +1236,44 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
             ? inputs.contents[0].parts[0].text
             : inputs.messages[1].content;
       const src = JSON.parse(rawUser);
+      const wrap = (label: string) =>
+        isJa ? `【${modelTag}】日本語訳：${label}。` : `【${modelTag}】繁中譯文：${label}。`;
       const translated = {
         overview: {
-          summary: `${prefix} ${src.overview.summary}`,
-          participantContext: `${prefix} ${src.overview.participantContext}`,
+          summary: isJa
+            ? `【${modelTag}】参加者は安全対策で合意しました。`
+            : `【${modelTag}】參與者已對安全護欄達成共識。`,
+          participantContext: wrap("整體分群與參與背景"),
         },
-        themes: src.themes.map((th: any) => ({
+        themes: src.themes.map((th: any, idx: number) => ({
           id: th.id,
-          title: `${prefix} ${th.title}`,
-          description: `${prefix} ${th.description}`,
+          title: wrap(`主題標題${idx + 1}`),
+          description: wrap(`主題說明${idx + 1}`),
         })),
         commonGround: {
-          summary: `${prefix} ${src.commonGround.summary}`,
-          keyPoints: src.commonGround.keyPoints.map((kp: any) => ({
+          summary: wrap("跨群共同基礎摘要"),
+          keyPoints: src.commonGround.keyPoints.map((kp: any, idx: number) => ({
             idx: kp.idx,
-            title: `${prefix} ${kp.title}`,
-            description: `${prefix} ${kp.description}`,
+            title: wrap(`共識要點${idx + 1}`),
+            description: wrap(`共識細節${idx + 1}`),
           })),
         },
-        groupPortraits: src.groupPortraits.map((gp: any) => ({
+        groupPortraits: src.groupPortraits.map((gp: any, idx: number) => ({
           groupId: gp.groupId,
-          title: `${prefix} ${gp.title}`,
-          summary: `${prefix} ${gp.summary}`,
+          title: wrap(`群體畫像${idx + 1}`),
+          summary: wrap(`群體摘要${idx + 1}`),
           keyStances: gp.keyStances.map((ks: any) => ({
             sid: ks.sid,
-            summary: `${prefix} ${ks.summary}`,
+            summary: wrap(`代表立場${ks.sid}`),
           })),
         })),
-        tensions: src.tensions.map((tn: any) => ({
+        tensions: src.tensions.map((tn: any, idx: number) => ({
           idx: tn.idx,
-          topic: `${prefix} ${tn.topic}`,
-          groupAPerspective: `${prefix} ${tn.groupAPerspective}`,
-          groupBPerspective: `${prefix} ${tn.groupBPerspective}`,
-          tensions: `${prefix} ${tn.tensions}`,
-          bridgingQuestion: `${prefix} ${tn.bridgingQuestion}`,
+          topic: wrap(`張力焦點${idx + 1}`),
+          groupAPerspective: wrap(`前群觀點${idx + 1}`),
+          groupBPerspective: wrap(`後群觀點${idx + 1}`),
+          tensions: wrap(`分歧原因${idx + 1}`),
+          bridgingQuestion: wrap(`推進對話提問${idx + 1}`),
         })),
       };
       if (model === DEFAULT_TRANSLATION_MODEL) {
@@ -1450,7 +1461,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     expect(zh1Body.translationSource).toBe("ai-ember");
     expect(zh1Body.model).toBe(DEFAULT_TRANSLATION_MODEL);
     expect(zh1Body.cached).toBe(false);
-    expect(zh1Body.overview.summary).toBe("[ember] Participants converged on safeguards.");
+    expect(zh1Body.overview.summary).toBe("【Ember】參與者已對安全護欄達成共識。");
     expect(zh1Body.overview.citedStatementIds).toEqual([1, 2]);
     expect(zh1Body.themes[0].statementIds).toEqual([1, 2]);
     expect(zh1Body.groupPortraits[0].groupLabel).toBe("A");
@@ -1481,7 +1492,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     ).json()) as any;
     expect(ja.translated).toBe(true);
     expect(ja.translationSource).toBe("ai-inkling");
-    expect(ja.overview.summary).toBe("[inkling] Participants converged on safeguards.");
+    expect(ja.overview.summary).toBe("【Inkling】参加者は安全対策で合意しました。");
 
     // 5. Force synthesis refresh clears synthesis_translations cache
     const refRes = await worker.fetch(
@@ -2247,5 +2258,311 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     expect(ok?.title).toBe("[Simulation] Special Defense Procurement Budget Referendum");
     expect(ok?.description).toBe(longEnDesc);
     expect(ok?.description.length).toBeGreaterThan(400);
+  });
+
+  it("rejects non-Latin untranslated Latin prose leaks and chat role tokens, falling back cleanly on synthesis translation", async () => {
+    // 1. Unit checks on all real observed Muse Ember leaks across non-Latin locales
+    expect(
+      isValidAiTranslation(
+        "B組優先考量個人機會均等：78%同意，4%不同意。至於保障國家席位，意見較為mixed：48%同意，22%不同意。",
+        "Group B prioritizes equal individual chances: 78% agree and 4% disagree, while views are more mixed on guaranteed country seats.",
+        { targetLang: "zh-TW", strictNonLatinScript: true },
+      ),
+    ).toBe(false);
+    expect(
+      isValidAiTranslation(
+        "参与者普遍同意，议会应将建议directed给各国政府和国际机构，而不是仅以AI公司为对象。",
+        "Participants broadly agreed that the Assembly should direct its recommendations to governments and international institutions.",
+        { targetLang: "zh-CN", strictNonLatinScript: true },
+      ),
+    ).toBe(false);
+    // Role token "assistant" is rejected universally AND under strict non-Latin mode
+    const jaSource =
+      "Participants broadly agreed that the Assembly should direct its recommendations to governments and international institutions.";
+    const jaLeaked = "参加者は、政府や国際機関に向けるべきだという点で広く合意しましたassistant。";
+    expect(isValidAiTranslation(jaLeaked, jaSource)).toBe(false);
+    expect(isValidAiTranslation(jaLeaked, jaSource, { targetLang: "ja", strictNonLatinScript: true })).toBe(false);
+    expect(isValidAiTranslation("參與者已達成共識<|assistant|>。", jaSource)).toBe(false);
+
+    // Spliced Latin inside Persian/Russian words
+    expect(
+      isValidAiTranslation(
+        "مجمع باید توصیه‌های خود را به دولت‌ها و نهادهای بین‌المللیdirect کند و مخاطب خود راlabel محدود به شرکت‌های AI نکند.",
+        "The Assembly should direct its recommendations to governments and international institutions, not limiting its audience to AI companies.",
+        { targetLang: "fa", strictNonLatinScript: true },
+      ),
+    ).toBe(false);
+    expect(
+      isValidAiTranslation(
+        "Какие safeguards при отборе могли бы сохранить географическую широту?",
+        "What selection safeguards could preserve geographic breadth?",
+        { targetLang: "ru", strictNonLatinScript: true },
+      ),
+    ).toBe(false);
+    expect(
+      isValidAiTranslation(
+        "Фиiscalная нагрузка специального бюджета и вытеснение социальных расходов",
+        "Fiscal burden of the special budget and crowding out social spending",
+        { targetLang: "ru", strictNonLatinScript: true },
+      ),
+    ).toBe(false);
+
+    // 2. Clean acronyms, uppercase/brand names, URLs from source, cluster labels, digits+units,
+    //    lowercase "polis" when present in source, and legitimate Latin-script "assistant" when in source all pass
+    expect(
+      isValidAiTranslation(
+        "A組與NGOs及AI監管機構應公開CO2指標與100ms延遲數據，詳見 https://polis.tw 。",
+        "Group A, NGOs, and AI regulators should publish CO2 metrics and 100ms latency data; see https://polis.tw.",
+        { targetLang: "zh-TW", strictNonLatinScript: true },
+      ),
+    ).toBe(true);
+    expect(
+      isValidAiTranslation(
+        "像 polis 這樣的數位平台與 Polis 工具可以幫助A組溝通。",
+        "Digital platforms like polis and this Polis tool can help Group A communicate.",
+        { targetLang: "zh-TW", strictNonLatinScript: true },
+      ),
+    ).toBe(true);
+    expect(
+      isValidAiTranslation(
+        "Фильмы Polisسی и платформа Polis работают корректно.",
+        "Polis features and Polis platform work cleanly.",
+        { targetLang: "ru", strictNonLatinScript: true },
+      ),
+    ).toBe(true);
+    expect(
+      isValidAiTranslation(
+        "L'assistant IA doit rester sous contrôle citoyen.",
+        "The AI assistant must remain under citizen oversight.",
+        { targetLang: "fr", strictNonLatinScript: true },
+      ),
+    ).toBe(true);
+
+    // 3. End-to-end translateSynthesisPayload:
+    //    (a) zh-TW with "意見較為mixed" -> rejected as untranslated_latin_leak -> falls back cleanly to Hydrogen
+    //    (b) ja with "合意しましたassistant。" -> rejected as role_token_artifact -> falls back cleanly to Hydrogen
+    const h = createHarness();
+    const synthBase: any = {
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      generationMode: "ai",
+      model: DEFAULT_TRANSLATION_MODEL,
+      generatedAt: 5000,
+      mathRevision: 4999,
+      provenance: {
+        generatedAt: 5000,
+        mathRevision: 4999,
+        participantCount: 123,
+        clusteredCount: 102,
+        statementCount: 40,
+        voteCount: 2669,
+        groupCount: 3,
+      },
+      lang: "en",
+      overview: {
+        summary: "Assembly participants converged on public accountability.",
+        participantContext: "102 clustered participants across 3 groups.",
+        citedStatementIds: [4],
+      },
+      themes: [],
+      commonGround: {
+        summary: "Broad agreement on addressing governments.",
+        keyPoints: [
+          {
+            title: "Address Governments and International Institutions",
+            description:
+              "Participants broadly agreed that the Assembly should direct its recommendations to governments and international institutions. This was the clearest shared mandate, with 100% overall agreement and 0% disagreement.",
+            direction: "agree",
+            citedStatementIds: [4],
+          },
+        ],
+      },
+      groupPortraits: [],
+      tensions: [
+        {
+          groupAId: 0,
+          groupALabel: "A",
+          groupBId: 1,
+          groupBLabel: "B",
+          topic: "Country Guarantees Versus Individual Equality",
+          groupAPerspective: "Group A supports guaranteed seats.",
+          groupBPerspective:
+            "Group B prioritizes equal chances while views are more mixed on guaranteed country seats: 48% agree.",
+          tensions: "National presence versus individual odds.",
+          bridgingQuestion: "Could a hybrid selection model preserve geographic breadth?",
+          citedStatementIds: [12, 13],
+        },
+      ],
+    };
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const aiZhFallback = vi.fn(async (model: string) => {
+        if (model === DEFAULT_TRANSLATION_MODEL) {
+          return {
+            output_text: JSON.stringify({
+              overview: { summary: "參與者對公共課責達成共識。", participantContext: "102 位分為 3 群。" },
+              themes: [],
+              commonGround: {
+                summary: "面向政府之共識。",
+                keyPoints: [{ idx: 0, title: "向政府提出建議", description: "參與者一致認為應向各國政府與國際機構提出建議，獲得100%同意與0%不同意。" }],
+              },
+              groupPortraits: [],
+              tensions: [
+                {
+                  idx: 0,
+                  topic: "保障國家席位與個人平等",
+                  groupAPerspective: "A組支持保障席位。",
+                  groupBPerspective: "B組優先考量個人機會均等；至於保障國家席位，意見較為mixed：48%同意。",
+                  tensions: "國家代表與個人機率間的張力。",
+                  bridgingQuestion: "混合模式是否能兼顧地理廣泛性？",
+                },
+              ],
+            }),
+          };
+        }
+        if (model === HYDROGEN_TRANSLATION_MODEL) {
+          return {
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        overview: { summary: "參與者對公共課責達成共識。", participantContext: "102 位分為 3 群。" },
+                        themes: [],
+                        commonGround: {
+                          summary: "面向政府之共識。",
+                          keyPoints: [{ idx: 0, title: "向政府提出建議", description: "參與者普遍同意應向政府與國際機構提出建議，此點獲100%同意、0%不同意。" }],
+                        },
+                        groupPortraits: [],
+                        tensions: [
+                          {
+                            idx: 0,
+                            topic: "保障國家席位與個人平等",
+                            groupAPerspective: "A組支持保障席位。",
+                            groupBPerspective: "B組優先考量個人機會均等；至於保障國家席位，意見較為分歧：48%同意。",
+                            tensions: "國家代表與個人機率間的張力。",
+                            bridgingQuestion: "混合模式是否能兼顧地理廣泛性？",
+                          },
+                        ],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          };
+        }
+        throw new Error(`Unexpected model ${model}`);
+      });
+
+      const zhRes = await translateSynthesisPayload(
+        { ...h.env, AI: { run: aiZhFallback } },
+        { synthesis: synthBase, targetLang: "zh-TW", conversationId: "mmjan4nhog" },
+      );
+      expect(zhRes?.source).toBe("ai-hydrogen");
+      expect(zhRes?.synthesis.tensions[0]!.groupBPerspective).toContain("意見較為分歧");
+
+      const aiJaFallback = vi.fn(async (model: string) => {
+        if (model === DEFAULT_TRANSLATION_MODEL) {
+          return {
+            output_text: JSON.stringify({
+              overview: { summary: "参加者は説明責任で合意しました。", participantContext: "3グループの102名。" },
+              themes: [],
+              commonGround: {
+                summary: "政府向けの提言に関する合意。",
+                keyPoints: [{ idx: 0, title: "政府と国際機関への提言", description: jaLeaked }],
+              },
+              groupPortraits: [],
+              tensions: [
+                {
+                  idx: 0,
+                  topic: "国の議席保証と個人の平等",
+                  groupAPerspective: "グループAは国の議席保証を支持。",
+                  groupBPerspective: "グループBは個人の平等な機会を優先。",
+                  tensions: "国の存在と個人の確率の緊張関係。",
+                  bridgingQuestion: "ハイブリッド方式で地理的な幅を保てますか。",
+                },
+              ],
+            }),
+          };
+        }
+        if (model === HYDROGEN_TRANSLATION_MODEL) {
+          return {
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        overview: { summary: "参加者は説明責任で合意しました。", participantContext: "3グループの102名。" },
+                        themes: [],
+                        commonGround: {
+                          summary: "政府向けの提言に関する合意。",
+                          keyPoints: [
+                            {
+                              idx: 0,
+                              title: "政府と国際機関への提言",
+                              description: "参加者は政府や国際機関へ勧告すべきだと広く合意しました。これは100%賛成、0%反対の明確な共通基盤です。",
+                            },
+                          ],
+                        },
+                        groupPortraits: [],
+                        tensions: [
+                          {
+                            idx: 0,
+                            topic: "国の議席保証と個人の平等",
+                            groupAPerspective: "グループAは国の議席保証を支持。",
+                            groupBPerspective: "グループBは個人の平等な機会を優先。",
+                            tensions: "国の存在と個人の確率の緊張関係。",
+                            bridgingQuestion: "ハイブリッド方式で地理的な幅を保てますか。",
+                          },
+                        ],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          };
+        }
+        throw new Error(`Unexpected model ${model}`);
+      });
+
+      const jaRes = await translateSynthesisPayload(
+        { ...h.env, AI: { run: aiJaFallback } },
+        { synthesis: synthBase, targetLang: "ja", conversationId: "mmjan4nhog" },
+      );
+      expect(jaRes?.source).toBe("ai-hydrogen");
+      expect(jaRes?.synthesis.commonGround.keyPoints[0]!.description).not.toContain("assistant");
+      expect(jaRes?.synthesis.commonGround.keyPoints[0]!.description).toContain("100%賛成");
+
+      const invalidLogs = warnSpy.mock.calls
+        .map((args) => {
+          try {
+            return JSON.parse(String(args[0]));
+          } catch {
+            return null;
+          }
+        })
+        .filter((entry) => entry?.event === "synthesis_translation.gateway_invalid");
+      expect(invalidLogs).toHaveLength(2);
+      expect(invalidLogs[0]).toMatchObject({
+        targetLang: "zh-TW",
+        reason: "overlay_rejected",
+        rejectField: "tensions[0].groupBPerspective",
+        rejectDetail: "untranslated_latin_leak",
+      });
+      expect(invalidLogs[1]).toMatchObject({
+        targetLang: "ja",
+        reason: "overlay_rejected",
+        rejectField: "commonGround.keyPoints[0].description",
+        rejectDetail: "role_token_artifact",
+      });
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });
