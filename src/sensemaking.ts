@@ -1249,7 +1249,7 @@ Language: ${lang === "en" ? "English" : "Traditional Chinese (Taiwan, zh-TW) —
 CRITICAL GROUNDING AND CITATION RULES:
 1. "overview.citedStatementIds" must be a non-empty array (1-5 citations) of valid statement IDs from the deliberation.
 2. For "commonGround.keyPoints", EVERY cited ID MUST be from the ELIGIBLE_CONSENSUS_STATEMENTS list. Set "direction" to "agree" or "disagree". Max 5 points, max 4 citations per point. If any citation is ineligible, the item will be discarded.
-3. For "tensions", name the EXACT two comparing groups via "groupAId" and "groupBId" (must be valid distinct numeric IDs from the groups list). EVERY cited ID MUST be from the ELIGIBLE_TENSION_STATEMENTS list. Max 6 tensions, max 4 citations per tension.
+3. For "tensions", name the EXACT two comparing groups via "groupAId" and "groupBId" (must be valid distinct numeric IDs from the groups list). Keys "groupAPerspective" and "groupBPerspective" are structural JSON slot names for the FIRST ("groupAId") and SECOND ("groupBId") groups — NEVER label Group C/D/E as "Group A" or "Group B" (either refer to each group by its exact letter from GROUP PERSPECTIVES DATA or omit the group prefix since the UI displays it). EVERY cited ID MUST be from the ELIGIBLE_TENSION_STATEMENTS list. Max 6 tensions, max 4 citations per tension.
 4. For "groupPortraits", include one entry for EVERY reportable group with 1 to 4 unique "keyStances". EVERY "sid" in a group's "keyStances" MUST come ONLY from that group's own ALLOWED keyStances SIDs listed in GROUP PERSPECTIVES DATA (never cite SIDs from ELIGIBLE_TENSION_STATEMENTS, ELIGIBLE_CONSENSUS_STATEMENTS, or another group's list — even ONE disallowed or duplicate sid causes that entire group's title and summary to be discarded).
 5. Do NOT invent numbers, percentages, or non-existent statement IDs.
 6. Double-check every cited sid against its allowed list before outputting JSON.
@@ -1286,8 +1286,8 @@ JSON Schema:
       "groupAId": 0,
       "groupBId": 1,
       "topic": "Core Topic in Dispute",
-      "groupAPerspective": "How Group A views this (1-2 concise sentences)",
-      "groupBPerspective": "How Group B views this (1-2 concise sentences)",
+      "groupAPerspective": "How the group identified by groupAId views this (1-2 concise sentences; use its real letter or omit the group prefix)",
+      "groupBPerspective": "How the group identified by groupBId views this (1-2 concise sentences; use its real letter or omit the group prefix)",
       "tensions": "Clear explanation of the underlying values in tension",
       "bridgingQuestion": "A constructive, open-ended question to help move dialogue forward",
       "citedStatementIds": [3, 4]
@@ -1702,10 +1702,16 @@ ${groupPortraitsPrompt}`;
         const dedupeCitations = [...new Set(validPairCitations)];
 
         if (topicClean && questionClean && allObservedInPool && dedupeCitations.length > 0) {
-          const groupAPerspective =
-            typeof rec.groupAPerspective === "string" ? sanitizeText(rec.groupAPerspective, 600) : "";
-          const groupBPerspective =
-            typeof rec.groupBPerspective === "string" ? sanitizeText(rec.groupBPerspective, 600) : "";
+          const groupAPerspective = normalizeTensionSlotPerspective(
+            typeof rec.groupAPerspective === "string" ? sanitizeText(rec.groupAPerspective, 600) : "",
+            groupA.label,
+            "A",
+          );
+          const groupBPerspective = normalizeTensionSlotPerspective(
+            typeof rec.groupBPerspective === "string" ? sanitizeText(rec.groupBPerspective, 600) : "",
+            groupB.label,
+            "B",
+          );
           const tensionsText =
             typeof rec.tensions === "string" ? sanitizeText(rec.tensions, 900) : "";
           const tensionGroundedPcts = buildGroundedPercentages(
@@ -2548,6 +2554,44 @@ export function sanitizeText(input: unknown, maxLen = 1000): string {
     }
   }
   return clampUtf16Safe(cleaned, maxLen);
+}
+
+/**
+ * Repair leading Group A / Group B (or 第 A 群 / 第 B 群) slot-name confusion when a
+ * tension perspective belongs to another cluster label (e.g. C/D/E) and does not already
+ * name its own label (or, during translation repair, when the source omitted that slot letter).
+ */
+export function normalizeTensionSlotPerspective(
+  text: string,
+  ownLabel: string | undefined,
+  slotLetter: "A" | "B",
+  sourceText?: string,
+): string {
+  if (!text || typeof ownLabel !== "string") return text;
+  const own = ownLabel.trim().toUpperCase();
+  if (!/^[A-Z]$/.test(own) || own === slotLetter) return text;
+  if (sourceText !== undefined) {
+    const sourceMentionedSlot = new RegExp(
+      `(?:\\bGroup\\s+${slotLetter}\\b|第\\s*${slotLetter}\\s*群)`,
+      "i",
+    );
+    if (sourceMentionedSlot.test(sourceText)) return text;
+  }
+  const ownMentioned = new RegExp(
+    `(?:\\bGroup\\s+${own}\\b|第\\s*${own}\\s*群)`,
+    "i",
+  );
+  if (ownMentioned.test(text)) return text;
+
+  const leadingEn = new RegExp(`^Group(\\s+)${slotLetter}(?=\\b|[:：,，])`, "i");
+  if (leadingEn.test(text)) {
+    return text.replace(leadingEn, `Group$1${own}`);
+  }
+  const leadingZh = new RegExp(`^第(\\s*)${slotLetter}(\\s*)群`, "i");
+  if (leadingZh.test(text)) {
+    return text.replace(leadingZh, `第$1${own}$2群`);
+  }
+  return text;
 }
 
 function sanitizeUntrusted(input: string): string {

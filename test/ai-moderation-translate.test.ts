@@ -3642,4 +3642,126 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     expect(cachedOut.result.groupPortraits[0]?.summary).toBe("這個群體討論人工智慧計畫與軟體安全。");
     expect(cachedOut.result.groupPortraits[0]?.keyStances[0]?.summary).toBe("關切人工智慧發展與演算法透明。");
   });
+
+  it("sends groupALabel/groupBLabel context and repairs hallucinated 第 A 群 / 第 B 群 prefixes on mismatched tension slots without altering genuine cross-group references", async () => {
+    const h = createHarness({ PER_POLL_DAILY_NEURON_CEILING: "100000" });
+    let capturedSys = "";
+    let capturedUserTensions: any[] = [];
+    const aiMock = vi.fn(async (_model: string, payload: any) => {
+      capturedSys = String(payload.input?.[0]?.content ?? payload.messages?.[0]?.content ?? "");
+      const usr = JSON.parse(String(payload.input?.[1]?.content ?? payload.messages?.[1]?.content ?? "{}"));
+      capturedUserTensions = usr.tensions ?? [];
+      return {
+        output_text: JSON.stringify({
+          overview: {
+            summary: "公民大會針對生成式 AI 治理取得監督共識，在暫停步調上仍有分歧。",
+            participantContext: "553 位參與者跨越 5 個群體投票。",
+          },
+          themes: [{ id: "t1", title: "AI 治理", description: "公共問責機制。" }],
+          commonGround: {
+            summary: "跨群皆支持公共監督。",
+            keyPoints: [{ idx: 0, title: "公共監督", description: "建議須提交予政府與國際機構。" }],
+          },
+          groupPortraits: [
+            { groupId: 1, title: "第 B 群主張", summary: "第 B 群主張立即停止。", keyStances: [{ sid: 1, summary: "支持立即停止。" }] },
+            { groupId: 2, title: "第 C 群主張", summary: "第 C 群支持分階段規範。", keyStances: [{ sid: 2, summary: "重視實用與治理。" }] },
+            { groupId: 3, title: "第 D 群主張", summary: "第 D 群主張廣泛納入。", keyStances: [{ sid: 3, summary: "鼓勵平等參與。" }] },
+          ],
+          tensions: [
+            {
+              idx: 0,
+              topic: "是否立即暫停",
+              groupAPerspective: "第 A 群壓倒性地支持停止。",
+              groupBPerspective: "第 B 群反對將停止列為目標。",
+              tensions: "預防與漸進之間的張力。",
+              bridgingQuestion: "哪些風險門檻應觸發暫停？",
+            },
+            {
+              idx: 1,
+              topic: "務實治理與嚴格暫停",
+              groupAPerspective: "第 A 群不同，支持務實規則。",
+              groupBPerspective: "第 B 群偏好嚴格暫停。",
+              tensions: "彈性治理與嚴格禁止的權衡。",
+              bridgingQuestion: "哪些護欄可兼顧安全與彈性？",
+            },
+          ],
+        }),
+      };
+    });
+
+    const res = await translateSynthesisPayload(
+      { AI: { run: aiMock }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR, AI_GATEWAY_ID: "default" },
+      {
+        synthesis: {
+          version: "v1",
+          privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+          status: "ready",
+          generationMode: "ai",
+          model: DEFAULT_TRANSLATION_MODEL,
+          generatedAt: 9950,
+          mathRevision: 9949,
+          provenance: {
+            generatedAt: 9950,
+            mathRevision: 9949,
+            participantCount: 553,
+            clusteredCount: 410,
+            statementCount: 94,
+            voteCount: 21483,
+            groupCount: 5,
+          },
+          lang: "en",
+          overview: { summary: "Assembly converged on oversight.", participantContext: "553 participants.", citedStatementIds: [1] },
+          themes: [{ id: "t1", title: "Governance", description: "Public accountability.", primaryStatementIds: [1], secondaryStatementIds: [], statementIds: [1] }],
+          commonGround: {
+            summary: "Support for oversight.",
+            keyPoints: [{ title: "Public oversight", description: "Address governments.", direction: "agree", citedStatementIds: [1] }],
+          },
+          groupPortraits: [
+            { groupId: 1, groupLabel: "B", size: 93, title: "Group B", summary: "Halt generative AI.", keyStances: [{ sid: 1, stance: "agree", summary: "Halt." }], citedStatementIds: [1] },
+            { groupId: 2, groupLabel: "C", size: 66, title: "Group C", summary: "Pragmatic rules.", keyStances: [{ sid: 2, stance: "agree", summary: "Govern." }], citedStatementIds: [2] },
+            { groupId: 3, groupLabel: "D", size: 58, title: "Group D", summary: "Broad inclusion.", keyStances: [{ sid: 3, stance: "agree", summary: "Include." }], citedStatementIds: [3] },
+          ],
+          tensions: [
+            {
+              groupAId: 2,
+              groupALabel: "C",
+              groupBId: 3,
+              groupBLabel: "D",
+              topic: "Immediate halt",
+              groupAPerspective: "Overwhelmingly supports halting.",
+              groupBPerspective: "Rejects making halting a goal.",
+              tensions: "Precaution vs continuity.",
+              bridgingQuestion: "Which risks justify a pause?",
+              citedStatementIds: [1],
+            },
+            {
+              groupAId: 1,
+              groupALabel: "B",
+              groupBId: 2,
+              groupBLabel: "C",
+              topic: "Pragmatic rules vs strict pause",
+              groupAPerspective: "Unlike Group A, supports pragmatic rules.",
+              groupBPerspective: "Prefers strict pauses.",
+              tensions: "Flexibility vs ban.",
+              bridgingQuestion: "What guardrails suffice?",
+              citedStatementIds: [2],
+            },
+          ],
+        } as any,
+        targetLang: "zh-TW",
+        conversationId: "mmjan4nhog",
+      },
+    );
+
+    expect(capturedSys).toContain('structural slot names corresponding to "groupALabel" and "groupBLabel"');
+    expect(capturedSys).toContain("preserving the EXACT group letter");
+    expect(capturedUserTensions[0]).toMatchObject({ groupALabel: "C", groupBLabel: "D" });
+    expect(capturedUserTensions[1]).toMatchObject({ groupALabel: "B", groupBLabel: "C" });
+
+    expect(res?.synthesis.tensions[0]?.groupAPerspective).toBe("第 C 群壓倒性地支持停止。");
+    expect(res?.synthesis.tensions[0]?.groupBPerspective).toBe("第 D 群反對將停止列為目標。");
+    // Genuine source mention of "Group A" must remain untouched:
+    expect(res?.synthesis.tensions[1]?.groupAPerspective).toBe("第 A 群不同，支持務實規則。");
+    expect(res?.synthesis.tensions[1]?.groupBPerspective).toBe("第 C 群偏好嚴格暫停。");
+  });
 });
