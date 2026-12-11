@@ -886,12 +886,12 @@ describe("即時互動意見地圖與本地投影（#live-map-section / opinion-
     expect(reportJs).toContain('t("r.translatingSummary")');
     expect(reportJs).not.toContain("innerHTML");
 
-    // 翻譯改用 low reasoning 加速延遲，審議綜整保留 max 品質；正式環境 10 分鐘刷新週期、開源備援模型與神經元上限
+    // 翻譯改用 low reasoning 加速延遲，審議綜整保留 max 品質；正式環境 30 分鐘刷新週期、開源備援模型與神經元上限
     expect(wrangler.env.production.vars.TRANSLATION_REASONING_EFFORT).toBe("low");
     expect(wrangler.env.production.vars.SENSEMAKING_REASONING_EFFORT).toBe("max");
     expect(wrangler.env.production.vars.TRANSLATION_FALLBACK_MODEL).toBe("@cf/thinkingmachines/inkling-2-small");
     expect(wrangler.env.production.vars.SENSEMAKING_FALLBACK_MODEL).toBe("@cf/thinkingmachines/inkling-2-small");
-    expect(wrangler.env.production.vars.SYNTHESIS_COOLDOWN_MS).toBe("600000");
+    expect(wrangler.env.production.vars.SYNTHESIS_COOLDOWN_MS).toBe("1800000");
     expect(wrangler.env.production.vars.DAILY_NEURON_CEILING).toBe("50000000");
     expect(wrangler.env.production.vars.PER_POLL_DAILY_NEURON_CEILING).toBe("40000000");
     expect(STRINGS["r.aiStaleNotice"][0]).not.toMatch(/24/);

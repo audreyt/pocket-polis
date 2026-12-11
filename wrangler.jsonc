@@ -84,7 +84,7 @@
         "TURNSTILE_SITE_KEY": "0x4AAAAAAGnsb4ftY8ZqZmb5",
         "DAILY_NEURON_CEILING": "50000000",
         "PER_POLL_DAILY_NEURON_CEILING": "40000000",
-        "SYNTHESIS_COOLDOWN_MS": "600000",
+        "SYNTHESIS_COOLDOWN_MS": "1800000",
         "VOTE_SHARD_COUNT": "16",
         "AI_GATEWAY_ID": "default",
         "TRANSLATION_MODEL": "meta/muse-ember-1.1",
