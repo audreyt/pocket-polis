@@ -693,6 +693,13 @@ function renderTensions(tensions) {
 
 function renderTensionCitations(tn) {
   if (!tn.citedStatementIds || tn.citedStatementIds.length === 0) return null;
+  // Avoid overlaying re-clustered group percentages onto stale synthesis snapshots
+  // whose cluster IDs/letters (e.g. B vs C) may have shifted since generation.
+  const isMathAligned =
+    !currentSynthesis?.isStale &&
+    (typeof currentSynthesis?.mathRevision !== "number" ||
+      typeof currentMathResult?.computedAt !== "number" ||
+      currentSynthesis.mathRevision === currentMathResult.computedAt);
   const groupA = currentMathResult?.groups.find((g) => g.id === tn.groupAId);
   const groupB = currentMathResult?.groups.find((g) => g.id === tn.groupBId);
   const colorA = groupColor(tn.groupAId);
@@ -708,7 +715,7 @@ function renderTensionCitations(tn) {
     const chip = citationButton(sid);
     const nodes = [chip];
 
-    if (statA && statA.seen > 0 && statB && statB.seen > 0) {
+    if (isMathAligned && statA && statA.seen > 0 && statB && statB.seen > 0) {
       const aPct = Math.round((statA.agrees / statA.seen) * 100);
       const bPct = Math.round((statB.agrees / statB.seen) * 100);
       const labelA = tn.groupALabel;

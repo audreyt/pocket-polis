@@ -595,6 +595,21 @@ describe("結果頁無障礙、樣式與 CSP 合約", () => {
     expect(styleAttrInEl).toBe(false);
   });
 
+  it("renderTensionCitations 僅於綜整與分群版本一致時才顯示分群同意率膠囊", () => {
+    const js = read("public/js/report.js");
+    const fnStart = js.indexOf("function renderTensionCitations(tn)");
+    expect(fnStart).toBeGreaterThan(-1);
+    const fnEnd = js.indexOf("function renderGroupPortraits", fnStart);
+    const fnBody = js.slice(fnStart, fnEnd > fnStart ? fnEnd : fnStart + 2500);
+
+    expect(fnBody).toContain("isMathAligned");
+    expect(fnBody).toContain("currentSynthesis?.isStale");
+    expect(fnBody).toContain("currentSynthesis?.mathRevision");
+    expect(fnBody).toContain("currentMathResult?.computedAt");
+    expect(fnBody).toMatch(/if\s*\(\s*isMathAligned\s*&&\s*statA\b/);
+    expect(fnBody).toContain("tension-stat-compare");
+  });
+
   it("意見地圖沿用寬版柔和色雲，群體卡片在地圖下方自適應排列", () => {
     const css = read("public/style.css");
     const js = read("public/js/opinion-map.js");

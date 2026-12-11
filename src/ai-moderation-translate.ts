@@ -1011,7 +1011,9 @@ export function isValidAiTranslation(
 
 const ZH_TW_TRANSLATION_STYLE_RULE =
   `For zh-TW (Taiwan), strictly use natural Taiwanese Mandarin (臺灣華文) terminology: ` +
-  `keep "AI" as "AI" (or "人工智慧" when spelled out — NEVER "人工智能"), and prefer Taiwan terms ` +
+  `keep "AI" as "AI" (or "人工智慧" when spelled out — NEVER "人工智能"), ` +
+  `refer to opinion groups consistently as "第 A 群" / "第 B 群" (not "A組" or "這個團體"), ` +
+  `and prefer Taiwan terms ` +
   `(資料, 軟體, 硬體, 網路, 演算法, 資訊, 計畫, 品質, 影片, 預設, 即時, 回饋, 使用者) rather than Mainland/Hong Kong phrasing. `;
 
 const ZH_TW_TERM_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
@@ -1670,7 +1672,17 @@ export function hasSynthesisTranslationQualityLeak(
   return false;
 }
 
-type SynthesisChunkKind = "core" | "groupPortraits" | "tensions";
+type SynthesisChunkKind =
+  | "core"
+  | "overviewThemes"
+  | "commonGround"
+  | "groupPortraits"
+  | "tensions";
+
+interface SynthesisChunkSliceFilter {
+  groupIds?: readonly number[];
+  tensionIndices?: readonly number[];
+}
 
 type OverlayTranslatedSynthesisResult =
   | { synthesis: SensemakingSynthesis }
@@ -1682,8 +1694,10 @@ function overlayTranslatedSynthesis(
   targetLang: CanonicalLocale,
   source: TranslationProviderSource,
   sections?: ReadonlySet<SynthesisChunkKind>,
+  sliceFilter?: SynthesisChunkSliceFilter,
 ): OverlayTranslatedSynthesisResult {
-  const checkCore = !sections || sections.has("core");
+  const checkOverviewThemes = !sections || sections.has("core") || sections.has("overviewThemes");
+  const checkCommonGround = !sections || sections.has("core") || sections.has("commonGround");
   const checkPortraits = !sections || sections.has("groupPortraits");
   const checkTensions = !sections || sections.has("tensions");
 
@@ -1726,7 +1740,7 @@ function overlayTranslatedSynthesis(
     })),
   };
 
-  if (checkCore) {
+  if (checkOverviewThemes) {
     const overviewObj = isPlainObject(parsed.overview) ? parsed.overview : null;
     const overviewSummaryRes = cleanSynthesisField(
       overviewObj?.summary,
@@ -1768,7 +1782,9 @@ function overlayTranslatedSynthesis(
         statementIds: [...th.statementIds],
       };
     });
+  }
 
+  if (checkCommonGround) {
     const cgObj = isPlainObject(parsed.commonGround) ? parsed.commonGround : null;
     const rawPoints = Array.isArray(cgObj?.keyPoints) ? cgObj.keyPoints.filter(isPlainObject) : [];
     const pointByIdx = new Map<number, Record<string, unknown>>();
@@ -1798,6 +1814,8 @@ function overlayTranslatedSynthesis(
   }));
 
   if (checkPortraits) {
+    const groupSliceOrder = sliceFilter?.groupIds;
+    const allowedGroupIds = groupSliceOrder ? new Set(groupSliceOrder) : null;
     const rawPortraits = Array.isArray(parsed.groupPortraits) ? parsed.groupPortraits.filter(isPlainObject) : [];
     const portraitByGroupId = new Map<number, Record<string, unknown>>();
     for (const item of rawPortraits) {
@@ -1810,7 +1828,15 @@ function overlayTranslatedSynthesis(
       }
     }
     groupPortraits = base.groupPortraits.map((gp, gpIdx) => {
-      const posPortrait = rawPortraits[gpIdx];
+      if (allowedGroupIds && !allowedGroupIds.has(gp.groupId)) {
+        return {
+          ...gp,
+          keyStances: gp.keyStances.map((ks) => ({ ...ks })),
+          citedStatementIds: [...gp.citedStatementIds],
+        };
+      }
+      const rawPos = groupSliceOrder ? groupSliceOrder.indexOf(gp.groupId) : gpIdx;
+      const posPortrait = rawPos >= 0 ? rawPortraits[rawPos] : undefined;
       const posGid =
         posPortrait?.groupId === undefined || posPortrait?.groupId === null || posPortrait?.groupId === ""
           ? NaN
@@ -1855,6 +1881,8 @@ function overlayTranslatedSynthesis(
   }));
 
   if (checkTensions) {
+    const tensionSliceOrder = sliceFilter?.tensionIndices;
+    const allowedTensionIndices = tensionSliceOrder ? new Set(tensionSliceOrder) : null;
     const rawTensions = Array.isArray(parsed.tensions) ? parsed.tensions.filter(isPlainObject) : [];
     const tensionByIdx = new Map<number, Record<string, unknown>>();
     for (const item of rawTensions) {
@@ -1863,7 +1891,18 @@ function overlayTranslatedSynthesis(
       }
     }
     tensions = base.tensions.map((tn, idx) => {
-      const match = tensionByIdx.get(idx) ?? rawTensions[idx];
+      if (allowedTensionIndices && !allowedTensionIndices.has(idx)) {
+        return {
+          ...tn,
+          citedStatementIds: [...tn.citedStatementIds],
+        };
+      }
+      const rawPos = tensionSliceOrder ? tensionSliceOrder.indexOf(idx) : idx;
+      const posTension = rawPos >= 0 ? rawTensions[rawPos] : undefined;
+      const posIdx = typeof posTension?.idx === "number" && Number.isInteger(posTension.idx) ? posTension.idx : NaN;
+      const match =
+        tensionByIdx.get(idx) ??
+        (posTension && (!Number.isInteger(posIdx) || posIdx === idx) ? posTension : undefined);
       return {
         ...tn,
         topic: pickField(`tensions[${idx}].topic`, match?.topic, 240, tn.topic),
@@ -1962,7 +2001,10 @@ function buildGatewaySynthesisTranslationPayload(
 const SYNTHESIS_SKIP_PRIMARY_MUSE_LOCALES: ReadonlySet<CanonicalLocale> = new Set(["am"]);
 /** Split oversized Workers AI synthesis translation payloads (>4.5 KB) into balanced parallel section chunks. */
 export const SYNTHESIS_WORKERS_CHUNK_THRESHOLD_BYTES = 4_500;
+/** Split any individual section exceeding 4 KB into smaller sub-chunks so Workers AI stays responsive on expansive scripts. */
+export const SYNTHESIS_WORKERS_SECTION_SPLIT_BYTES = 4_000;
 const SYNTHESIS_WORKERS_CHUNK_MAX_TOKENS = 10_240;
+const SYNTHESIS_WORKERS_SUBCHUNK_MAX_TOKENS = 6_144;
 
 /** Translate prose fields of an existing AI/deterministic synthesis into `targetLang` across the open-weight cascade. */
 export async function translateSynthesisPayload(
@@ -2108,6 +2150,7 @@ export async function translateSynthesisPayload(
     sections?: ReadonlySet<SynthesisChunkKind>,
     chunkLabel?: SynthesisChunkKind,
     shouldContinueOverride?: () => boolean,
+    sliceFilter?: SynthesisChunkSliceFilter,
   ): Promise<{
     parsed: Record<string, unknown>;
     synthesis: SensemakingSynthesis;
@@ -2178,7 +2221,14 @@ export async function translateSynthesisPayload(
         const parsed = parseJsonObjectSafe(rawText);
         let overlayReject: { rejectField: string; rejectDetail: string } | null = null;
         if (parsed) {
-          const overlay = overlayTranslatedSynthesis(synthesis, parsed, targetLang, tier.source, sections);
+          const overlay = overlayTranslatedSynthesis(
+            synthesis,
+            parsed,
+            targetLang,
+            tier.source,
+            sections,
+            sliceFilter,
+          );
           if (overlay.synthesis) {
             return { parsed, synthesis: overlay.synthesis, source: tier.source };
           }
@@ -2223,32 +2273,97 @@ export async function translateSynthesisPayload(
     kind: SynthesisChunkKind;
     keys: readonly string[];
     payload: Record<string, unknown>;
+    maxOutputTokens: number;
+    sliceFilter?: SynthesisChunkSliceFilter;
   }
 
-  const chunkSpecs: SynthesisChunkSpec[] = [
-    {
+  const chunkSpecs: SynthesisChunkSpec[] = [];
+  const corePayload = {
+    overview: compactInput.overview,
+    themes: compactInput.themes,
+    commonGround: compactInput.commonGround,
+  };
+  const hasCommonGround =
+    compactInput.commonGround.summary.trim().length > 0 || compactInput.commonGround.keyPoints.length > 0;
+  if (utf8ByteLength(JSON.stringify(corePayload)) > SYNTHESIS_WORKERS_SECTION_SPLIT_BYTES && hasCommonGround) {
+    chunkSpecs.push(
+      {
+        kind: "overviewThemes",
+        keys: ["overview", "themes"],
+        payload: {
+          overview: compactInput.overview,
+          themes: compactInput.themes,
+        },
+        maxOutputTokens: SYNTHESIS_WORKERS_SUBCHUNK_MAX_TOKENS,
+      },
+      {
+        kind: "commonGround",
+        keys: ["commonGround"],
+        payload: {
+          commonGround: compactInput.commonGround,
+        },
+        maxOutputTokens: SYNTHESIS_WORKERS_SUBCHUNK_MAX_TOKENS,
+      },
+    );
+  } else {
+    chunkSpecs.push({
       kind: "core",
       keys: ["overview", "themes", "commonGround"],
-      payload: {
-        overview: compactInput.overview,
-        themes: compactInput.themes,
-        commonGround: compactInput.commonGround,
-      },
-    },
-  ];
-  if (compactInput.groupPortraits.length > 0) {
-    chunkSpecs.push({
-      kind: "groupPortraits",
-      keys: ["groupPortraits"],
-      payload: { groupPortraits: compactInput.groupPortraits },
+      payload: corePayload,
+      maxOutputTokens: SYNTHESIS_WORKERS_CHUNK_MAX_TOKENS,
     });
   }
+
+  if (compactInput.groupPortraits.length > 0) {
+    const portraitsPayload = { groupPortraits: compactInput.groupPortraits };
+    if (
+      compactInput.groupPortraits.length >= 4 &&
+      utf8ByteLength(JSON.stringify(portraitsPayload)) > SYNTHESIS_WORKERS_SECTION_SPLIT_BYTES
+    ) {
+      const mid = Math.ceil(compactInput.groupPortraits.length / 2);
+      for (const slice of [compactInput.groupPortraits.slice(0, mid), compactInput.groupPortraits.slice(mid)]) {
+        chunkSpecs.push({
+          kind: "groupPortraits",
+          keys: ["groupPortraits"],
+          payload: { groupPortraits: slice },
+          maxOutputTokens: SYNTHESIS_WORKERS_SUBCHUNK_MAX_TOKENS,
+          sliceFilter: { groupIds: slice.map((g) => g.groupId) },
+        });
+      }
+    } else {
+      chunkSpecs.push({
+        kind: "groupPortraits",
+        keys: ["groupPortraits"],
+        payload: portraitsPayload,
+        maxOutputTokens: SYNTHESIS_WORKERS_CHUNK_MAX_TOKENS,
+      });
+    }
+  }
+
   if (compactInput.tensions.length > 0) {
-    chunkSpecs.push({
-      kind: "tensions",
-      keys: ["tensions"],
-      payload: { tensions: compactInput.tensions },
-    });
+    const tensionsPayload = { tensions: compactInput.tensions };
+    if (
+      compactInput.tensions.length >= 4 &&
+      utf8ByteLength(JSON.stringify(tensionsPayload)) > SYNTHESIS_WORKERS_SECTION_SPLIT_BYTES
+    ) {
+      const mid = Math.ceil(compactInput.tensions.length / 2);
+      for (const slice of [compactInput.tensions.slice(0, mid), compactInput.tensions.slice(mid)]) {
+        chunkSpecs.push({
+          kind: "tensions",
+          keys: ["tensions"],
+          payload: { tensions: slice },
+          maxOutputTokens: SYNTHESIS_WORKERS_SUBCHUNK_MAX_TOKENS,
+          sliceFilter: { tensionIndices: slice.map((t) => t.idx) },
+        });
+      }
+    } else {
+      chunkSpecs.push({
+        kind: "tensions",
+        keys: ["tensions"],
+        payload: tensionsPayload,
+        maxOutputTokens: SYNTHESIS_WORKERS_CHUNK_MAX_TOKENS,
+      });
+    }
   }
 
   let aborted = false;
@@ -2258,10 +2373,11 @@ export async function translateSynthesisPayload(
     chunkSpecs.map(async (spec) => {
       const res = await runWorkersTiersForJson(
         JSON.stringify(spec.payload),
-        SYNTHESIS_WORKERS_CHUNK_MAX_TOKENS,
+        spec.maxOutputTokens,
         new Set<SynthesisChunkKind>([spec.kind]),
         spec.kind,
         chunkShouldContinue,
+        spec.sliceFilter,
       );
       if (!res) {
         aborted = true;
@@ -2271,15 +2387,64 @@ export async function translateSynthesisPayload(
   );
 
   const mergedParsed: Record<string, unknown> = {};
+  const mergedPortraits: Array<{
+    groupId: number;
+    title: string;
+    summary: string;
+    keyStances: Array<{ sid: number; summary: string }>;
+  }> = [];
+  const mergedTensions: Array<{
+    idx: number;
+    topic: string;
+    groupAPerspective: string;
+    groupBPerspective: string;
+    tensions: string;
+    bridgingQuestion: string;
+  }> = [];
   const usedSources = new Set<TranslationProviderSource>();
   for (const { spec, res } of chunkResults) {
     if (!res) return null;
     usedSources.add(res.source);
+    if (spec.kind === "groupPortraits") {
+      const allowedGroupIds = spec.sliceFilter?.groupIds ? new Set(spec.sliceFilter.groupIds) : null;
+      for (const gp of res.synthesis.groupPortraits) {
+        if (allowedGroupIds && !allowedGroupIds.has(gp.groupId)) continue;
+        mergedPortraits.push({
+          groupId: gp.groupId,
+          title: gp.title,
+          summary: gp.summary,
+          keyStances: gp.keyStances.map((ks) => ({ sid: ks.sid, summary: ks.summary })),
+        });
+      }
+      continue;
+    }
+    if (spec.kind === "tensions") {
+      const targetIndices = spec.sliceFilter?.tensionIndices ?? res.synthesis.tensions.map((_, idx) => idx);
+      for (const idx of targetIndices) {
+        const tn = res.synthesis.tensions[idx];
+        if (!tn) continue;
+        mergedTensions.push({
+          idx,
+          topic: tn.topic,
+          groupAPerspective: tn.groupAPerspective,
+          groupBPerspective: tn.groupBPerspective,
+          tensions: tn.tensions,
+          bridgingQuestion: tn.bridgingQuestion,
+        });
+      }
+      continue;
+    }
     for (const key of spec.keys) {
       if (Object.prototype.hasOwnProperty.call(res.parsed, key)) {
         mergedParsed[key] = res.parsed[key];
       }
     }
+  }
+  if (compactInput.groupPortraits.length > 0) {
+    mergedParsed.groupPortraits = mergedPortraits;
+  }
+  if (compactInput.tensions.length > 0) {
+    mergedParsed.tensions = mergedTensions;
   }
 
   const firstSource = usedSources.values().next().value as TranslationProviderSource | undefined;

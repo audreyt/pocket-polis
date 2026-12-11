@@ -37,6 +37,7 @@ import {
   translateStatementBatch,
   translateSynthesisPayload,
   SYNTHESIS_WORKERS_CHUNK_THRESHOLD_BYTES,
+  SYNTHESIS_WORKERS_SECTION_SPLIT_BYTES,
 } from "../src/ai-moderation-translate";
 import { CANONICAL_LOCALES, LOCALE_ENGLISH_NAMES } from "../src/cache";
 import { Conversation } from "../src/conversation";
@@ -3145,6 +3146,256 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     expect(rPartialFail).toBeNull();
   });
 
+  it("sub-chunks >4 KB sections (core, 5-group portraits, 6-tension spectra) into 6 parallel Workers AI calls with positional slice fallback", async () => {
+    const h = createHarness({ PER_POLL_DAILY_NEURON_CEILING: "200000" });
+    const longEn =
+      "Comprehensive international civic assembly deliberation evaluating long-term accountability, institutional design, transparency, and fair global governance. ".repeat(
+        6,
+      );
+    const amPad =
+      " " +
+      "በዓለም አቀፍ ደረጃ ግልጽ የሕዝብ አስተዳደር፣ ተጠያቂነት እና ፍትሐዊ ውክልና መኖር አለበት። በተጨማሪም ሁሉም ማህበረሰቦች በእኩልነት መሳተፍ አለባቸው።";
+
+    const oversizedAmSynth: any = {
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      generationMode: "ai",
+      model: DEFAULT_TRANSLATION_MODEL,
+      generatedAt: 9750,
+      mathRevision: 9749,
+      provenance: {
+        generatedAt: 9750,
+        mathRevision: 9749,
+        participantCount: 551,
+        clusteredCount: 408,
+        statementCount: 94,
+        voteCount: 21295,
+        groupCount: 5,
+      },
+      lang: "en",
+      overview: {
+        summary: `Overview summary: ${longEn}`,
+        participantContext: `551 participants across 5 groups. ${longEn}`,
+        citedStatementIds: [1],
+      },
+      themes: [
+        {
+          id: "th-1",
+          title: "Accountability",
+          description: `Theme 1 description: ${longEn}`,
+          primaryStatementIds: [1],
+          secondaryStatementIds: [],
+          statementIds: [1],
+        },
+        {
+          id: "th-2",
+          title: "Inclusion",
+          description: `Theme 2 description: ${longEn}`,
+          primaryStatementIds: [2],
+          secondaryStatementIds: [],
+          statementIds: [2],
+        },
+      ],
+      commonGround: {
+        summary: `Common ground summary: ${longEn}`,
+        keyPoints: [
+          { title: "Public addressees", description: `Key point 0: ${longEn}`, citedStatementIds: [1] },
+          { title: "Transparent audits", description: `Key point 1: ${longEn}`, citedStatementIds: [2] },
+        ],
+      },
+      groupPortraits: [0, 1, 2, 3, 4].map((gid) => ({
+        groupId: gid,
+        groupLabel: String.fromCharCode(65 + gid),
+        size: 100 - gid * 10,
+        title: `Group ${String.fromCharCode(65 + gid)} title`,
+        summary: `Group ${gid} long portrait: ${longEn}`,
+        keyStances: [{ sid: 10 + gid, stance: "agree", summary: `Stance ${gid}: ${longEn}` }],
+        citedStatementIds: [10 + gid],
+      })),
+      tensions: [0, 1, 2, 3, 4, 5].map((idx) => ({
+        groupAId: 0,
+        groupALabel: "A",
+        groupBId: 1,
+        groupBLabel: "B",
+        topic: `Tension ${idx} topic`,
+        groupAPerspective: `Group A perspective ${idx}: ${longEn.slice(0, 350)}`,
+        groupBPerspective: `Group B perspective ${idx}: ${longEn.slice(0, 350)}`,
+        tensions: `Core tension ${idx}: ${longEn.slice(0, 350)}`,
+        bridgingQuestion: `Bridging question ${idx}: ${longEn.slice(0, 260)}`,
+        citedStatementIds: [20 + idx],
+      })),
+    };
+
+    const coreBytes = new TextEncoder().encode(
+      JSON.stringify({
+        overview: { summary: oversizedAmSynth.overview.summary, participantContext: oversizedAmSynth.overview.participantContext },
+        themes: oversizedAmSynth.themes.map((th: any) => ({ id: th.id, title: th.title, description: th.description })),
+        commonGround: {
+          summary: oversizedAmSynth.commonGround.summary,
+          keyPoints: oversizedAmSynth.commonGround.keyPoints.map((kp: any, idx: number) => ({ idx, title: kp.title, description: kp.description })),
+        },
+      }),
+    ).length;
+    const portraitsBytes = new TextEncoder().encode(
+      JSON.stringify({
+        groupPortraits: oversizedAmSynth.groupPortraits.map((gp: any) => ({
+          groupId: gp.groupId,
+          title: gp.title,
+          summary: gp.summary,
+          keyStances: gp.keyStances.map((ks: any) => ({ sid: ks.sid, summary: ks.summary })),
+        })),
+      }),
+    ).length;
+    const tensionsBytes = new TextEncoder().encode(
+      JSON.stringify({
+        tensions: oversizedAmSynth.tensions.map((tn: any, idx: number) => ({
+          idx,
+          topic: tn.topic,
+          groupAPerspective: tn.groupAPerspective,
+          groupBPerspective: tn.groupBPerspective,
+          tensions: tn.tensions,
+          bridgingQuestion: tn.bridgingQuestion,
+        })),
+      }),
+    ).length;
+    expect(coreBytes).toBeGreaterThan(SYNTHESIS_WORKERS_SECTION_SPLIT_BYTES);
+    expect(portraitsBytes).toBeGreaterThan(SYNTHESIS_WORKERS_SECTION_SPLIT_BYTES);
+    expect(tensionsBytes).toBeGreaterThan(SYNTHESIS_WORKERS_SECTION_SPLIT_BYTES);
+
+    const makeAmOverviewThemes = () => ({
+      overview: {
+        summary: `የአጠቃላይ ውይይት ማጠቃለያ።${amPad}`,
+        participantContext: `551 ተሳታፊዎች በ5 ቡድኖች።${amPad}`,
+      },
+      themes: [
+        { id: "th-1", title: "የሕዝብ ተጠያቂነት", description: `ገለልተኛ ቁጥጥር ገለጻ።${amPad}` },
+        { id: "th-2", title: "አካታች አስተዳደር", description: `አካታች ተሳትፎ ገለጻ።${amPad}` },
+      ],
+      // Stray commonGround must be dropped by overviewThemes slice whitelist
+      commonGround: { summary: "stray english commonGround", keyPoints: [] },
+    });
+    const makeAmCommonGround = () => ({
+      commonGround: {
+        summary: `የጋራ መግባባት ማጠቃለያ።${amPad}`,
+        keyPoints: [
+          { idx: 0, title: "የሕዝብ ተቋማት", description: `የመጀመሪያ ነጥብ ገለጻ።${amPad}` },
+          { idx: 1, title: "ግልጽ ምርመራ", description: `ሁለተኛ ነጥብ ገለጻ።${amPad}` },
+        ],
+      },
+    });
+    const makeAmPortrait = (gid: number, includeGroupId: boolean) => ({
+      ...(includeGroupId ? { groupId: gid } : {}),
+      title: `የቡድን ${gid} ርዕስ`,
+      summary: `የቡድን ${gid} ዝርዝር መግለጫ።${amPad}`,
+      keyStances: [{ sid: 10 + gid, summary: `የቡድን ${gid} አቋም።${amPad}` }],
+    });
+    const makeAmTension = (idx: number, includeIdx: boolean) => ({
+      ...(includeIdx ? { idx } : {}),
+      topic: `የውጥረት ርዕስ ${idx}`,
+      groupAPerspective: `የቡድን A አመለካከት ${idx}።${amPad}`,
+      groupBPerspective: `የቡድን B አመለካከት ${idx}።${amPad}`,
+      tensions: `ዋናው ውጥረት ${idx}።${amPad}`,
+      bridgingQuestion: `አገናኝ ጥያቄ ${idx} እንዴት ይመለሳል?${amPad}`,
+    });
+
+    const subCalls: Array<{ kind: string; maxTokens: number; ids?: number[] }> = [];
+    const aiSubChunked = vi.fn(async (model: string, payload: any) => {
+      expect(model).toBe(INKLING_TRANSLATION_MODEL);
+      expect(payload.max_tokens).toBe(6144);
+      const userObj = JSON.parse(payload.messages[1].content);
+      if (userObj.overview) {
+        subCalls.push({ kind: "overviewThemes", maxTokens: payload.max_tokens });
+        return { response: makeAmOverviewThemes() };
+      }
+      if (userObj.commonGround) {
+        subCalls.push({ kind: "commonGround", maxTokens: payload.max_tokens });
+        return { response: makeAmCommonGround() };
+      }
+      if (Array.isArray(userObj.groupPortraits)) {
+        const gids = userObj.groupPortraits.map((g: any) => g.groupId);
+        subCalls.push({ kind: "groupPortraits", maxTokens: payload.max_tokens, ids: gids });
+        const includeId = gids[0] === 0;
+        return {
+          response: {
+            groupPortraits: gids.map((gid: number) => makeAmPortrait(gid, includeId)),
+            overview: { summary: "stray english override should be ignored", participantContext: "ignored" },
+          },
+        };
+      }
+      if (Array.isArray(userObj.tensions)) {
+        const idxs = userObj.tensions.map((t: any) => t.idx);
+        subCalls.push({ kind: "tensions", maxTokens: payload.max_tokens, ids: idxs });
+        const includeIdx = idxs[0] === 0;
+        return {
+          response: {
+            tensions: idxs.map((idx: number) => makeAmTension(idx, includeIdx)),
+            overview: { summary: "stray english override should be ignored", participantContext: "ignored" },
+          },
+        };
+      }
+      throw new Error(`Unexpected sub-chunk payload: ${JSON.stringify(Object.keys(userObj))}`);
+    });
+
+    const rSix = await translateSynthesisPayload(
+      { AI: { run: aiSubChunked }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR, AI_GATEWAY_ID: "default" },
+      { synthesis: oversizedAmSynth, targetLang: "am", conversationId: "mmjan4nhog" },
+    );
+    expect(aiSubChunked).toHaveBeenCalledTimes(6);
+    expect(subCalls).toEqual([
+      { kind: "overviewThemes", maxTokens: 6144 },
+      { kind: "commonGround", maxTokens: 6144 },
+      { kind: "groupPortraits", maxTokens: 6144, ids: [0, 1, 2] },
+      { kind: "groupPortraits", maxTokens: 6144, ids: [3, 4] },
+      { kind: "tensions", maxTokens: 6144, ids: [0, 1, 2] },
+      { kind: "tensions", maxTokens: 6144, ids: [3, 4, 5] },
+    ]);
+    expect(rSix?.source).toBe("ai-inkling");
+    expect(rSix?.synthesis.translated).toBe(true);
+    expect(rSix?.synthesis.overview.summary).toBe(makeAmOverviewThemes().overview.summary);
+    expect(rSix?.synthesis.commonGround.keyPoints[1]?.title).toBe("ግልጽ ምርመራ");
+    // Slice 2 omitted groupId/idx intentionally to prove slice-local positional alignment works:
+    expect(rSix?.synthesis.groupPortraits[3]?.title).toBe("የቡድን 3 ርዕስ");
+    expect(rSix?.synthesis.groupPortraits[4]?.keyStances[0]?.summary).toBe(`የቡድን 4 አቋም።${amPad}`);
+    expect(rSix?.synthesis.tensions[4]?.topic).toBe("የውጥረት ርዕስ 4");
+    expect(rSix?.synthesis.tensions[5]?.bridgingQuestion).toBe(`አገናኝ ጥያቄ 5 እንዴት ይመለሳል?${amPad}`);
+
+    // Isolated per-sub-chunk fallback: when tensions slice 2 fails Inkling, only slice 2 retries on Gemma 4 (7 calls total)
+    const retryCalls: string[] = [];
+    const aiIsolatedFallback = vi.fn(async (model: string, payload: any) => {
+      const userObj = JSON.parse(payload.messages[1].content);
+      if (userObj.overview) {
+        retryCalls.push(`overviewThemes:${model}`);
+        return { response: makeAmOverviewThemes() };
+      }
+      if (userObj.commonGround) {
+        retryCalls.push(`commonGround:${model}`);
+        return { response: makeAmCommonGround() };
+      }
+      if (Array.isArray(userObj.groupPortraits)) {
+        const gids = userObj.groupPortraits.map((g: any) => g.groupId);
+        retryCalls.push(`groupPortraits[${gids.join(",")}]:${model}`);
+        return { response: { groupPortraits: gids.map((gid: number) => makeAmPortrait(gid, true)) } };
+      }
+      const idxs = userObj.tensions.map((t: any) => t.idx);
+      retryCalls.push(`tensions[${idxs.join(",")}]:${model}`);
+      if (idxs[0] === 3 && model === INKLING_TRANSLATION_MODEL) {
+        throw new Error("inkling timeout on tensions slice 2");
+      }
+      return { response: { tensions: idxs.map((idx: number) => makeAmTension(idx, false)) } };
+    });
+
+    const rRetry = await translateSynthesisPayload(
+      { AI: { run: aiIsolatedFallback }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR, AI_GATEWAY_ID: "default" },
+      { synthesis: oversizedAmSynth, targetLang: "am", conversationId: "mmjan4nhog" },
+    );
+    expect(aiIsolatedFallback).toHaveBeenCalledTimes(7);
+    expect(retryCalls).toContain(`tensions[3,4,5]:${INKLING_TRANSLATION_MODEL}`);
+    expect(retryCalls).toContain(`tensions[3,4,5]:${FALLBACK_TRANSLATION_MODEL}`);
+    expect(rRetry?.source).toBe("ai-gemma");
+    expect(rRetry?.synthesis.tensions[5]?.topic).toBe("የውጥረት ርዕስ 5");
+  });
+
   it("enforces Taiwanese Mandarin (zh-TW) terminology in prompts, normalizes cached & live translations, and preserves AI", async () => {
     expect(LOCALE_ENGLISH_NAMES["zh-TW"]).toBe("Traditional Chinese (Taiwan)");
 
@@ -3257,10 +3508,12 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       const entry = promptChecks.find((c) => c.kind === kind);
       expect(entry?.sys).toContain("NEVER \"人工智能\"");
       expect(entry?.sys).toContain("Traditional Chinese (Taiwan)");
+      expect(entry?.sys).toContain("第 A 群");
     }
     for (const kind of ["batch-ja", "meta-ja"]) {
       const entry = promptChecks.find((c) => c.kind === kind);
       expect(entry?.sys).not.toContain("NEVER \"人工智能\"");
+      expect(entry?.sys).not.toContain("第 A 群");
     }
 
     // 3. Cached SQLite synthesis_translations for zh-TW normalizes stale 人工智能 -> 人工智慧 on serve with 0 AI calls
