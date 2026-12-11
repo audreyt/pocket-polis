@@ -75,6 +75,7 @@ Key verified outcomes on live Cloudflare Workers staging (`https://polis-serverl
 *Operational notes:*
 1. On macOS local `wrangler dev`, `kern.ipc.somaxconn` is `128`; cold loopback herd bursts above 128 simultaneous TCP SYNs drop connections at the kernel socket layer, so `scripts/stress-test-10k.mjs` caps default loopback `herdConcurrency` at `min(C, 120)` while using `300–1000` for remote edge deployments.
 2. On 5k/10k remote runs, `0.15%–0.17%` of `POST /votes` requests hit Node `undici` HTTP/1.1 keep-alive connection-recycle `UND_ERR_INFO` errors (0 server 5xx). Real browsers handle transient socket resets automatically via `api()` jittered retry and `participate.js`'s persistent `localStorage` vote queue.
+3. When reusing an existing conversation with `--cid`, `scripts/stress-test-10k.mjs` reads the admin token from the `POLIS_ADMIN_TOKEN` environment variable (or `--token-stdin`); prefer that over a `--token` command-line argument, which exposes the token in the process list.
 
 ---
 

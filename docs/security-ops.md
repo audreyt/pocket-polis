@@ -31,6 +31,9 @@ To harden participant voting against automated Sybil floods on public polls:
    ```bash
    openssl rand -hex 32 | npx wrangler secret put ADMISSION_SECRET --env production
    ```
+   `POST /api/conversations/*/statements` requires the same `X-Polis-Admission` token as
+   `POST /api/conversations/*/votes` — the token issued by `POST /api/conversations/<id>/admit`
+   for that pid — verified before any slot claim or moderation spend.
 4. Optional tuning vars (`env.production.vars` or Dashboard variables):
    - `MAX_NEW_PIDS_PER_IP_WINDOW`: override per-IP new participant admission threshold when running a large NAT/workshop room behind a single venue IP.
    - `PER_POLL_DAILY_NEURON_CEILING`: cap daily AI spend attributable to any single conversation inside `DAILY_NEURON_CEILING`.
@@ -46,6 +49,14 @@ Configure **Security → WAF → Rate limiting rules** on the `polis.tw` zone as
 | `/api/conversations/*/votes` | `POST` | 120 req / 1 min per IP | Block (`429`) | Accommodates shared classroom/office NAT |
 | `/api/conversations/*/statements` | `POST` | 10 req / 5 min per IP | Block (`429`) | Backstops DO `5/5m` submission limiter |
 | `/mcp` | `POST` | 60 req / 1 min per IP | Block (`429`) | Pair with WAF rule blocking `http.request.body.size > 262144` |
+
+The Worker additionally enforces per-IP limits in code, each returning `429` with a
+`Retry-After` header: translation reads 120 per minute, CSV exports 12 per minute,
+`/results` requests carrying a pid 60 per minute, and Turnstile verification attempts
+30 per minute on `/admit`. `POST /mcp` is limited to 120 JSON-RPC messages per minute
+per client IP in the Worker (valid global admins exempt; see [mcp.md](mcp.md)). IPv6
+clients are counted per /64 prefix, so rotating addresses within one allocation does
+not mint a fresh limiter bucket.
 
 Also verify under **SSL/TLS → Edge Certificates**:
 - **Always Use HTTPS**: Enabled
@@ -134,7 +145,7 @@ npx wrangler rollback --env production
 ```
 
 **If an abusive or violating conversation must be taken down immediately (M-35):**
-- Use an authenticated global-admin MCP session to call `takedown_conversation` (closes voting, sets `openData: false`, and delists the conversation from `/explore` and public MCP listings), or close and delist via `update_conversation_settings` + `set_conversation_listing`.
+- Use an authenticated global-admin MCP session to call `takedown_conversation` (closes voting, sets `openData: false`, and delists the conversation from `/explore` and public MCP listings), or close and delist via `update_conversation_settings` + `set_conversation_listing`. A conversation taken down by the global admin stays frozen for its own admin token until the global admin re-opens it: the conversation admin cannot change settings, add seed statements, moderate, refresh synthesis or translations, or rotate the admin token while the takedown is in effect.
 
 ---
 

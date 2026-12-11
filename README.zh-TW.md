@@ -74,7 +74,7 @@ npx --yes github:audreyt/pocket-polis install-skill
 
 ## 使用上的限制
 
-- **防灌票是弱的**：參與者身分是瀏覽器 localStorage 裡的隨機 UUID。適合信任圈內的社群、課堂、工作坊；高對抗性的公共諮詢請用官方 pol.is。
+- **防灌票是弱的**：參與者身分是瀏覽器 localStorage 裡的隨機 UUID，並以對話範圍的 admission token 驗證投票與提交意見。適合信任圈內的社群、課堂、工作坊；高對抗性的公共諮詢請用官方 pol.is。
 - **規模**：數學在單一 Durable Object 內同步重算，設計目標是數百～低千位參與者、數百句意見。
 
 由 [audreyt/pocket-polis](https://github.com/audreyt/pocket-polis) 維護，原創作者為 [mashbean](https://github.com/mashbean/pocket-polis)。

@@ -18,11 +18,11 @@ The endpoint is not a web page. Connect with an MCP client or the MCP Inspector.
 | `list_conversations` | List indexed discussions with live counts; filter status/search and paginate | `public` scope lists openData; `all` needs global token |
 | `list_active_conversations` | List discussions whose current status is `open` | Same as above |
 | `get_conversation` | Metadata, approved statements, live groups, representative statements and consensus | Public by exact ID |
-| `get_conversation_results` | Opinion map/results, optionally including one participant's location | Public by exact ID |
+| `get_conversation_results` | Opinion map/results; a participant's personal location is included only for the global admin | Public by exact ID |
 | `create_conversation` | Create a discussion and return participate/report/admin links | Public, site rate limit applies |
 | `get_next_statement` | Get the next low-vote-priority statement for a participant UUID | Public participation |
-| `cast_vote` | Agree (`1`), disagree (`-1`) or pass (`0`) | Public participation |
-| `submit_statement` | Submit a statement under the discussion's moderation policy | Public participation |
+| `cast_vote` | Agree (`1`), disagree (`-1`) or pass (`0`); anonymous callers may pass `admissionToken` | Public participation |
+| `submit_statement` | Submit a statement under the discussion's moderation policy; anonymous callers may pass `admissionToken` | Public participation |
 | `export_conversation_data` | Export `comments.csv`, `statements.csv` or anonymous `votes.csv` | OpenData, per-discussion admin, or global token |
 | `get_admin_overview` | Settings and all moderation states | Per-discussion admin or global token |
 | `moderate_statement` | Approve or reject a submitted statement | Per-discussion admin or global token |
@@ -44,6 +44,8 @@ Mutating tools carry MCP read-only/destructive/idempotent annotations.
 
 Dynamic resource enumeration deliberately contains only openData discussions. An exact
 discussion resource mirrors information already available through its public report URL.
+In `resources/list`, entries are named by conversation id rather than the untrusted
+conversation title, which appears only inside the `resources/read` payload.
 
 ## Authorization, privacy & LLM security boundary
 
@@ -57,6 +59,14 @@ It does **not** make private exports public:
 - A discussion's per-conversation `adminToken` authorizes management and non-public exports for
   that discussion only.
 - MCP resources never expose private exports or admin data.
+- `POST /mcp` is limited to 120 JSON-RPC messages per minute per client IP (`429` with
+  `Retry-After`); a valid global admin bearer token is exempt, an invalid one is not.
+- Anonymous `cast_vote` and `submit_statement` accept an optional `admissionToken`
+  argument (the token issued by `POST /api/conversations/<id>/admit` for that pid). When
+  Turnstile is configured on the deployment (`TURNSTILE_SECRET_KEY` set), that token is
+  required — the server will not mint one for anonymous MCP callers.
+- `get_conversation_results` returns a participant's personal point only for the global
+  admin; other callers receive the anonymous aggregate.
 - Public `openData` exports include approved statements only; large vote exports redirect callers
   to the streaming REST endpoint (`/api/conversations/<id>/export/votes.csv`) rather than buffering
   unbounded CSVs inside the Worker isolate.
@@ -148,7 +158,10 @@ but the conversation, its links and its data are untouched — re-registration d
 delisting. Global-token enumeration (`scope=all`) still returns delisted rows, flagged with
 `delisted` and `delistedReason`. To stop participation, revoke public exports, and delist in one
 step, use global-admin `takedown_conversation` (or close voting and disable `openData` via
-`update_conversation_settings` alongside `set_conversation_listing`).
+`update_conversation_settings` alongside `set_conversation_listing`). A conversation taken
+down by the global admin stays frozen for its own admin token — settings changes, seed
+statements, moderation, synthesis/translation refreshes, and admin-token rotation are
+refused — until the global admin re-opens it.
 
 To guarantee immediate enumeration of every pre-registry Durable Object, use Cloudflare's
 Durable Objects Namespace Objects API to obtain its hash IDs, then pass batches of at most

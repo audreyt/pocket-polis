@@ -78,7 +78,7 @@ The mathematical Polis pipeline (PCA, k-means clustering, consensus detection, a
 
 ## Honest limitations
 
-- **Sybil resistance**: participant identity is a random UUID in browser `localStorage` paired with conversation-scoped admission tokens (and optional Cloudflare Turnstile when configured — see [docs/security-ops.md](docs/security-ops.md)). Turnstile raises automated abuse cost, but for high-stakes one-person-one-vote consultations, use authenticated invitations or official pol.is.
+- **Sybil resistance**: participant identity is a random UUID in browser `localStorage` paired with conversation-scoped admission tokens required for both voting and submitting statements (and optional Cloudflare Turnstile when configured — see [docs/security-ops.md](docs/security-ops.md)). Turnstile raises automated abuse cost, but for high-stakes one-person-one-vote consultations, use authenticated invitations or official pol.is.
 - **Scale**: vote writes scale across 16 sharded `VoteShard` Durable Objects while math recomputes in the coordinator Durable Object (verified up to 10k concurrent participants / 150k votes; see [docs/hardening-report.md](docs/hardening-report.md)).
 
 Maintained at [audreyt/pocket-polis](https://github.com/audreyt/pocket-polis); originally created by [mashbean](https://github.com/mashbean/pocket-polis).

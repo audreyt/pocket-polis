@@ -38,6 +38,7 @@
 ### 5. 跨群共識（`repness.ts`）
 
 - Group-aware consensus：對每陳述、每方向，metric ＝ **各群** `(succ_g+1)/(seen_g+2)` 的**乘積**——任何一群不買單，分數就垮。
+- 入選門檻另要求該陳述至少被 `max(3, ceil(0.1n))` 名已分群參與者看過（`n` 為已分群參與者數），未達者不列入共識清單。
 - 另要求全體單比例檢定 `probTest > 1.2816`。同意與不同意各取前 5。
 
 ### 5b. 橋接排序（`bridging.ts`）
@@ -46,7 +47,7 @@ Community Notes／Agora 那一類 bridging-based ranking 的單因子版：`r_ij
 
 ### 5c. 多元張力光譜（`diverse-bjr.ts`）
 
-與跨群共識／橋接排序分工處理非共識面：針對存在實質正反分歧（`seen >= max(4, min(20, ceil(0.1*n)))` 且少數側比例 `min(agrees, disagrees) / seen >= 0.15`，依少數側比例降冪最多取前 32 則）的陳述，將 `agree` 與 `disagree` 極性各自編碼為獨立候選立場（單側票數至少 3 票）與壓縮 `Uint32Array` bitset，於其上執行雙極版 **DiverseBJR**（Diversity-aware Balanced Justified Representation；參考 Salim Hafid、Manon Berriche 與 Jean-Philippe Cointet 2026 年論文 [arXiv:2602.15439](https://arxiv.org/abs/2602.15439) 與 [audreyt/diversebjr](https://github.com/audreyt/diversebjr) 實作）。演算法上限取 `targetK = 5`、`ε = 0.55`（成對 Jaccard 距離 `<= 0.55` 視為同質鄰居）：Stage 1 依均衡配額 `r_t = floor(n/k) (+1)` 優先於非鄰居中擇支持最高立場（若非鄰居已無達標者再退回全體達標者以保留 BJR 保證），每次選後以貪婪可行性模擬器確認後續配額仍可滿足才將鄰居標記排除；Stage 2 在非鄰居中最大化尚未被覆蓋的新參與者數，若無任何新增涵蓋即提前停止。公開輸出經 `privacySafeMathResult` 把關，確保納入分群者 `< k` 或任一立場支持／曝光不足 `k` 時不公開。
+與跨群共識／橋接排序分工處理非共識面：針對存在實質正反分歧（`seen >= max(4, min(20, ceil(0.1*n)))` 且少數側比例 `min(agrees, disagrees) / seen >= 0.15`，依少數側比例降冪最多取前 32 則）的陳述，將 `agree` 與 `disagree` 極性各自編碼為獨立候選立場（單側票數至少 3 票）與壓縮 `Uint32Array` bitset，於其上執行雙極版 **DiverseBJR**（Diversity-aware Balanced Justified Representation；參考 Salim Hafid、Manon Berriche 與 Jean-Philippe Cointet 2026 年論文 [arXiv:2602.15439](https://arxiv.org/abs/2602.15439) 與 [audreyt/diversebjr](https://github.com/audreyt/diversebjr) 實作）。演算法上限取 `targetK = 5`、`ε = 0.55`（成對 Jaccard 距離 `<= 0.55` 視為同質鄰居）：Stage 1 依均衡配額 `r_t = floor(n/k) (+1)` 優先於非鄰居中擇支持最高立場（若非鄰居已無達標者再退回全體達標者以保留 BJR 保證），每次選後以貪婪可行性模擬器確認後續配額仍可滿足才將鄰居標記排除；Stage 2 在非鄰居中最大化尚未被覆蓋的新參與者數，若無任何新增涵蓋即提前停止；Stage 2 fallback 另要求立場支持數至少 `max(3, ceil(0.01n))`，未達者不予考慮。公開輸出經 `privacySafeMathResult` 把關，確保納入分群者 `< k` 或任一立場支持／曝光不足 `k` 時不公開。
 
 ### 6. 陳述路由（`conversation.ts`）
 
@@ -83,6 +84,7 @@ Community Notes／Agora 那一類 bridging-based ranking 的單因子版：`r_ij
    - **分歧張力集**：納入各群代表性陳述與跨群同意率極差 $\ge 35\%$ 之陳述；依跨群同意率極大差距排序，代表性/SID tie-break，上限 24 筆。
    - **隱私安全版結果（`privacySafeMathResult`，k = 3）**：公開 `/results` 與 AI／確定性綜整的輸入一律是同一份隱私安全版，完整版只留在 DO 的 `mathCache`。三層規則：(1) 群下限——見下；(2) 逐格下限——群 ≥ k 時某陳述在該群的 `seen` 仍可能是 1～2，任一群格 `seen < k` 即整列（該陳述所有群的格子）抑制；(3) 互補差分——全體 `statementStats` 減去已公佈群格的餘數（未分群者＋被抑制格）必須為 0 或 ≥ k，否則整列抑制。於是每個可公佈或可推導的池子都 ≥ k。代表性陳述自帶 `nSeen`，`nSeen < k` 者亦移除。
    - **小群 k-匿名（可報告群）**：人數低於 `MIN_GROUP_STATS_SIZE = 3` 的群體（k-means 可能產出 1～2 人群）不可報告：公開 `/results` 以 `redactSmallGroupStats` 移除其 `statementStats` 與 `representative`（代表性陳述對每群至少退而取一句，單人群的代表性方向就是那個人的投票）並標記 `statsRedacted`；證據池、共識排序、Prompt 的群體對比與群體畫像、AI 與確定性群體畫像、張力可指名的群體，一律只含可報告群。小群只以位置與人數出現在意見地圖上。規則生效前已快取的綜整於回傳時以 `dropUnreportableGroups` 依目前分群移除小群畫像與指名小群的張力，不重新生成。
+   - **小群抑制時的差分防護（`privacySafeMathResult`）**：任一群人數小於 3 時，consensus 的 `prob`／`metric`／`probTest` 改以可報告群重算，差分只能得到可報告群自身的資訊；bridging 的 `seen`／`agrees`／`disagrees` 一律改用已公開的全體總計。若某陳述的未分群觀測者餘數為 1 或 2，其 consensus `prob`／`probTest` 改以全體總計計算（`metric` 與 `minGroupProb` 依既有設計保留），DiverseBJR 在該陳述上的立場則直接省略，`coveredCount` 與 `coverageRatio` 依保留下來的立場重算。
    - **張力配對證據**：引用的陳述必須真的區分被指名的「這一對」群體——兩群皆有觀測且同意率極差 $\ge 35\%$；或恰好只有兩個可報告群時，為其中一群的代表性陳述（out-group 即另一群）。三群以上時 A 的代表性陳述可能只是 A 與 C 不同、A/B 其實一致，因此不足以指名 A/B。確定性 fallback 不預設最大兩群，而是對每一對可報告群取符合上述規則的證據（依極差排序、最多 4 筆），選證據最多的一對；無證據則不產生張力。
 4. **嚴格引用審議綜整（Cited Synthesis）**：
    - `max_tokens: 4096`，system+user ≤ 48,000 UTF-8 bytes。

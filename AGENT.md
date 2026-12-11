@@ -62,14 +62,14 @@ curl -X POST $BASE/api/conversations -H 'Content-Type: application/json' -d '{
 | `GET /api/conversations?status=&q=&limit=&cursor=` | public directory: conversations whose creator set `openData`, minus any delisted under the Code of Conduct |
 | `GET /api/conversations/:id` | public info & counts |
 | `GET /api/conversations/:id/next?pid=<uuid>` | next statement for a participant to vote on |
-| `POST /api/conversations/:id/votes` `{pid,sid,value:1\|-1\|0}` | cast a vote (1 = agree) |
-| `POST /api/conversations/:id/statements` `{pid,text}` | submit a statement (≤280 chars) |
-| `GET /api/conversations/:id/results` | clustering, representative statements, consensus (JSON) |
+| `POST /api/conversations/:id/votes` `{pid,sid,value:1\|-1\|0}` | cast a vote (1 = agree); requires the `X-Polis-Admission` token issued by `POST /api/conversations/:id/admit` for that pid |
+| `POST /api/conversations/:id/statements` `{pid,text}` | submit a statement (≤280 chars); requires the same `X-Polis-Admission` token as `/votes` |
+| `GET /api/conversations/:id/results` | clustering, representative statements, consensus (JSON); the personal "you" point for a pid is returned only with a valid admission token for that pid |
 | `GET /api/conversations/:id/synthesis` | async AI deliberation synthesis, themes, common ground, tensions (JSON) |
 | `GET /api/conversations/:id/export/{comments,votes,statements}.csv` | anonymized export (`Authorization: Bearer <adminToken>`, or public when `openData` — approved rows only for public callers; do not pass tokens in query strings). `comments.csv` has the same header as a pol.is report export, so tools like [Sensemaker](https://make.vtaiwan.tw/) read it as-is |
 | `GET/POST /api/conversations/:id/admin*` | moderation & settings (`Authorization: Bearer <adminToken>`) |
 
-- `pid` is a participant-generated UUID (the web UI stores it in localStorage). When driving multiple simulated participants, use one fixed UUID per participant.
+- `pid` is a participant-generated UUID (the web UI stores it in localStorage). When driving multiple simulated participants, use one fixed UUID per participant. Get the admission token first via `POST /api/conversations/:id/admit` for that pid, then send it as the `X-Polis-Admission` header on both `/votes` and `/statements`.
 - Share links: participate `/c/:id`, report `/r/:id`, admin `/a/:id#token=…` (the token lives in the URL fragment and never reaches server logs).
 - Clustering appears once 4+ participants have each voted on min(7, statement count) statements.
 
@@ -82,6 +82,7 @@ remote MCP; the REST API remains the fallback and browser-facing interface.
 - Public enumeration includes only `openData=true` conversations.
 - Exact public conversation details remain readable by ID, matching the web report.
 - **Separate read-only vs admin MCP configs:** participant-submitted text is untrusted input. Keep general browsing/analysis MCP clients unauthenticated (read-only), and attach admin credentials only in dedicated moderation/admin sessions.
+- **Anonymous MCP participation:** `cast_vote` and `submit_statement` accept an optional `admissionToken` argument (the `X-Polis-Admission` token from `POST /api/conversations/:id/admit`); when Turnstile is configured on the deployment it is required. `get_conversation_results` returns a participant's personal point only for the global admin.
 - **Per-conversation `adminToken` transcript risk:** per-conversation admin tools accept `adminToken` as a tool argument, which is recorded in LLM client transcripts. Rotate the token if a transcript is shared or persisted.
 - **Global MCP token & dual-slot rotation:** private enumeration, global admin, takedowns, and registry backfill require a bearer token matching `MCP_ADMIN_TOKEN` (or secondary slot `MCP_ADMIN_TOKEN_NEXT` during zero-downtime rotation). Never print or commit either secret.
 - Full tool/resource/prompt, security boundary, rotation, and registry migration instructions: [docs/mcp.md](docs/mcp.md) and [docs/security-ops.md](docs/security-ops.md).
