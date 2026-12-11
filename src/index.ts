@@ -1460,12 +1460,27 @@ async function handleConversationApi(
     if (request.method !== "GET") return methodNotAllowed(["GET"]);
     // M-20: Prefer X-Participant-Id header over ?pid= query param.
     const pidParam = request.headers.get("X-Participant-Id") ?? url.searchParams.get("pid");
-    const pid = pidParam ? requirePid(pidParam) : null;
+    const requestedPid = pidParam ? requirePid(pidParam) : null;
+    // X03-F2: only a valid admission token for this pid may personalize the response;
+    // otherwise fall through to the anonymous aggregate (you: null).
+    let pid: string | null = null;
+    if (requestedPid) {
+      const admission = await verifyRequestAdmission(
+        request,
+        undefined,
+        conversationId,
+        requestedPid,
+        now,
+        stub,
+        env,
+      );
+      if (admission.ok) pid = requestedPid;
+    }
     const results = await stub.getResults(pid, now);
     if (!results) return jsonError("not found", 404);
 
     // 有 pid（個人化坐標）一律 no-store；匿名統計瀏覽器不快取（max-age=0），由邊緣快取吸收 15s
-    const cacheControl = pid
+    const cacheControl = requestedPid
       ? "no-store, no-cache, must-revalidate"
       : "public, max-age=0, s-maxage=15";
     return json(results, 200, { "Cache-Control": cacheControl });
@@ -2179,40 +2194,26 @@ async function handleVote(
   const skipNext = body.skipNext === true;
 
   // M-01 / H1: Require a valid conversation-scoped HMAC-SHA256 admission token bound to (convId, pid, exp).
-  const headerToken = request.headers.get("X-Polis-Admission")?.trim() || "";
-  const bodyToken = typeof body.admissionToken === "string" ? body.admissionToken.trim() : "";
-  const admissionToken = headerToken || bodyToken;
-  if (!admissionToken || !parseAdmissionTokenParts(admissionToken, conversationId, pid, now)) {
+  const admission = await verifyRequestAdmission(
+    request,
+    typeof body.admissionToken === "string" ? body.admissionToken : undefined,
+    conversationId,
+    pid,
+    now,
+    stub,
+    env,
+  );
+  if (!admission.ok) {
+    if (admission.reason === "conversation_not_found") return jsonError("conversation not found", 404);
     logEvent("warn", "security.admission_denied", {
       conversationId,
-      reason: "missing_or_malformed_token",
+      reason: admission.reason,
     });
     return admissionRequiredError();
   }
 
   const supportsHotMeta = typeof stub.getHotMetadata === "function";
-  let hotMeta: CachedHotMetaEntry["meta"] = null;
-  if (supportsHotMeta) {
-    hotMeta = await getHotMetadataCached(stub, conversationId, now);
-    if (!hotMeta) return jsonError("conversation not found", 404);
-  }
-
-  const admissionValid = await verifyVoteAdmission(
-    admissionToken,
-    conversationId,
-    pid,
-    now,
-    hotMeta,
-    stub,
-    eEnv.ADMISSION_SECRET?.trim() || "",
-  );
-  if (!admissionValid) {
-    logEvent("warn", "security.admission_denied", {
-      conversationId,
-      reason: "invalid_signature",
-    });
-    return admissionRequiredError();
-  }
+  let hotMeta: CachedHotMetaEntry["meta"] = admission.hotMeta;
 
   const shardNs = env.VOTE_SHARD;
   if (shardNs && supportsHotMeta) {
@@ -2308,12 +2309,31 @@ async function handleSubmitStatement(
   if (!pid) return jsonError("valid pid required", 400);
   if (typeof body.text !== "string") return jsonError("text required", 400);
 
+  // C1: Require a valid conversation-scoped admission token, exactly as handleVote does,
+  // before any slot claim (precheck) or AI moderation spend.
+  const admission = await verifyRequestAdmission(
+    request,
+    typeof body.admissionToken === "string" ? body.admissionToken : undefined,
+    conversationId,
+    pid,
+    now,
+    stub,
+    env,
+  );
+  if (!admission.ok) {
+    if (admission.reason === "conversation_not_found") return jsonError("conversation not found", 404);
+    logEvent("warn", "security.admission_denied", {
+      conversationId,
+      reason: admission.reason,
+    });
+    return admissionRequiredError();
+  }
+
+  const hotMeta = admission.hotMeta;
+
   let ipHash: string | null = null;
   const clientIp = request.headers.get("CF-Connecting-IP");
-  const supportsHotMeta = typeof stub.getHotMetadata === "function";
-  if (clientIp && supportsHotMeta) {
-    const hotMeta = await getHotMetadataCached(stub, conversationId, now);
-    if (!hotMeta) return jsonError("conversation not found", 404);
+  if (clientIp && hotMeta) {
     ipHash = (await sha256Hex(`${hotMeta.dailySalt}:${clientIp}`)).slice(0, 32);
   }
 
@@ -2787,6 +2807,45 @@ async function verifyVoteAdmission(
     return await verifyAdmissionTokenLocal(token, conversationId, pid, fallbackSecret, envSecret, now);
   }
   return false;
+}
+
+type AdmissionVerification =
+  | { ok: true; admissionToken: string; hotMeta: CachedHotMetaEntry["meta"] }
+  | { ok: false; reason: "missing_or_malformed_token" | "invalid_signature" | "conversation_not_found" };
+
+async function verifyRequestAdmission(
+  request: Request,
+  bodyToken: string | undefined,
+  conversationId: string,
+  pid: string,
+  now: number,
+  stub: ExtendedConvStub,
+  env: Env,
+): Promise<AdmissionVerification> {
+  const headerToken = request.headers.get("X-Polis-Admission")?.trim() || "";
+  const admissionToken = headerToken || bodyToken?.trim() || "";
+  if (!admissionToken || !parseAdmissionTokenParts(admissionToken, conversationId, pid, now)) {
+    return { ok: false, reason: "missing_or_malformed_token" };
+  }
+
+  const supportsHotMeta = typeof stub.getHotMetadata === "function";
+  let hotMeta: CachedHotMetaEntry["meta"] = null;
+  if (supportsHotMeta) {
+    hotMeta = await getHotMetadataCached(stub, conversationId, now);
+    if (!hotMeta) return { ok: false, reason: "conversation_not_found" };
+  }
+
+  const admissionValid = await verifyVoteAdmission(
+    admissionToken,
+    conversationId,
+    pid,
+    now,
+    hotMeta,
+    stub,
+    asEdgeEnv(env).ADMISSION_SECRET?.trim() || "",
+  );
+  if (!admissionValid) return { ok: false, reason: "invalid_signature" };
+  return { ok: true, admissionToken, hotMeta };
 }
 
 async function verifyTurnstileToken(

@@ -423,9 +423,17 @@ describe("Edge HTTP Security Hardening", () => {
   // ---- 2. M-02 / H2 + M-34 + M-58 ----
   describe("M-02 / H2 + M-34 + M-58: Statement moderation budget, missing AI fail-closed, settingsRevision", () => {
     it("holds pending instead of falling back to autoApprove when env.AI is missing and aiModeration !== 'off' (M-34)", async () => {
+      const hotMeta = makeBaseHotMeta({ aiModeration: "auto" });
+      const admissionToken = await _internal.signAdmissionToken(
+        VALID_CID,
+        VALID_PID,
+        Math.floor(Date.now() / 1000) + 3600,
+        hotMeta.admissionSecret,
+        "",
+      );
       const submitStatement = vi.fn().mockResolvedValue({ ok: true, status: "pending", sid: 5 });
       const stub = {
-        getHotMetadata: vi.fn().mockResolvedValue(makeBaseHotMeta({ aiModeration: "auto" })),
+        getHotMetadata: vi.fn().mockResolvedValue(hotMeta),
         precheckStatementSubmission: vi.fn().mockResolvedValue({
           ok: true,
           aiModeration: "auto",
@@ -446,7 +454,11 @@ describe("Edge HTTP Security Hardening", () => {
       const res = await worker.fetch(
         new Request(`https://polis.tw/api/conversations/${VALID_CID}/statements`, {
           method: "POST",
-          headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.1" },
+          headers: {
+            "Content-Type": "application/json",
+            "CF-Connecting-IP": "198.51.100.1",
+            "X-Polis-Admission": admissionToken,
+          },
           body: JSON.stringify({ pid: VALID_PID, text: "Candidate statement" }),
         }),
         env,
@@ -461,10 +473,18 @@ describe("Edge HTTP Security Hardening", () => {
     });
 
     it("fails closed to pending when NEURON_COORDINATOR is absent during AI moderation (M-02)", async () => {
+      const hotMeta = makeBaseHotMeta({ aiModeration: "auto" });
+      const admissionToken = await _internal.signAdmissionToken(
+        VALID_CID,
+        VALID_PID,
+        Math.floor(Date.now() / 1000) + 3600,
+        hotMeta.admissionSecret,
+        "",
+      );
       const aiRun = vi.fn();
       const submitStatement = vi.fn().mockResolvedValue({ ok: true, status: "pending", sid: 6 });
       const stub = {
-        getHotMetadata: vi.fn().mockResolvedValue(makeBaseHotMeta({ aiModeration: "auto" })),
+        getHotMetadata: vi.fn().mockResolvedValue(hotMeta),
         precheckStatementSubmission: vi.fn().mockResolvedValue({
           ok: true,
           aiModeration: "auto",
@@ -486,7 +506,7 @@ describe("Edge HTTP Security Hardening", () => {
       const res = await worker.fetch(
         new Request(`https://polis.tw/api/conversations/${VALID_CID}/statements`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "X-Polis-Admission": admissionToken },
           body: JSON.stringify({ pid: VALID_PID, text: "Candidate statement" }),
         }),
         env,
@@ -517,6 +537,75 @@ describe("Edge HTTP Security Hardening", () => {
       // Fail closed on missing coordinator or invalid neuron value
       expect(await budget.reserve(-1)).toBe(false);
       expect(await _internal.createModerationBudget({} as any, VALID_CID).reserve(10)).toBe(false);
+    });
+
+    it("C1 regression: POST /statements requires a valid admission token before precheck/moderation", async () => {
+      const hotMeta = makeBaseHotMeta({ aiModeration: "auto" });
+      const getHotMetadata = vi.fn().mockResolvedValue(hotMeta);
+      const precheckStatementSubmission = vi.fn().mockResolvedValue({
+        ok: true,
+        aiModeration: "auto",
+        topic: "Topic",
+        description: "Desc",
+        originalLang: "en",
+        approvedTexts: [],
+        settingsRevision: 7,
+        slotClaimed: true,
+      });
+      const submitStatement = vi.fn().mockResolvedValue({ ok: true, status: "pending", sid: 9 });
+      const stub = { getHotMetadata, precheckStatementSubmission, submitStatement };
+      const env = { CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) } } as any;
+
+      const expSec = Math.floor(Date.now() / 1000) + 3600;
+      const validToken = await _internal.signAdmissionToken(
+        VALID_CID,
+        VALID_PID,
+        expSec,
+        hotMeta.admissionSecret,
+        "",
+      );
+      const forgedToken = await _internal.signAdmissionToken(
+        VALID_CID,
+        VALID_PID,
+        expSec,
+        "wrong-secret",
+        "",
+      );
+      const statementReq = (headers: Record<string, string> = {}) =>
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/statements`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...headers },
+          body: JSON.stringify({ pid: VALID_PID, text: "Candidate statement" }),
+        });
+
+      // Missing token -> 403 admission_required with no DO calls (mirrors the vote gate)
+      const rMissing = await worker.fetch(statementReq(), env, makeExecCtx());
+      expect(rMissing.status).toBe(403);
+      expect(await rMissing.json()).toEqual({ error: "admission required", code: "admission_required" });
+      expect(getHotMetadata).not.toHaveBeenCalled();
+      expect(precheckStatementSubmission).not.toHaveBeenCalled();
+      expect(submitStatement).not.toHaveBeenCalled();
+
+      // Forged signature -> 403 before precheck/moderation
+      const rForged = await worker.fetch(
+        statementReq({ "X-Polis-Admission": forgedToken }),
+        env,
+        makeExecCtx(),
+      );
+      expect(rForged.status).toBe(403);
+      expect(((await rForged.json()) as any).code).toBe("admission_required");
+      expect(precheckStatementSubmission).not.toHaveBeenCalled();
+      expect(submitStatement).not.toHaveBeenCalled();
+
+      // Valid token -> proceeds to precheck and submission
+      const rOk = await worker.fetch(
+        statementReq({ "X-Polis-Admission": validToken }),
+        env,
+        makeExecCtx(),
+      );
+      expect(rOk.status).toBe(200);
+      expect(precheckStatementSubmission).toHaveBeenCalledTimes(1);
+      expect(submitStatement).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -1103,9 +1192,79 @@ describe("Edge HTTP Security Hardening", () => {
       );
       expect(resultsRes.status).toBe(200);
       expect(resultsRes.headers.get("Cache-Control")).toContain("no-store");
-      expect(stub.getResults).toHaveBeenCalledWith(VALID_PID, expect.any(Number));
+      // X03-F2: a pid alone (no admission token) must not personalize /results.
+      expect(stub.getResults).toHaveBeenCalledWith(null, expect.any(Number));
       expect(matchSpy).not.toHaveBeenCalled();
       expect(putSpy).not.toHaveBeenCalled();
+    });
+
+    it("X03-F2 regression: GET /results with pid but no valid admission token returns anonymous you:null", async () => {
+      const hotMeta = makeBaseHotMeta();
+      const getResults = vi.fn().mockImplementation(async (pid: string | null) => ({
+        result: { ok: true },
+        you: pid ? { x: 1, y: 0, group: 0 } : null,
+      }));
+      const stub = {
+        getHotMetadata: vi.fn().mockResolvedValue(hotMeta),
+        getResults,
+      };
+      const env = { CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) } } as any;
+
+      const expSec = Math.floor(Date.now() / 1000) + 3600;
+      const validToken = await _internal.signAdmissionToken(
+        VALID_CID,
+        VALID_PID,
+        expSec,
+        hotMeta.admissionSecret,
+        "",
+      );
+      const forgedToken = await _internal.signAdmissionToken(
+        VALID_CID,
+        VALID_PID,
+        expSec,
+        "wrong-secret",
+        "",
+      );
+
+      // No token: anonymous aggregate even though a pid was supplied
+      const anonRes = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results?pid=${VALID_PID}`),
+        env,
+        makeExecCtx(),
+      );
+      expect(anonRes.status).toBe(200);
+      expect(anonRes.headers.get("Cache-Control")).toContain("no-store");
+      expect(((await anonRes.json()) as any).you).toBeNull();
+      expect(getResults).toHaveBeenCalledWith(null, expect.any(Number));
+      getResults.mockClear();
+
+      // Forged token: still anonymous
+      const forgedRes = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, {
+          headers: {
+            "X-Participant-Id": VALID_PID,
+            "X-Polis-Admission": forgedToken,
+          },
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(forgedRes.status).toBe(200);
+      expect(((await forgedRes.json()) as any).you).toBeNull();
+      expect(getResults).toHaveBeenCalledWith(null, expect.any(Number));
+      getResults.mockClear();
+
+      // Valid token for this pid: personal point is returned
+      const okRes = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results?pid=${VALID_PID}`, {
+          headers: { "X-Polis-Admission": validToken },
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(okRes.status).toBe(200);
+      expect(((await okRes.json()) as any).you).toEqual({ x: 1, y: 0, group: 0 });
+      expect(getResults).toHaveBeenCalledWith(VALID_PID, expect.any(Number));
     });
 
     it("rejects ?token= query parameter fallback on admin and export routes (M-21)", async () => {
@@ -1231,7 +1390,14 @@ describe("Edge HTTP Security Hardening", () => {
       );
       expect(crossSite.status).toBe(403);
 
-      // Delib Origin allowed on participant /statements
+      // Delib Origin allowed on participant /statements (with a valid admission token)
+      const delibToken = await _internal.signAdmissionToken(
+        VALID_CID,
+        VALID_PID,
+        Math.floor(Date.now() / 1000) + 3600,
+        makeBaseHotMeta().admissionSecret,
+        "",
+      );
       const delibStmt = await worker.fetch(
         new Request(`https://polis.tw/api/conversations/${VALID_CID}/statements`, {
           method: "POST",
@@ -1239,6 +1405,7 @@ describe("Edge HTTP Security Hardening", () => {
             "Content-Type": "application/json",
             Origin: "https://delib.mashbean.net",
             "Sec-Fetch-Site": "cross-site",
+            "X-Polis-Admission": delibToken,
           },
           body: JSON.stringify({ pid: VALID_PID, text: "From Delib" }),
         }),
@@ -1331,7 +1498,7 @@ describe("Edge HTTP Security Hardening", () => {
         const stmtRes = await worker.fetch(
           new Request(`https://polis.tw/api/conversations/${VALID_CID}/statements`, {
             method: "POST",
-            headers: commonHeaders,
+            headers: { ...commonHeaders, "X-Polis-Admission": admissionToken },
             body: JSON.stringify({ pid: VALID_PID, text: "From newsletter in-app browser" }),
           }),
           env,

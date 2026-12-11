@@ -1002,9 +1002,11 @@ submitButton.addEventListener("click", async () => {
   submitBusy = true;
   submitButton.disabled = true;
   try {
+    const admissionToken = await ensureAdmissionToken();
     const result = await api(`/api/conversations/${convId}/statements`, {
       method: "POST",
       retries: 0,
+      headers: { "X-Polis-Admission": admissionToken },
       body: { pid, text, lang },
     });
     textarea.value = "";

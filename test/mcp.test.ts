@@ -664,6 +664,138 @@ describe("M-02 / H2 + M-06 + M-34: submit_statement IP hashing, atomic slot prec
       { slotClaimed: true, expectedSettingsRev: 1 },
     );
   });
+
+  it("C1 regression: MCP submit_statement runs server-side admission for anonymous callers and stops on rejection", async () => {
+    const dailySalt = "2026-12-09-salt-c1";
+    const clientIp = "203.0.113.42";
+    const expectedIpHash = (await serviceMod.sha256Hex(`${dailySalt}:${clientIp}`)).slice(0, 32);
+    const issueAdmissionToken = vi.fn().mockResolvedValue({
+      ok: false,
+      error: "too many new participants from this IP",
+      status: 429,
+    });
+    const claimSubmissionSlot = vi.fn().mockResolvedValue({
+      ok: true,
+      aiModeration: "off",
+      topic: "Topic",
+      description: "",
+      originalLang: "en",
+      approvedTexts: [],
+      slotClaimed: true,
+      settingsRevision: 1,
+    });
+    const submitStatement = vi.fn().mockResolvedValue({ ok: true, status: "approved", sid: 2, originalLang: "en" });
+
+    const env = makeConversationEnv({
+      [`conv:${VALID_CONV_ID}`]: {
+        isConversation: vi.fn().mockResolvedValue(true),
+        getHotMetadata: vi.fn().mockResolvedValue({
+          id: VALID_CONV_ID,
+          status: "open",
+          allowSubmissions: true,
+          autoApprove: true,
+          aiModeration: "off",
+          approvedSids: [1],
+          shardCount: 16,
+          dailySalt,
+          originalLang: "en",
+        }),
+        issueAdmissionToken,
+        claimSubmissionSlot,
+        submitStatement,
+      },
+    });
+
+    const res = await mcpRpc(env, { globalAdmin: false, clientIp }, "tools/call", {
+      name: "submit_statement",
+      arguments: { conversationId: VALID_CONV_ID, pid: VALID_PID, text: "Unadmitted statement" },
+    });
+
+    expect(res.result?.isError).toBe(true);
+    expect(issueAdmissionToken).toHaveBeenCalledWith(VALID_PID, expectedIpHash, expect.any(Number), {
+      turnstileVerified: false,
+    });
+    expect(claimSubmissionSlot).not.toHaveBeenCalled();
+    expect(submitStatement).not.toHaveBeenCalled();
+  });
+
+  it("C1 regression: MCP submit_statement global admin skips server-side admission", async () => {
+    const issueAdmissionToken = vi.fn().mockResolvedValue({
+      ok: false,
+      error: "too many new participants from this IP",
+      status: 429,
+    });
+    const precheckStatementSubmission = vi.fn().mockResolvedValue({
+      ok: true,
+      aiModeration: "off",
+      topic: "Topic",
+      description: "",
+      originalLang: "en",
+      approvedTexts: [],
+    });
+    const submitStatement = vi.fn().mockResolvedValue({ ok: true, status: "approved", sid: 3, originalLang: "en" });
+
+    const env = makeConversationEnv({
+      [`conv:${VALID_CONV_ID}`]: {
+        isConversation: vi.fn().mockResolvedValue(true),
+        getHotMetadata: vi.fn().mockResolvedValue({
+          id: VALID_CONV_ID,
+          status: "open",
+          allowSubmissions: true,
+          autoApprove: true,
+          aiModeration: "off",
+          approvedSids: [1],
+          shardCount: 16,
+          dailySalt: "salt-c1-admin",
+          originalLang: "en",
+        }),
+        issueAdmissionToken,
+        precheckStatementSubmission,
+        submitStatement,
+      },
+    });
+
+    const res = await mcpRpc(env, { globalAdmin: true, clientIp: "203.0.113.43" }, "tools/call", {
+      name: "submit_statement",
+      arguments: { conversationId: VALID_CONV_ID, pid: VALID_PID, text: "Admin statement" },
+    });
+
+    expect(res.result?.isError).not.toBe(true);
+    expect(issueAdmissionToken).not.toHaveBeenCalled();
+    expect(submitStatement).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("X03-F2 regression: get_conversation_results personal point gating", () => {
+  it("X03-F2 regression: MCP get_conversation_results returns you only for the global admin", async () => {
+    const getResults = vi.fn().mockImplementation(async (pid: string | null) => ({
+      result: { ok: true },
+      you: pid ? { x: 1, y: 0, group: 0 } : null,
+    }));
+    const env = makeConversationEnv({
+      [`conv:${VALID_CONV_ID}`]: {
+        isConversation: vi.fn().mockResolvedValue(true),
+        getResults,
+      },
+    });
+
+    const anon = await mcpRpc(env, { globalAdmin: false }, "tools/call", {
+      name: "get_conversation_results",
+      arguments: { conversationId: VALID_CONV_ID, pid: VALID_PID },
+    });
+    expect(anon.result?.isError).not.toBe(true);
+    expect(getResults).toHaveBeenCalledWith(null, expect.any(Number));
+    expect((anon.result?.structuredContent as any)?.data?.you).toBeNull();
+    getResults.mockClear();
+
+    const admin = await mcpRpc(env, { globalAdmin: true }, "tools/call", {
+      name: "get_conversation_results",
+      arguments: { conversationId: VALID_CONV_ID, pid: VALID_PID },
+    });
+    expect(admin.result?.isError).not.toBe(true);
+    expect(getResults).toHaveBeenCalledWith(VALID_PID, expect.any(Number));
+    expect((admin.result?.structuredContent as any)?.data?.you).toEqual({ x: 1, y: 0, group: 0 });
+  });
 });
 
 describe("M-01 / H1 defense + M-23: cast_vote per-IP admission and throttling", () => {

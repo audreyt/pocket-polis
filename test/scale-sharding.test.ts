@@ -403,7 +403,9 @@ describe("Sharding, zero-coordinator hot votes, idempotent alarms, & SQLITE_TOOB
     );
 
     const pidRes = await worker.fetch(
-      new Request(`https://example.test/api/conversations/${cid}/results?pid=${pid}`),
+      new Request(`https://example.test/api/conversations/${cid}/results?pid=${pid}`, {
+        headers: { "X-Polis-Admission": admission },
+      }),
       h.env,
       h.execCtx,
     );
@@ -648,16 +650,25 @@ describe("Multilingual APIs, rate limiting, caps, duplicate rejection, and admin
     const convStub = h.convInstances.get(`conv:${cid}`)!;
 
     const pid1 = crypto.randomUUID();
-    const submit = (pid: string, text: string, ip = "198.51.100.10") =>
-      worker.fetch(
+    const submitAdmissionTokens = new Map<string, string>();
+    const submit = async (pid: string, text: string, ip = "198.51.100.10") => {
+      if (!submitAdmissionTokens.has(pid)) {
+        submitAdmissionTokens.set(pid, await h.admit(cid, pid));
+      }
+      return worker.fetch(
         new Request(`https://example.test/api/conversations/${cid}/statements`, {
           method: "POST",
-          headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
+          headers: {
+            "Content-Type": "application/json",
+            "CF-Connecting-IP": ip,
+            "X-Polis-Admission": submitAdmissionTokens.get(pid)!,
+          },
           body: JSON.stringify({ pid, text }),
         }),
         h.env,
         h.execCtx,
       );
+    };
 
     // Duplicate normalized statement rejection -> 409 duplicate_statement
     const dupRes = await submit(pid1, "  initial approved statement!!  ");
@@ -824,11 +835,17 @@ describe("Multilingual APIs, rate limiting, caps, duplicate rejection, and admin
     }
 
     // 501st pending submission fails with statement_limit
+    const overPendingPid = crypto.randomUUID();
+    const overPendingAdmission = await h.admit(cid, overPendingPid);
     const overPending = await worker.fetch(
       new Request(`https://example.test/api/conversations/${cid}/statements`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "192.0.2.1" },
-        body: JSON.stringify({ pid: crypto.randomUUID(), text: "Pending 501" }),
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "192.0.2.1",
+          "X-Polis-Admission": overPendingAdmission,
+        },
+        body: JSON.stringify({ pid: overPendingPid, text: "Pending 501" }),
       }),
       h.env,
       h.execCtx,
@@ -1017,11 +1034,17 @@ describe("Multilingual APIs, rate limiting, caps, duplicate rejection, and admin
         expect(deletedUrls).toContain(`https://example.test/api/conversations/${cid}/statements-public?lang=${enc}`);
       }
 
+      const subPid = crypto.randomUUID();
+      const subAdmission = await h.admit(cid, subPid);
       const subDisabledRes = await worker.fetch(
         new Request(`https://example.test/api/conversations/${cid}/statements`, {
           method: "POST",
-          headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.55" },
-          body: JSON.stringify({ pid: crypto.randomUUID(), text: "Attempt while paused" }),
+          headers: {
+            "Content-Type": "application/json",
+            "CF-Connecting-IP": "198.51.100.55",
+            "X-Polis-Admission": subAdmission,
+          },
+          body: JSON.stringify({ pid: subPid, text: "Attempt while paused" }),
         }),
         h.env,
         h.execCtx,
@@ -1046,8 +1069,12 @@ describe("Multilingual APIs, rate limiting, caps, duplicate rejection, and admin
       const closedSubRes = await worker.fetch(
         new Request(`https://example.test/api/conversations/${cid}/statements`, {
           method: "POST",
-          headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.55" },
-          body: JSON.stringify({ pid: crypto.randomUUID(), text: "Attempt while closed" }),
+          headers: {
+            "Content-Type": "application/json",
+            "CF-Connecting-IP": "198.51.100.55",
+            "X-Polis-Admission": subAdmission,
+          },
+          body: JSON.stringify({ pid: subPid, text: "Attempt while closed" }),
         }),
         h.env,
         h.execCtx,

@@ -725,12 +725,30 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     expect(createRes.status).toBe(201);
     const { conversationId: cid, adminToken } = (await createRes.json()) as any;
 
+    const admit = async (pid: string) => {
+      const admitRes = await worker.fetch(
+        new Request(`https://example.test/api/conversations/${cid}/admit`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pid }),
+        }),
+        h.env,
+        h.execCtx,
+      );
+      expect(admitRes.status).toBe(200);
+      return ((await admitRes.json()) as any).admissionToken as string;
+    };
+
     // 1. PII / spam statement -> rejected 422 and NOT public
     const pidSpam = crypto.randomUUID();
     const spamRes = await worker.fetch(
       new Request(`https://example.test/api/conversations/${cid}/statements`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.10" },
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.10",
+          "X-Polis-Admission": await admit(pidSpam),
+        },
         body: JSON.stringify({ pid: pidSpam, text: "Contact bob@example.com for deals!" }),
       }),
       h.env,
@@ -744,7 +762,11 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     const goodRes = await worker.fetch(
       new Request(`https://example.test/api/conversations/${cid}/statements`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.11" },
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.11",
+          "X-Polis-Admission": await admit(pidGood),
+        },
         body: JSON.stringify({
           pid: pidGood,
           text: "Les citoyens doivent pouvoir auditer l'IA publique.",
@@ -973,6 +995,20 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     );
     const { conversationId: cid } = (await createRes.json()) as any;
 
+    const admit = async (pid: string) => {
+      const admitRes = await worker.fetch(
+        new Request(`https://example.test/api/conversations/${cid}/admit`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pid }),
+        }),
+        h.env,
+        h.execCtx,
+      );
+      expect(admitRes.status).toBe(200);
+      return ((await admitRes.json()) as any).admissionToken as string;
+    };
+
     // 2. Reject boolean / string sid on POST /votes
     for (const badSid of [true, "1", 0, -1, 1.5]) {
       const vr = await worker.fetch(
@@ -1001,12 +1037,17 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     expect(((await bigMultiByte.json()) as any).error).toBe("request body too large");
 
     // 4. Strip NUL/BEL control bytes and RLO bidi override on submission
+    const dirtyPid = crypto.randomUUID();
     const dirtyRes = await worker.fetch(
       new Request(`https://example.test/api/conversations/${cid}/statements`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.78" },
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.78",
+          "X-Polis-Admission": await admit(dirtyPid),
+        },
         body: JSON.stringify({
-          pid: crypto.randomUUID(),
+          pid: dirtyPid,
           text: "Public AI evaluation\u0000\u0007 logs \u202Eshould be open.",
         }),
       }),
@@ -1016,12 +1057,17 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     expect(dirtyRes.status).toBe(200);
 
     // 5. Submit a minority zh-TW statement and verify synthesis stays English (originalLang: "en")
+    const zhPid = crypto.randomUUID();
     const zhRes = await worker.fetch(
       new Request(`https://example.test/api/conversations/${cid}/statements`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.79" },
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.79",
+          "X-Polis-Admission": await admit(zhPid),
+        },
         body: JSON.stringify({
-          pid: crypto.randomUUID(),
+          pid: zhPid,
           lang: "zh-TW",
           text: "大會應保障全球公平參與。",
         }),
@@ -1145,12 +1191,31 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     const { conversationId: cid, adminToken } = (await createRes.json()) as any;
     const convStub = h.convInstances.get(`conv:${cid}`)!;
 
+    const admit = async (pid: string) => {
+      const admitRes = await worker.fetch(
+        new Request(`https://example.test/api/conversations/${cid}/admit`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pid }),
+        }),
+        h.env,
+        h.execCtx,
+      );
+      expect(admitRes.status).toBe(200);
+      return ((await admitRes.json()) as any).admissionToken as string;
+    };
+    const subPid = crypto.randomUUID();
+
     // Submit a participant statement while Ember is unavailable -> translated by Gemma
     const subRes = await worker.fetch(
       new Request(`https://example.test/api/conversations/${cid}/statements`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.44" },
-        body: JSON.stringify({ pid: crypto.randomUUID(), lang: "en", text: "Publish plain summaries early." }),
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.44",
+          "X-Polis-Admission": await admit(subPid),
+        },
+        body: JSON.stringify({ pid: subPid, lang: "en", text: "Publish plain summaries early." }),
       }),
       h.env,
       h.execCtx,

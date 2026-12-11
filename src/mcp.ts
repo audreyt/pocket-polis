@@ -493,7 +493,9 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
     async ({ conversationId, pid }) => {
       const stub = await getConversation(env, conversationId);
       if (!stub) return toolError("conversation not found");
-      const results = await stub.getResults(pid ?? null, Date.now());
+      // X03-F2: only the global admin may receive the personal `you` point;
+      // other callers get the anonymous aggregate.
+      const results = await stub.getResults(access.globalAdmin ? (pid ?? null) : null, Date.now());
       return results ? untrustedToolResult(results) : toolError("conversation not found");
     },
   );
@@ -664,6 +666,20 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
       const hotMeta = supportsHotMeta ? await stubExt.getHotMetadata!(now) : null;
       if (supportsHotMeta && !hotMeta) return toolError("conversation not found");
       const ipHash = await computeConversationIpHash(stubExt, hotMeta, access, now);
+
+      // C1: Anonymous MCP callers must pass the same server-side per-IP admission step
+      // as cast_vote before any slot claim or moderation spend. Global admins are trusted.
+      if (!access.globalAdmin && typeof stubExt.issueAdmissionToken === "function") {
+        const admission = await stubExt.issueAdmissionToken(pid, ipHash, now, { turnstileVerified: false });
+        if (!admission.ok) {
+          logEvent("warn", "security.admission_denied", {
+            surface: "mcp",
+            conversationId,
+            reason: "mcp_admission_rejected",
+          });
+          return toolError(admission.error || "statement admission rejected");
+        }
+      }
 
       // M-02 / H2 + M-34 + M-58: always run atomic slot precheck BEFORE moderation regardless of env.AI.
       let aiDecision: ModerationDecisionResult | undefined;
