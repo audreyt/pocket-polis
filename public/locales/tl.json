@@ -158,6 +158,8 @@
   "r.diverseTensionsTitle": "Espektrum ng magkakaibang tensyon",
   "r.diverseTensionsHint": "Direktang pinili mula sa mga pinagtatalunang pahayag gamit ang DiverseBJR (arXiv:2602.15439) nang walang paghahati ng grupo, bilang katuwang ng karaniwang batayan.",
   "r.diverseTensionsCoverage": "{count} paninindigan · sakop ang {pct}% ({covered}/{total} katao)",
+  "r.stanceAgree": "Pananaw na sumasang-ayon · {pct}%",
+  "r.stanceDisagree": "Pananaw na hindi sumasang-ayon · {pct}%",
   "m.liveTitle": "Live na mapa ng opinyon",
   "m.fullReport": "Buong ulat",
   "m.interactHint": "I-click ang anumang kumpol para sa buod nito, o bumalik sa “Hindi karaniwang pagkakaisa” para makita ang pinagsasaluhang prinsipyo at magkakaibang tensyon.",

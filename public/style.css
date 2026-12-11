@@ -3166,6 +3166,12 @@ body.present-mode .diverse-tensions-present {
   margin-top: 0.4rem;
 }
 
+.inspector-stmt-card .inspector-vote-bar {
+  height: 6px;
+  margin-top: 0.4rem;
+  max-width: 100%;
+}
+
 body.present-mode .diverse-tensions-card {
   padding: 0.68rem 0.95rem;
   border-width: 1.5px;

@@ -158,6 +158,8 @@
   "r.diverseTensionsTitle": "विविध तनाव स्पेक्ट्रम",
   "r.diverseTensionsHint": "समूह विभाजन पर निर्भर हुए बिना DiverseBJR (arXiv:2602.15439) से गैर-दोहराव वाले मतभेद चुने गए हैं, जो साझा आधार के पूरक हैं।",
   "r.diverseTensionsCoverage": "{count} प्रमुख रुख · {pct}% कवरेज ({covered}/{total} प्रतिभागी)",
+  "r.stanceAgree": "सहमति पक्ष · {pct}%",
+  "r.stanceDisagree": "असहमति पक्ष · {pct}%",
   "m.liveTitle": "लाइव मत मानचित्र",
   "m.fullReport": "पूरा प्रतिवेदन",
   "m.interactHint": "किसी समूह का सारांश देखने के लिए क्लस्टर पर क्लिक करें, या साझा सिद्धांतों व विविध तनावों को एक साथ देखने के लिए ‘असाधारण साझा आधार’ पर लौटें।",

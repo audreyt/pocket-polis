@@ -158,6 +158,8 @@
   "r.diverseTensionsTitle": "Espectro de tensiones diversas",
   "r.diverseTensionsHint": "Seleccionado directamente de declaraciones en disputa mediante DiverseBJR (arXiv:2602.15439) sin depender de particiones de grupos, como complemento al terreno común.",
   "r.diverseTensionsCoverage": "{count} posturas · cubre el {pct}% ({covered}/{total} personas)",
+  "r.stanceAgree": "Postura a favor · {pct}%",
+  "r.stanceDisagree": "Postura en contra · {pct}%",
   "m.liveTitle": "Mapa de opinión en vivo",
   "m.fullReport": "Informe completo",
   "m.interactHint": "Haz clic en un grupo para ver su resumen, o vuelve a «Terreno común inesperado» para explorar principios compartidos y tensiones diversas.",

@@ -158,6 +158,8 @@
   "r.diverseTensionsTitle": "Spettro delle tensioni diverse",
   "r.diverseTensionsHint": "Selezionato direttamente dalle dichiarazioni contese tramite DiverseBJR (arXiv:2602.15439) senza suddivisione in gruppi, a complemento dei punti in comune.",
   "r.diverseTensionsCoverage": "{count} posizioni · copre il {pct}% ({covered}/{total} persone)",
+  "r.stanceAgree": "Posizione favorevole · {pct}%",
+  "r.stanceDisagree": "Posizione contraria · {pct}%",
   "m.liveTitle": "Mappa delle opinioni dal vivo",
   "m.fullReport": "Rapporto completo",
   "m.interactHint": "Fai clic su un gruppo per vederne la sintesi, oppure torna a «Punti in comune inattesi» per consultare principi condivisi e tensioni diverse.",

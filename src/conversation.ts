@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { computeMath, privacySafeMathResult } from "./math/pipeline";
+import { computeMath, MIN_GROUP_STATS_SIZE, privacySafeMathResult } from "./math/pipeline";
 import { projectSingleParticipant } from "./math/pca";
 import { logEvent } from "./log";
 import {
@@ -2207,7 +2207,19 @@ export class Conversation extends DurableObject<Env> {
           ...(cache.publicResult.consensus?.disagree ?? []),
         ].some((c) => c.minGroupProb === undefined),
     );
-    if (!fresh || missingDiverseTensions || missingConsensusMinGroupProb) {
+    const hasUnsafeDiverseStance = Boolean(
+      cache?.publicResult.diverseTensions?.stances?.some((s) => {
+        const tot = cache.publicResult.statementStats.find((st) => st.sid === s.sid);
+        if (!tot) return true;
+        let cSeen = 0;
+        for (const g of cache.publicResult.groups) {
+          cSeen += g.statementStats?.find((st) => st.sid === s.sid)?.seen ?? 0;
+        }
+        const residual = tot.seen - cSeen;
+        return residual !== 0 && residual < MIN_GROUP_STATS_SIZE;
+      }),
+    );
+    if (!fresh || missingDiverseTensions || missingConsensusMinGroupProb || hasUnsafeDiverseStance) {
       // 冷啟動尚無任何快取快照，或舊版 v7 快取缺少 diverseTensions / minGroupProb 欄位時，透過單飛 recomputeOnce 立即補算一次
       fresh = await this.recomputeOnce(id, now);
     } else if (stale) {

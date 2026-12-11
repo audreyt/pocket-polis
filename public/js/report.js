@@ -917,20 +917,25 @@ function buildDiverseTensionsCard(result) {
     ),
   });
 
+  const globalStatMap = new Map((result.statementStats || []).map((s) => [s.sid, s]));
   const list = el("div", { class: "diverse-stance-list" });
   dt.stances.forEach((stance, idx) => {
     const stmt = statementIndex.get(stance.sid);
     const [bodyNode, toggleBtn] = buildStatementTextNode(stmt, `#${stance.sid}`);
-    const seen = Math.max(1, stance.seen || 1);
-    const dirVotes = stance.direction === "agree" ? stance.agrees : stance.disagrees;
+    const stat = globalStatMap.get(stance.sid) || stance;
+    const seen = Math.max(1, stat.seen || 1);
+    const dirVotes = stance.direction === "agree" ? stat.agrees : stat.disagrees;
     const dirPct = Math.round((dirVotes / seen) * 100);
-    const dirWord = stance.direction === "agree" ? t("r.agreeWord") : t("r.disagreeWord");
+    const dirTagText =
+      stance.direction === "agree"
+        ? tf("r.stanceAgree", "同意立場 · {pct}%", "Agree stance · {pct}%", { pct: formatNumber(dirPct, lang) })
+        : tf("r.stanceDisagree", "不同意立場 · {pct}%", "Disagree stance · {pct}%", { pct: formatNumber(dirPct, lang) });
 
     const bar = el("div", { class: "vote-bar" });
     for (const [cls, n] of [
-      ["agree", stance.agrees],
-      ["disagree", stance.disagrees],
-      ["pass", stance.passes],
+      ["agree", stat.agrees],
+      ["disagree", stat.disagrees],
+      ["pass", stat.passes],
     ]) {
       const seg = el("div", { class: cls });
       seg.style.width = `${(n / seen) * 100}%`;
@@ -938,10 +943,10 @@ function buildDiverseTensionsCard(result) {
     }
 
     const tallyText = t("r.tallyShort", {
-      a: formatNumber(stance.agrees, lang),
-      d: formatNumber(stance.disagrees, lang),
-      p: formatNumber(stance.passes, lang),
-      n: formatNumber(stance.seen, lang),
+      a: formatNumber(stat.agrees, lang),
+      d: formatNumber(stat.disagrees, lang),
+      p: formatNumber(stat.passes, lang),
+      n: formatNumber(stat.seen, lang),
     });
 
     const row = el("div", { class: `diverse-stance-row stance-${stance.direction}` }, [
@@ -949,11 +954,7 @@ function buildDiverseTensionsCard(result) {
       el("div", { class: "text" }, [
         el("div", { class: "diverse-stance-top" }, [
           citationButton(stance.sid),
-          el("span", { class: `tag ${stance.direction}`, text: `${dirPct}% ${dirWord}` }),
-          el("span", {
-            class: "tally-chip",
-            text: `${formatNumber(stance.supportCount, lang)}/${formatNumber(dt.nParticipants, lang)}`,
-          }),
+          el("span", { class: `tag ${stance.direction}`, text: dirTagText }),
           el("span", { class: "tally-chip", text: tallyText }),
           toggleBtn,
         ]),

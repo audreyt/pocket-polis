@@ -249,4 +249,29 @@ describe("diverseBjrTensions (bipolar Stage-1 ε-deduped DiverseBJR)", () => {
     const smallStances = small.publicResult.diverseTensions?.stances ?? [];
     expect(smallStances.some((s) => s.sid === 1 && s.supportCount >= 3)).toBe(true);
   });
+
+  it("respects allowedSids whitelist and soft-deduplicates opposite poles of the same statement when alternatives exist", () => {
+    const votes: VoteRow[] = [];
+    // 100 participants across 5 contested statements:
+    // sid 10 has highest opposition rate (50/50 split) so without same-sid soft-dedup both agree & disagree poles
+    // would appear; sids 11..14 offer disjoint blocs on distinct statements.
+    for (let i = 0; i < 100; i++) {
+      const pid = `p${i}`;
+      votes.push({ pid, sid: 10, value: i < 50 ? 1 : -1 });
+      votes.push({ pid, sid: 11, value: i < 35 ? 1 : -1 });
+      votes.push({ pid, sid: 12, value: i >= 35 && i < 65 ? 1 : -1 });
+      votes.push({ pid, sid: 13, value: i >= 65 && i < 85 ? 1 : -1 });
+      votes.push({ pid, sid: 14, value: i >= 85 ? 1 : -1 });
+    }
+    const matrix = buildMatrix(votes, [10, 11, 12, 13, 14], 1);
+    const allowed = new Set([11, 12, 13, 14]);
+    const filtered = diverseBjrTensions(matrix, { targetK: 4, allowedSids: allowed });
+    expect(filtered).not.toBeNull();
+    expect(filtered!.stances.every((s) => allowed.has(s.sid))).toBe(true);
+
+    const softDeduped = diverseBjrTensions(matrix, { targetK: 4 });
+    expect(softDeduped).not.toBeNull();
+    const sids = softDeduped!.stances.map((s) => s.sid);
+    expect(new Set(sids).size).toBe(sids.length);
+  });
 });

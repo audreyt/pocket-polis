@@ -158,6 +158,8 @@
   "r.diverseTensionsTitle": "Spektrum ketegangan pelbagai",
   "r.diverseTensionsHint": "Dipilih terus daripada penyataan dipertikaikan melalui DiverseBJR (arXiv:2602.15439) tanpa pengelompokan, melengkapi titik persamaan.",
   "r.diverseTensionsCoverage": "{count} pendirian · merangkumi {pct}% ({covered}/{total} peserta)",
+  "r.stanceAgree": "Pendirian setuju · {pct}%",
+  "r.stanceDisagree": "Pendirian tidak setuju · {pct}%",
   "m.liveTitle": "Peta pendapat langsung",
   "m.fullReport": "Laporan penuh",
   "m.interactHint": "Klik kluster untuk ringkasan kumpulan, atau kembali ke “Titik persamaan luar biasa” untuk melihat prinsip bersama dan ketegangan pelbagai.",

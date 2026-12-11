@@ -158,6 +158,8 @@
   "r.diverseTensionsTitle": "Wigo mpana wa mitazamo pinzani",
   "r.diverseTensionsHint": "Imechaguliwa moja kwa moja kutoka kauli zenye mvutano kupitia DiverseBJR (arXiv:2602.15439) bila kutegemea makundi, ikikamilisha msimamo wa pamoja.",
   "r.diverseTensionsCoverage": "Misimamo {count} · inafikia {pct}% ({covered}/{total} washiriki)",
+  "r.stanceAgree": "Msimamo wa kukubali · {pct}%",
+  "r.stanceDisagree": "Msimamo wa kukataa · {pct}%",
   "m.liveTitle": "Ramani ya maoni mubashara",
   "m.fullReport": "Ripoti kamili",
   "m.interactHint": "Bofya kundi kuona muhtasari wake, au rudi kwenye “Msimamo wa pamoja wa kipekee” kutazama misingi ya pamoja na mitazamo pinzani kwa pamoja.",

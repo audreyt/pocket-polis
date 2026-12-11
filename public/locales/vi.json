@@ -158,6 +158,8 @@
   "r.diverseTensionsTitle": "Phổ căng thẳng đa chiều",
   "r.diverseTensionsHint": "Không phụ thuộc chia cụm, dùng DiverseBJR (arXiv:2602.15439) chọn các lập trường bất đồng không trùng lặp để bổ trợ cho điểm chung.",
   "r.diverseTensionsCoverage": "{count} lập trường · bao phủ {pct}% ({covered}/{total} người)",
+  "r.stanceAgree": "Lập trường đồng ý · {pct}%",
+  "r.stanceDisagree": "Lập trường không đồng ý · {pct}%",
   "m.liveTitle": "Bản đồ ý kiến trực tiếp",
   "m.fullReport": "Báo cáo đầy đủ",
   "m.interactHint": "Nhấp vào một cụm để xem tóm tắt nhóm, hoặc quay lại “Điểm chung bất ngờ” để xem cả nguyên tắc chung lẫn căng thẳng đa chiều.",

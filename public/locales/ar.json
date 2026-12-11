@@ -158,6 +158,8 @@
   "r.diverseTensionsTitle": "طيف التوترات المتنوعة",
   "r.diverseTensionsHint": "مختارة مباشرةً من العبارات الخلافية عبر DiverseBJR (arXiv:2602.15439) دون التقيد بتقسيم المجموعات، استكمالاً للأرضية المشتركة.",
   "r.diverseTensionsCoverage": "{count} مواقف · تغطي {pct}% ({covered}/{total} مشاركاً)",
+  "r.stanceAgree": "موقف موافق · {pct}%",
+  "r.stanceDisagree": "موقف معارض · {pct}%",
   "m.liveTitle": "خريطة الآراء المباشرة",
   "m.fullReport": "التقرير الكامل",
   "m.interactHint": "انقر على أي مجموعة لعرض ملخصها، أو عُد إلى «أرضية مشتركة غير متوقعة» لتصفح المبادئ المشتركة والتوترات المتنوعة معًا.",

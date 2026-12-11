@@ -652,9 +652,10 @@ describe("privacySafeMathResult（k-匿名）", () => {
       expect(c.prob).toBeCloseTo((succ + 1) / (total.seen + 2));
       expect(c.probTest).toBeCloseTo(propTest(succ, total.seen));
     }
-    // diverse 逐則移除：sid1 立場（餘數 1）被移除，sid2 立場保留且順序／欄位不變，
-    // coveredCount / coverageRatio 依保留立場重算（Σ newlyCovered 與其除以 nParticipants）
-    expect(raw.diverseTensions!.stances.map((s) => s.sid)).toContain(1);
+    // diverse 已於 computeMath 預先排除未分群餘數不安全陳述（G01-F3），並於 privacySafeMathResult 再次把關：
+    // sid1（餘數 1）不會出現在 raw 或 safe 中，保留的立場順序／欄位不變且覆蓋人數不少於單則最大支持數
+    expect(raw.diverseTensions).not.toBeNull();
+    expect(raw.diverseTensions!.stances.map((s) => s.sid)).not.toContain(1);
     expect(safe.diverseTensions).not.toBeNull();
     const safeStances = safe.diverseTensions!.stances;
     expect(safeStances.map((s) => s.sid)).not.toContain(1);
@@ -665,7 +666,15 @@ describe("privacySafeMathResult（k-匿名）", () => {
         raw.diverseTensions!.stances.find((r) => r.sid === s.sid && r.direction === s.direction),
       );
     }
-    const expectedCovered = safeStances.reduce((sum, s) => sum + s.newlyCovered, 0);
+    const maxSafeSupport = safeStances.reduce((m, s) => Math.max(m, s.supportCount), 0);
+    expect(safe.diverseTensions!.coveredCount).toBeGreaterThanOrEqual(maxSafeSupport);
+    const expectedCovered = Math.min(
+      raw.diverseTensions!.nParticipants,
+      Math.max(
+        safeStances.reduce((sum, s) => sum + s.newlyCovered, 0),
+        maxSafeSupport,
+      ),
+    );
     expect(safe.diverseTensions!.coveredCount).toBe(expectedCovered);
     expect(safe.diverseTensions!.coverageRatio).toBeCloseTo(
       expectedCovered / raw.diverseTensions!.nParticipants,
@@ -764,5 +773,27 @@ describe("privacySafeMathResult（k-匿名）", () => {
     const allSafe = privacySafeMathResult(allSafeResult);
     expect(allSafe.diverseTensions).toEqual(manualDiverse);
     expect(allSafe.diverseTensions).toBe(allSafeResult.diverseTensions);
+
+    // 若早期立場被逐則剔除後，剩餘立場的條件 newlyCovered 之和低於單則 supportCount，
+    // coveredCount 至少取 max(supportCount) 以免出現「105 < 204」的矛盾數值。
+    const strippedResult = {
+      ...manualResult(11, 6),
+      nParticipantsClustered: 414,
+      diverseTensions: {
+        ...manualDiverse,
+        nParticipants: 414,
+        coveredCount: 367,
+        coverageRatio: 0.8865,
+        stances: [
+          { ...stance(1, "agree", 230, 230), seen: 342 },
+          { ...stance(2, "agree", 204, 80), seen: 339 },
+          { ...stance(3, "disagree", 143, 15), seen: 338 },
+        ],
+      },
+    };
+    const strippedSafe = privacySafeMathResult(strippedResult);
+    expect(strippedSafe.diverseTensions!.stances.map((s) => s.sid)).toEqual([2, 3]);
+    expect(strippedSafe.diverseTensions!.coveredCount).toBe(204);
+    expect(strippedSafe.diverseTensions!.coverageRatio).toBeCloseTo(204 / 414);
   });
 });

@@ -25,6 +25,8 @@ export interface DiverseBjrOptions {
   minOppositionRate?: number;
   maxCandidateStatements?: number;
   minSupport?: number;
+  /** 僅允許從指定 sid 白名單挑選候選（例如預先排除未分群餘數不安全陳述） */
+  allowedSids?: ReadonlySet<number>;
 }
 
 interface CandidateStatement {
@@ -203,8 +205,11 @@ export function diverseBjrTensions(
   }
 
   const minSeen = Math.max(4, Math.min(20, Math.ceil(n * 0.1)));
+  const allowedSids = opts.allowedSids;
   const candidateCols: CandidateStatement[] = [];
   for (let j = 0; j < mCols; j++) {
+    const sid = sids[j]!;
+    if (allowedSids && !allowedSids.has(sid)) continue;
     const s = seen[j]!;
     if (s < minSeen) continue;
     const a = agrees[j]!;
@@ -213,7 +218,7 @@ export function diverseBjrTensions(
     if (oppRate < minOppositionRate) continue;
     candidateCols.push({
       col: j,
-      sid: sids[j]!,
+      sid,
       seen: s,
       agrees: a,
       disagrees: d,
@@ -297,7 +302,7 @@ export function diverseBjrTensions(
       const dist = union === 0 ? 0 : 1 - inter / union;
       distMatrix[i * m + j] = dist;
       distMatrix[j * m + i] = dist;
-      if (dist <= epsilon) {
+      if (dist <= epsilon || si.sid === sj.sid) {
         epsNeighbors[i]!.push(j);
         epsNeighbors[j]!.push(i);
       }

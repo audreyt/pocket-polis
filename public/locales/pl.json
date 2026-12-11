@@ -158,6 +158,8 @@
   "r.diverseTensionsTitle": "Spektrum różnorodnych napięć",
   "r.diverseTensionsHint": "Wybrane bezpośrednio spośród spornych tez metodą DiverseBJR (arXiv:2602.15439) bez podziału na klastry, w uzupełnieniu punktów wspólnych.",
   "r.diverseTensionsCoverage": "{count} stanowisk · obejmuje {pct}% ({covered}/{total} osób)",
+  "r.stanceAgree": "Stanowisko za · {pct}%",
+  "r.stanceDisagree": "Stanowisko przeciw · {pct}%",
   "m.liveTitle": "Mapa opinii na żywo",
   "m.fullReport": "Pełny raport",
   "m.interactHint": "Kliknij klaster, aby zobaczyć podsumowanie grupy, lub wróć do „Nieoczywistych punktów wspólnych”, by zobaczyć wspólne zasady i różnorodne napięcia.",

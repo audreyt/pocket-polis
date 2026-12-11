@@ -158,6 +158,8 @@
   "r.diverseTensionsTitle": "Spektrum av skilda ståndpunkter",
   "r.diverseTensionsHint": "Utvalt direkt ur omtvistade påståenden med DiverseBJR (arXiv:2602.15439) utan klusterindelning, som komplement till oväntad samsyn.",
   "r.diverseTensionsCoverage": "{count} ståndpunkter · täcker {pct}% ({covered}/{total} personer)",
+  "r.stanceAgree": "Ståndpunkt för · {pct}%",
+  "r.stanceDisagree": "Ståndpunkt emot · {pct}%",
   "m.liveTitle": "Åsiktskarta i realtid",
   "m.fullReport": "Fullständig rapport",
   "m.interactHint": "Klicka på ett kluster för dess sammanfattning, eller återgå till ”Oväntad samsyn” för att se både gemensamma principer och skilda ståndpunkter.",

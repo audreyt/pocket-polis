@@ -158,6 +158,8 @@
   "r.diverseTensionsTitle": "የተለያዩ የልዩነት እይታዎች ስፔክትረም",
   "r.diverseTensionsHint": "በቡድን ክፍፍል ሳይወሰን በ DiverseBJR (arXiv:2602.15439) ተደጋጋሚ ያልሆኑ የልዩነት አቋሞችን በመምረጥ የጋራ መሰረቱን ያሟላል።",
   "r.diverseTensionsCoverage": "{count} አቋሞች · {pct}% ሽፋን ({covered}/{total} ሰዎች)",
+  "r.stanceAgree": "የመስማማት አቋም · {pct}%",
+  "r.stanceDisagree": "ያለመስማማት አቋም · {pct}%",
   "m.liveTitle": "የቀጥታ የአስተያየት ካርታ",
   "m.fullReport": "ሙሉ ሪፖርት",
   "m.interactHint": "የቡድኑን ማጠቃለያ ለማየት ክላስተሩን ይጫኑ፤ ወይም ወደ «ያልተጠበቀ የጋራ መሰረት» ተመልሰው የጋራ መርሆዎችንና የተለያዩ ልዩነቶችን አብረው ይመልከቱ።",

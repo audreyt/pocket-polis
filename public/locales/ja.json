@@ -158,6 +158,8 @@
   "r.diverseTensionsTitle": "多様な緊張スペクトラム",
   "r.diverseTensionsHint": "クラスタ分割に頼らず、DiverseBJR (arXiv:2602.15439) で重複しない対立スタンスを選び、グループ間の共有基盤を補完します。",
   "r.diverseTensionsCoverage": "{count} 件の立場 · {pct}% をカバー（{covered}/{total} 人）",
+  "r.stanceAgree": "同意の立場 · {pct}%",
+  "r.stanceDisagree": "不同意の立場 · {pct}%",
   "m.liveTitle": "リアルタイム意見マップ",
   "m.fullReport": "詳細レポート",
   "m.interactHint": "グループをクリックすると要約を表示し、「グループ間の共有基盤」に戻ると共通原則と多様な緊張をまとめて見られます。",

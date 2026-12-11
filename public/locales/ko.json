@@ -158,6 +158,8 @@
   "r.diverseTensionsTitle": "다원적 긴장 스펙트럼",
   "r.diverseTensionsHint": "군집 분할에 의존하지 않고 DiverseBJR (arXiv:2602.15439)로 겹치지 않는 쟁점 입장을 뽑아 공통 기반을 보완합니다.",
   "r.diverseTensionsCoverage": "핵심 입장 {count}개 · {pct}% 포괄 ({covered}/{total}명)",
+  "r.stanceAgree": "동의 입장 · {pct}%",
+  "r.stanceDisagree": "비동의 입장 · {pct}%",
   "m.liveTitle": "실시간 의견 지도",
   "m.fullReport": "전체 보고서",
   "m.interactHint": "클러스터를 클릭해 요약을 보거나, ‘초당적 공통 기반’으로 돌아가 공통 원칙과 다원적 긴장을 함께 살펴보세요.",

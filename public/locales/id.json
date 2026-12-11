@@ -158,6 +158,8 @@
   "r.diverseTensionsTitle": "Spektrum ketegangan beragam",
   "r.diverseTensionsHint": "Dipilih langsung dari pernyataan berseberangan lewat DiverseBJR (arXiv:2602.15439) tanpa pemotongan klaster, melengkapi titik temu.",
   "r.diverseTensionsCoverage": "{count} sikap · mencakup {pct}% ({covered}/{total} peserta)",
+  "r.stanceAgree": "Sikap setuju · {pct}%",
+  "r.stanceDisagree": "Sikap tidak setuju · {pct}%",
   "m.liveTitle": "Peta opini langsung",
   "m.fullReport": "Laporan lengkap",
   "m.interactHint": "Klik klaster untuk ringkasan kelompok, atau kembali ke “Titik temu lintas kelompok” untuk melihat prinsip bersama dan ketegangan beragam.",

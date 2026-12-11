@@ -158,6 +158,8 @@
   "r.diverseTensionsTitle": "Vielfältiges Spannungsspektrum",
   "r.diverseTensionsHint": "Direkt über DiverseBJR (arXiv:2602.15439) aus umstrittenen Aussagen ohne Cluster-Zuschnitt gewählt, als Gegenstück zu unerwarteten Gemeinsamkeiten.",
   "r.diverseTensionsCoverage": "{count} Positionen · deckt {pct}% ab ({covered}/{total} Personen)",
+  "r.stanceAgree": "Zustimmende Haltung · {pct}%",
+  "r.stanceDisagree": "Ablehnende Haltung · {pct}%",
   "m.liveTitle": "Live-Meinungskarte",
   "m.fullReport": "Vollständiger Bericht",
   "m.interactHint": "Klicken Sie auf eine Gruppe für ihre Zusammenfassung, oder kehren Sie zu „Unerwartete Gemeinsamkeiten“ zurück, um gemeinsame Prinzipien und Spannungsspektrum gemeinsam zu sehen.",

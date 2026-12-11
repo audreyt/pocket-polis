@@ -158,6 +158,8 @@
   "r.diverseTensionsTitle": "Spectrum van diverse spanningen",
   "r.diverseTensionsHint": "Rechtstreeks uit omstreden stellingen gekozen via DiverseBJR (arXiv:2602.15439) zonder clusteropdeling, als aanvulling op overeenstemming.",
   "r.diverseTensionsCoverage": "{count} standpunten · dekt {pct}% ({covered}/{total} personen)",
+  "r.stanceAgree": "Standpunt voor · {pct}%",
+  "r.stanceDisagree": "Standpunt tegen · {pct}%",
   "m.liveTitle": "Live meningenkaart",
   "m.fullReport": "Volledig rapport",
   "m.interactHint": "Klik op een cluster voor de groepssamenvatting, of ga terug naar ‘Onverwachte overeenstemming’ voor zowel gedeelde principes als diverse spanningen.",

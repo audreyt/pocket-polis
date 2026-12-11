@@ -185,7 +185,22 @@ export function computeMath(input: PipelineInput): PipelineOutput {
     groupCenters,
   };
   const bridging = bridgingRank(matrix, mulberry32(hashSeed(`${input.conversationId}:bridging:${votes.length}`)));
-  const diverseTensions = diverseBjrTensions(matrix);
+  // Pre-filter G01-F3 residual-safe statements (residual === 0 or >= k) before DiverseBJR
+  // so post-filtering in privacySafeMathResult does not drop early stances and shrink coveredCount.
+  const clusteredSeenBySid = new Map<number, number>();
+  for (const g of groups) {
+    for (const cell of g.statementStats ?? []) {
+      clusteredSeenBySid.set(cell.sid, (clusteredSeenBySid.get(cell.sid) ?? 0) + cell.seen);
+    }
+  }
+  const diverseAllowedSids = new Set<number>();
+  for (const st of statementStats) {
+    const residual = st.seen - (clusteredSeenBySid.get(st.sid) ?? 0);
+    if (residual === 0 || residual >= MIN_GROUP_STATS_SIZE) {
+      diverseAllowedSids.add(st.sid);
+    }
+  }
+  const diverseTensions = diverseBjrTensions(matrix, { allowedSids: diverseAllowedSids });
 
   const pidPoints: Record<string, OpinionPoint> = {};
   if (input.includePidPoints !== false) {
@@ -468,10 +483,12 @@ export function privacySafeMathResult(result: MathResult, k = MIN_GROUP_STATS_SI
     const kept = rawDiverse.stances.filter((s) => isResidualSafe(s.sid));
     if (kept.length === rawDiverse.stances.length) return rawDiverse;
     if (kept.length === 0) return null;
-    // 聚合欄位依保留立場重算（diverse-bjr 原定義：coveredCount 為各立場 newlyCovered 之和，
-    // coverageRatio 為其除以 nParticipants）。minPairwiseDistance 無法由已公開欄位重算故保留原值，
-    // 僅剩一則時無成對距離，歸 null；其餘配置欄位（method / targetK / epsilon / nParticipants / minSeen）不變。
-    const coveredCount = kept.reduce((sum, s) => sum + s.newlyCovered, 0);
+    // 聚合欄位依保留立場重算（Fallback 兜底：若自訂 k 或舊快取仍淘汰了較早選中的立場，
+    // 剩餘立場的條件 newlyCovered 之和可能低於單則 supportCount，取二者較大值為有效聯集下界，
+    // 不超過 nParticipants）。minPairwiseDistance 無法由已公開欄位重算故保留原值，僅剩一則時歸 null。
+    const sumNewly = kept.reduce((sum, s) => sum + s.newlyCovered, 0);
+    const maxSupport = kept.reduce((m, s) => Math.max(m, s.supportCount), 0);
+    const coveredCount = Math.min(rawDiverse.nParticipants, Math.max(sumNewly, maxSupport));
     return {
       ...rawDiverse,
       stances: kept,

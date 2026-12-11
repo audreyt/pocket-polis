@@ -158,6 +158,8 @@
   "r.diverseTensionsTitle": "طیف تنش‌های متنوع",
   "r.diverseTensionsHint": "مستقیماً از میان گزاره‌های اختلافی با DiverseBJR (arXiv:2602.15439) و بدون وابستگی به خوشه‌بندی برگزیده شده تا مکمل زمینه مشترک باشد.",
   "r.diverseTensionsCoverage": "{count} موضع · پوشش {pct}% ({covered}/{total} نفر)",
+  "r.stanceAgree": "موضع موافق · {pct}%",
+  "r.stanceDisagree": "موضع مخالف · {pct}%",
   "m.liveTitle": "نقشه زنده دیدگاه‌ها",
   "m.fullReport": "گزارش کامل",
   "m.interactHint": "برای دیدن خلاصه هر خوشه روی آن کلیک کنید، یا برای دیدن هم‌زمان اصول مشترک و تنش‌های متنوع به «زمینه مشترک غیرمنتظره» برگردید.",

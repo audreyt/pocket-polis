@@ -957,13 +957,36 @@ describe("即時互動意見地圖與本地投影（#live-map-section / opinion-
     expect(STRINGS["r.diverseTensionsHint"][1]).toBe(
       "Selected directly from contested statements via DiverseBJR (arXiv:2602.15439) without cluster slicing, complementing uncommon ground.",
     );
+    expect(STRINGS["r.stanceAgree"][0]).toContain("立場");
+    expect(STRINGS["r.stanceAgree"][0]).toContain("{pct}");
+    expect(STRINGS["r.stanceAgree"][1].toLowerCase()).toContain("stance");
+    expect(STRINGS["r.stanceAgree"][1]).toContain("{pct}");
+    expect(STRINGS["r.stanceDisagree"][0]).toContain("立場");
+    expect(STRINGS["r.stanceDisagree"][0]).toContain("{pct}");
+    expect(STRINGS["r.stanceDisagree"][1].toLowerCase()).toContain("stance");
+    expect(STRINGS["r.stanceDisagree"][1]).toContain("{pct}");
 
-    for (const key of ["m.interactHint", "r.diverseTensionsTitle", "r.diverseTensionsHint", "r.diverseTensionsCoverage"]) {
+    for (const key of [
+      "m.interactHint",
+      "r.diverseTensionsTitle",
+      "r.diverseTensionsHint",
+      "r.diverseTensionsCoverage",
+      "r.stanceAgree",
+      "r.stanceDisagree",
+    ]) {
       expect(STRINGS[key]).toHaveLength(2);
       expect(STRINGS[key][0].length).toBeGreaterThan(0);
       expect(STRINGS[key][1].length).toBeGreaterThan(0);
     }
 
+    expect(reportJs).toContain("r.stanceAgree");
+    expect(reportJs).toContain("r.stanceDisagree");
+    expect(reportJs).not.toContain("stance.supportCount");
+    expect(opinionMapJs).toContain("r.stanceAgree");
+    expect(opinionMapJs).toContain("r.stanceDisagree");
+    expect(opinionMapJs).not.toContain("stance.supportCount");
+    expect(opinionMapJs).toContain("inspector-vote-bar");
+    expect(/el\(\s*["'][a-z0-9]+["']\s*,\s*\{[^}]*\bstyle\s*:/i.test(opinionMapJs)).toBe(false);
     expect(reportJs).not.toContain("innerHTML");
     expect(opinionMapJs).not.toContain("innerHTML");
   });

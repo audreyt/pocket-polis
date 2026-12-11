@@ -158,6 +158,8 @@
   "r.diverseTensionsTitle": "Çeşitli gerilimler yelpazesi",
   "r.diverseTensionsHint": "Kümelemeye dayanmadan tartışmalı ifadelerden DiverseBJR (arXiv:2602.15439) ile tekrarsız biçimde seçildi; ortak zemini tamamlar.",
   "r.diverseTensionsCoverage": "{count} tutum · %{pct} kapsama ({covered}/{total} kişi)",
+  "r.stanceAgree": "Katılan görüş · {pct}%",
+  "r.stanceDisagree": "Katılmayan görüş · {pct}%",
   "m.liveTitle": "Canlı görüş haritası",
   "m.fullReport": "Tam rapor",
   "m.interactHint": "Özeti görmek için bir kümeye tıklayın veya ortak ilkelerle çeşitli gerilimleri birlikte görmek için “Beklenmedik ortak zemin”e dönün.",

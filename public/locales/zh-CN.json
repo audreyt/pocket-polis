@@ -158,6 +158,8 @@
   "r.diverseTensionsTitle": "多元张力光谱",
   "r.diverseTensionsHint": "不依赖分群切块，以 DiverseBJR (arXiv:2602.15439) 挑出互不重复的分歧立场，与跨群共识互补。",
   "r.diverseTensionsCoverage": "精选 {count} 则立场 · 涵盖 {pct}%（{covered}／{total} 人）",
+  "r.stanceAgree": "同意立场 · {pct}%",
+  "r.stanceDisagree": "不同意立场 · {pct}%",
   "m.liveTitle": "实时意见地图",
   "m.fullReport": "完整报告",
   "m.interactHint": "点击群组查看该群摘要；回到“罕见共识”可同时浏览跨群共识与多元张力。",
