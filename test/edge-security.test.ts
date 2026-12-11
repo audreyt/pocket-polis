@@ -2298,6 +2298,44 @@ describe("Edge HTTP Security Hardening", () => {
       expect(checkExportPolicyGen).toHaveBeenCalledTimes(2);
       expect(CANONICAL_LOCALES).toHaveLength(30);
     });
+
+    it("X03-F4: streamed votes.csv excludes votes on non-approved statements for non-admins", async () => {
+      const dumpLocalVotesBatch = vi.fn().mockResolvedValue({
+        votes: [
+          { rowId: 1, pid: VALID_PID, participantSeq: 1, sid: 1, value: 1, updatedAt: 1700000000000 },
+          { rowId: 2, pid: VALID_PID, participantSeq: 1, sid: 2, value: -1, updatedAt: 1700000001000 },
+        ],
+        nextCursor: null,
+      });
+      const stub = {
+        prepareVotesExport: vi.fn().mockResolvedValue({
+          ok: true,
+          shardCount: 4,
+          activeShardIds: [],
+          hasLocalVotes: true,
+          isAdmin: false,
+          exportPolicyGen: 2,
+          coarsenTimestamps: true,
+          approvedSids: [1],
+        }),
+        checkExportPolicyGen: vi.fn().mockResolvedValue(true),
+        dumpLocalVotesBatch,
+      };
+      const env = { CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) } } as any;
+      const res = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/export/votes.csv`),
+        env,
+        makeExecCtx(),
+      );
+      expect(res.status).toBe(200);
+      const sids = (await res.text()).trim().split("\n").slice(1).map((l) => l.split(",")[1]);
+      expect(sids).toEqual(["1"]);
+      expect(dumpLocalVotesBatch).toHaveBeenCalledWith(
+        0,
+        expect.any(Number),
+        expect.objectContaining({ approvedSids: [1] }),
+      );
+    });
   });
 
   describe("X02-F6: GET /export/* per-IP rate limit", () => {
@@ -2883,6 +2921,25 @@ describe("Edge HTTP Security Hardening", () => {
       expect(settings.description).toBe("Firstline\nSecond line");
       expect(translations.titleTranslations.en).toBe("Title More");
       expect(translations.descriptionTranslations.en).toBe("Description\nline2");
+    });
+
+    it("L10-F3 sanitizer drift: preserveLineBreaks path strips U+061C, U+180E and tag-block chars, keeping line breaks", async () => {
+      const reserveCreation = vi.fn().mockResolvedValue({ ok: true });
+      const initConversation = vi.fn().mockResolvedValue({ ok: true });
+      const env = {
+        CONVERSATION: {
+          getByName: vi.fn((name: string) => (name === "creation-limiter" ? { reserveCreation } : { initConversation })),
+        },
+      } as any;
+
+      const result = await createConversationFromInput(env, {
+        title: "Poll",
+        description: "First\u061Ctag\u{E0061}line\nSecond\u180E\u{E0100} line",
+      });
+      expect(result.ok).toBe(true);
+      const settings = initConversation.mock.calls[0]![1] as any;
+      expect(settings.description).toBe("Firsttagline\nSecond line");
+      expect(sanitizeStatementInput("A\u061C\u{E0061}B\nC\u180E", { preserveLineBreaks: true })).toBe("AB\nC");
     });
   });
 });

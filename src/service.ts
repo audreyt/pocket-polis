@@ -1,5 +1,11 @@
 import { normalizeAiModerationMode } from "./ai-moderation-translate";
-import { canonicalizeLocale, clampUtf16Clean, sanitizeStatementInput } from "./cache";
+import {
+  canonicalizeLocale,
+  clampUtf16Clean,
+  MAX_DESCRIPTION_LENGTH,
+  MAX_TITLE_LENGTH,
+  sanitizeStatementInput,
+} from "./cache";
 import { logEvent } from "./log";
 import type {
   Conversation,
@@ -10,8 +16,6 @@ import type {
 } from "./conversation";
 
 const MAX_SEED_STATEMENTS = 50;
-const MAX_TITLE_LENGTH = 120;
-const MAX_DESCRIPTION_LENGTH = 2000;
 const MAX_STATEMENT_LENGTH = 280;
 export const REGISTRY_OBJECT_NAME = "conversation-registry";
 /** 官方示範場次建站時早於 registry，第一次列舉時補登。 */

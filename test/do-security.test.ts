@@ -792,6 +792,75 @@ describe("M-14, M-15, C-F7, M-59: Public CSV filtering, timestamp coarsening, op
     const adminCsv = await conv.exportVotesCsv(token);
     expect(adminCsv!.trim().split("\n")).toHaveLength(3);
   });
+
+  it("X03-F4: non-admin votes export excludes votes on statements rejected after voting, admin export keeps them", async () => {
+    const h = createDoHarness();
+    const t0 = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { id, conv, token, sql } = await h.initPoll("x03f4poll1", { openData: true }, ["S1", "S2"], t0);
+
+    // One shard vote per statement, plus one local vote per statement.
+    const pid = crypto.randomUUID();
+    const shardId = shardIndexForPid(pid, 16);
+    const shard = h.env.VOTE_SHARD.getByName(voteShardName(id, shardId)) as VoteShard;
+    for (const sid of [1, 2]) {
+      expect(
+        (
+          await shard.castVote({
+            conversationId: id,
+            shardId,
+            pid,
+            sid,
+            value: 1,
+            now: t0 + 1000,
+            skipNext: true,
+          })
+        ).ok,
+      ).toBe(true);
+    }
+    await shard.flushToCoordinator();
+    const localPid = crypto.randomUUID();
+    sql.exec(`INSERT INTO participants (pid, seq, created_at, last_seen) VALUES (?, ?, ?, ?)`, localPid, 99, t0, t0);
+    for (const sid of [1, 2]) {
+      sql.exec(`INSERT INTO votes (pid, sid, value, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, localPid, sid, -1, t0 + 1000, t0 + 1000);
+    }
+
+    // Admin rejects statement 1 after the votes were cast.
+    expect((await conv.moderateStatement(token, 1, "reject")).ok).toBe(true);
+
+    const prep = await conv.prepareVotesExport(null);
+    expect(prep?.approvedSids).toEqual([2]);
+
+    const sidSet = (csv: string | null) =>
+      new Set((csv ?? "").trim().split("\n").slice(1).filter(Boolean).map((line) => line.split(",")[1]));
+    expect(sidSet(await conv.exportVotesCsv(null))).toEqual(new Set(["2"]));
+    expect(sidSet(await conv.exportVotesCsv(token))).toEqual(new Set(["1", "2"]));
+  });
+});
+
+describe("L10-F3 remainder: updateSettings sanitizes title and description like creation", () => {
+  it("sanitizes a new title and description (keeping line breaks) and rejects a title that sanitizes to empty", async () => {
+    const h = createDoHarness();
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { conv, token } = await h.initPoll("l10f3settings1", {}, ["S1"], now);
+
+    const updated = await conv.updateSettings(
+      token,
+      {
+        title: "New\u202E\u200B Title\u061C",
+        description: "First\u061Ctag\u{E0061}\nSecond\u180E line\u202E",
+      },
+      false,
+      now + 1000,
+    );
+    expect(updated.ok).toBe(true);
+    if (!updated.ok) return;
+    expect(updated.settings.title).toBe("New Title");
+    expect(updated.settings.description).toBe("Firsttag\nSecond line");
+
+    const emptied = await conv.updateSettings(token, { title: "\u202E\u200B\u061C" }, false, now + 2000);
+    expect(emptied).toEqual({ ok: false, error: "title is required", status: 400 });
+    expect((await conv.publicInfo())?.title).toBe("New Title");
+  });
 });
 
 describe("M-16: Public /results single-vote timing-differencing guard", () => {

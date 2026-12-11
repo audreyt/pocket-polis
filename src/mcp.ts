@@ -162,6 +162,7 @@ type DumpVotesBatchOptions = {
   isAdmin?: boolean;
   minUpdatedAt?: number | null;
   coarsenTimestamps?: boolean;
+  approvedSids?: number[];
 };
 
 type PreparedVotesExportExt = NonNullable<Awaited<ReturnType<Conversation["prepareVotesExport"]>>> & {
@@ -1581,13 +1582,21 @@ async function exportVotesBounded(
   const minUpdatedAt =
     typeof prep.openDataEnabledAt === "number" && prep.openDataEnabledAt > 0 ? prep.openDataEnabledAt : null;
   const coarsenTimestamps = prep.coarsenTimestamps === true;
+  const approvedSids =
+    !isAdmin && Array.isArray(prep.approvedSids) ? prep.approvedSids : undefined;
+  const approvedFilter = approvedSids ? new Set(approvedSids) : null;
   const dumpOptions: DumpVotesBatchOptions | undefined =
-    exportPolicyGen !== undefined || prep.isAdmin !== undefined || minUpdatedAt !== null || coarsenTimestamps
+    exportPolicyGen !== undefined ||
+    prep.isAdmin !== undefined ||
+    minUpdatedAt !== null ||
+    coarsenTimestamps ||
+    approvedSids !== undefined
       ? {
           ...(exportPolicyGen !== undefined ? { expectedExportPolicyGen: exportPolicyGen } : {}),
           isAdmin,
           ...(minUpdatedAt !== null ? { minUpdatedAt } : {}),
           ...(coarsenTimestamps ? { coarsenTimestamps: true } : {}),
+          ...(approvedSids !== undefined ? { approvedSids } : {}),
         }
       : undefined;
 
@@ -1611,6 +1620,9 @@ async function exportVotesBounded(
 
   const appendRow = (row: { participantLabel: string; sid: number; value: VoteValue; updatedAt: number }): boolean => {
     if (!isAdmin && minUpdatedAt !== null && row.updatedAt < minUpdatedAt) {
+      return true;
+    }
+    if (approvedFilter && !approvedFilter.has(row.sid)) {
       return true;
     }
     if (rowsReturned >= MCP_VOTES_EXPORT_MAX_ROWS) {
@@ -1644,7 +1656,11 @@ async function exportVotesBounded(
       if (!batch || batch.revoked) {
         return { csv: "", rowsReturned: 0, truncated: false, revoked: true };
       }
-      if (batch.votes.length === 0) break;
+      if (batch.votes.length === 0) {
+        if (batch.nextCursor === null) break;
+        cursor = batch.nextCursor;
+        continue;
+      }
       for (const v of batch.votes) {
         if (
           !appendRow({
@@ -1686,7 +1702,11 @@ async function exportVotesBounded(
         if (!batch || batch.revoked) {
           return { csv: "", rowsReturned: 0, truncated: false, revoked: true };
         }
-        if (batch.votes.length === 0) break;
+        if (batch.votes.length === 0) {
+          if (batch.nextCursor === null) break;
+          cursor = batch.nextCursor;
+          continue;
+        }
         for (const v of batch.votes) {
           let label: string;
           if (!prep.hasLocalVotes && v.participantSeq > 0) {

@@ -55,6 +55,8 @@ export interface DumpVotesBatchOptions {
   isAdmin?: boolean;
   minUpdatedAt?: number | null;
   coarsenTimestamps?: boolean;
+  // X03-F4: for non-admin exports, only votes on these currently-approved sids are returned.
+  approvedSids?: number[];
 }
 
 export interface ShardCastVoteInput {
@@ -470,7 +472,7 @@ export class VoteShard extends DurableObject<Env> {
             .toArray();
     if (rows.length === 0) return { votes: [], nextCursor: null };
     const shouldCoarsen = Boolean(options?.coarsenTimestamps && !options?.isAdmin);
-    const votes = rows.map((row) => ({
+    const mapped = rows.map((row) => ({
       rowId: Number(row.row_id),
       pid: String(row.pid),
       participantSeq: Number(row.participant_seq),
@@ -478,7 +480,10 @@ export class VoteShard extends DurableObject<Env> {
       value: Number(row.value) as VoteValue,
       updatedAt: shouldCoarsen ? coarsenVoteTimestamp(Number(row.updated_at), "day") : Number(row.updated_at),
     }));
-    const lastRowIdOut = votes[votes.length - 1]!.rowId;
+    const approvedFilter =
+      options && !options.isAdmin && Array.isArray(options.approvedSids) ? new Set(options.approvedSids) : null;
+    const votes = approvedFilter ? mapped.filter((v) => approvedFilter.has(v.sid)) : mapped;
+    const lastRowIdOut = mapped[mapped.length - 1]!.rowId;
     return { votes, nextCursor: rows.length < clamped ? null : lastRowIdOut };
   }
 

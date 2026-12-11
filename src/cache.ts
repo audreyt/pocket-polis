@@ -347,23 +347,34 @@ function toWellFormedUtf16(text: string): string {
  * Normalize to well-formed UTF-16 (eliminating lone surrogates) and strip ASCII C0/C1
  * control characters, zero-width characters, BOM, and Unicode bidirectional/format controls.
  */
+// Shared title/description length clamps for conversation creation (service.ts) and
+// admin settings updates (conversation.ts), applied with the sanitizer below.
+export const MAX_TITLE_LENGTH = 120;
+export const MAX_DESCRIPTION_LENGTH = 2000;
+
+// One stripped-character set for both paths: C0/C1, U+061C, U+180E, zero-width/bidi/format
+// controls, BOM, the tag block and variation selectors supplement.
+const SANITIZER_STRIPPED_CHARS =
+  /[\u0000-\u001f\u007f-\u009f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu;
+
 export function sanitizeStatementInput(
   text: string,
   options?: { preserveLineBreaks?: boolean },
 ): string {
   const cleaned = toWellFormedUtf16(text);
   if (options?.preserveLineBreaks) {
-    // Descriptions render with pre-wrap, so keep \n while stripping the same
-    // control/bidi/invisible set (\u000a is the one C0 kept here).
+    // Descriptions render with pre-wrap, so keep \n (the one C0 kept here) and collapse
+    // other whitespace runs to a single space; strip the same set as the default path.
     return cleaned
       .replace(/\r\n?/g, "\n")
-      .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "")
-      .replace(/[^\S\n]+/g, " ")
+      .split("\n")
+      .map((part) => part.replace(SANITIZER_STRIPPED_CHARS, "").replace(/\s+/g, " "))
+      .join("\n")
       .trim();
   }
   return cleaned
     .replace(/[\r\n\t]+/g, " ")
-    .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "")
+    .replace(SANITIZER_STRIPPED_CHARS, "")
     .replace(/\s+/g, " ")
     .trim();
 }

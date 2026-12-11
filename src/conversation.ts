@@ -24,6 +24,8 @@ import {
   CANONICAL_LOCALES,
   canonicalizeLocale,
   clampUtf16Clean,
+  MAX_DESCRIPTION_LENGTH,
+  MAX_TITLE_LENGTH,
   sanitizeStatementInput,
   type CanonicalLocale,
 } from "./cache";
@@ -117,6 +119,8 @@ export interface PrepareVotesExportResult {
   exportPolicyGen: number;
   openDataEnabledAt: number | null;
   coarsenTimestamps: boolean;
+  // X03-F4: currently-approved sids for non-admin exports; null for admin exports (no filtering).
+  approvedSids: number[] | null;
 }
 
 export interface PublicStatementItem {
@@ -4551,10 +4555,21 @@ export class Conversation extends DurableObject<Env> {
     if (this.takedownBlocks(trusted)) return { ok: false, error: "conversation taken down", status: 403 };
     const current = this.settings();
     if (!current) return { ok: false, error: "not found" };
+    // L10-F3 remainder: sanitize/clamp a new title and description exactly as creation does.
+    const nextTitle =
+      typeof patch.title === "string"
+        ? clampUtf16Clean(sanitizeStatementInput(patch.title), MAX_TITLE_LENGTH)
+        : current.title;
+    if (typeof patch.title === "string" && !nextTitle) {
+      return { ok: false, error: "title is required", status: 400 };
+    }
+    const nextDescription =
+      typeof patch.description === "string"
+        ? clampUtf16Clean(sanitizeStatementInput(patch.description, { preserveLineBreaks: true }), MAX_DESCRIPTION_LENGTH)
+        : current.description;
     const next: ConversationSettings = {
-      title: typeof patch.title === "string" && patch.title.trim() ? patch.title.trim().slice(0, 120) : current.title,
-      description:
-        typeof patch.description === "string" ? patch.description.trim().slice(0, 2000) : current.description,
+      title: nextTitle,
+      description: nextDescription,
       autoApprove: typeof patch.autoApprove === "boolean" ? patch.autoApprove : current.autoApprove,
       allowSubmissions:
         typeof patch.allowSubmissions === "boolean" ? patch.allowSubmissions : current.allowSubmissions,
@@ -4804,6 +4819,13 @@ export class Conversation extends DurableObject<Env> {
       }
     }
 
+    // X03-F4: snapshot the currently-approved sid set once for non-admin exports.
+    const approvedSids = auth.isAdmin
+      ? null
+      : this.sql()
+          .exec(`SELECT sid FROM statements WHERE status = 'approved' ORDER BY sid`)
+          .toArray()
+          .map((r) => Number(r.sid));
     return {
       ok: true,
       shardCount: this.shardCount(),
@@ -4813,6 +4835,7 @@ export class Conversation extends DurableObject<Env> {
       exportPolicyGen: this.exportPolicyGen(),
       openDataEnabledAt,
       coarsenTimestamps: !auth.isAdmin,
+      approvedSids,
     };
   }
 
@@ -4880,7 +4903,7 @@ export class Conversation extends DurableObject<Env> {
     ).toArray();
     if (rows.length === 0) return { votes: [], nextCursor: null };
     const shouldCoarsen = Boolean(options?.coarsenTimestamps && !options?.isAdmin);
-    const votes = rows.map((r) => ({
+    const mapped = rows.map((r) => ({
       rowId: Number(r.row_id),
       pid: String(r.pid),
       participantSeq: Number(r.participant_seq),
@@ -4888,9 +4911,12 @@ export class Conversation extends DurableObject<Env> {
       value: Number(r.value) as VoteValue,
       updatedAt: shouldCoarsen ? coarsenVoteTimestamp(Number(r.updated_at), "day") : Number(r.updated_at),
     }));
+    const approvedFilter =
+      options && !options.isAdmin && Array.isArray(options.approvedSids) ? new Set(options.approvedSids) : null;
+    const votes = approvedFilter ? mapped.filter((v) => approvedFilter.has(v.sid)) : mapped;
     return {
       votes,
-      nextCursor: rows.length < clamped ? null : votes[votes.length - 1]!.rowId,
+      nextCursor: rows.length < clamped ? null : mapped[mapped.length - 1]!.rowId,
     };
   }
 
@@ -4916,6 +4942,7 @@ export class Conversation extends DurableObject<Env> {
       isAdmin: prep.isAdmin,
       minUpdatedAt: prep.openDataEnabledAt,
       coarsenTimestamps: prep.coarsenTimestamps,
+      ...(prep.approvedSids ? { approvedSids: prep.approvedSids } : {}),
     };
 
     if (prep.hasLocalVotes) {
@@ -4923,17 +4950,18 @@ export class Conversation extends DurableObject<Env> {
       for (;;) {
         const batch = await this.dumpLocalVotesBatch(cursor, 2000, batchOptions);
         if (batch.revoked) return null;
-        if (batch.votes.length === 0) break;
-        chunks.push(
-          formatVotesCsvRows(
-            batch.votes.map((v) => ({
-              participantLabel: labelFor(v.pid),
-              sid: v.sid,
-              value: v.value,
-              updatedAt: v.updatedAt,
-            })),
-          ),
-        );
+        if (batch.votes.length > 0) {
+          chunks.push(
+            formatVotesCsvRows(
+              batch.votes.map((v) => ({
+                participantLabel: labelFor(v.pid),
+                sid: v.sid,
+                value: v.value,
+                updatedAt: v.updatedAt,
+              })),
+            ),
+          );
+        }
         if (batch.nextCursor === null) break;
         cursor = batch.nextCursor;
       }
@@ -4953,7 +4981,11 @@ export class Conversation extends DurableObject<Env> {
           }
           const batch = await stub.dumpVotesBatch(cursor, 2000, batchOptions);
           if (batch.revoked) return null;
-          if (batch.votes.length === 0) break;
+          if (batch.votes.length === 0) {
+            if (batch.nextCursor === null) break;
+            cursor = batch.nextCursor;
+            continue;
+          }
           chunks.push(
             formatVotesCsvRows(
               batch.votes.map((v) => {

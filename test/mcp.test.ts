@@ -1548,6 +1548,47 @@ describe("M-40: export_conversation_data(votes) bounds memory and returns stream
     expect(text).toContain(`/api/conversations/${VALID_CONV_ID}/export/votes.csv`);
   });
 
+  it("X03-F4: bounded votes export excludes votes on non-approved statements for non-admins", async () => {
+    const dumpLocalVotesBatch = vi.fn().mockResolvedValue({
+      votes: [
+        { rowId: 1, pid: VALID_PID, participantSeq: 1, sid: 1, value: 1, updatedAt: 1_700_000_000_000 },
+        { rowId: 2, pid: VALID_PID, participantSeq: 1, sid: 2, value: -1, updatedAt: 1_700_000_001_000 },
+      ],
+      nextCursor: null,
+    });
+    const env = makeConversationEnv({
+      [`conv:${VALID_CONV_ID}`]: {
+        isConversation: vi.fn().mockResolvedValue(true),
+        prepareVotesExport: vi.fn().mockResolvedValue({
+          ok: true,
+          shardCount: 16,
+          activeShardIds: [],
+          hasLocalVotes: true,
+          isAdmin: false,
+          exportPolicyGen: 3,
+          coarsenTimestamps: false,
+          approvedSids: [1],
+        }),
+        dumpLocalVotesBatch,
+      },
+    });
+    const res = await mcpRpc(env, { globalAdmin: false }, "tools/call", {
+      name: "export_conversation_data",
+      arguments: { conversationId: VALID_CONV_ID, format: "votes" },
+    });
+    expect(res.result?.isError).not.toBe(true);
+    const structured = res.result?.structuredContent as { rowsReturned: number };
+    expect(structured.rowsReturned).toBe(1);
+    const text = ((res.result?.content as Array<{ text: string }>) ?? [])[0]?.text ?? "";
+    expect(text).toContain("p1,1,1,");
+    expect(text).not.toContain("p1,2,-1,");
+    expect(dumpLocalVotesBatch).toHaveBeenCalledWith(
+      0,
+      expect.any(Number),
+      expect.objectContaining({ approvedSids: [1] }),
+    );
+  });
+
   it("returns full CSV without truncation for small vote exports", async () => {
     const env = makeConversationEnv({
       [`conv:${VALID_CONV_ID}`]: {

@@ -169,6 +169,7 @@ type ExtendedVotesExportPrep = {
   exportPolicyGen?: number;
   openDataEnabledAt?: number | null;
   coarsenTimestamps?: boolean;
+  approvedSids?: number[] | null;
 };
 
 type DumpVotesOptions = {
@@ -176,6 +177,7 @@ type DumpVotesOptions = {
   isAdmin?: boolean;
   minUpdatedAt?: number | null;
   coarsenTimestamps?: boolean;
+  approvedSids?: number[];
 };
 
 type ExtendedDumpBatch = {
@@ -2661,17 +2663,22 @@ function streamVotesCsvResponse(
   prep: ExtendedVotesExportPrep,
 ): Response {
   const encoder = new TextEncoder();
+  const approvedSids =
+    prep.isAdmin !== true && Array.isArray(prep.approvedSids) ? prep.approvedSids : undefined;
+  const approvedFilter = approvedSids ? new Set(approvedSids) : null;
   const hasExportOpts =
     prep.exportPolicyGen !== undefined ||
     prep.isAdmin !== undefined ||
     prep.openDataEnabledAt !== undefined ||
-    prep.coarsenTimestamps !== undefined;
+    prep.coarsenTimestamps !== undefined ||
+    approvedSids !== undefined;
   const dumpOpts: DumpVotesOptions | undefined = hasExportOpts
     ? {
         ...(prep.exportPolicyGen !== undefined ? { expectedExportPolicyGen: prep.exportPolicyGen } : {}),
         ...(prep.isAdmin !== undefined ? { isAdmin: prep.isAdmin } : {}),
         ...(prep.openDataEnabledAt !== undefined ? { minUpdatedAt: prep.openDataEnabledAt } : {}),
         ...(prep.coarsenTimestamps !== undefined ? { coarsenTimestamps: prep.coarsenTimestamps } : {}),
+        ...(approvedSids !== undefined ? { approvedSids } : {}),
       }
     : undefined;
 
@@ -2710,11 +2717,12 @@ function streamVotesCsvResponse(
               controller.error(new Error("export policy revoked"));
               return;
             }
-            if (batch.votes.length > 0) {
+            const visibleLocalVotes = approvedFilter ? batch.votes.filter((v) => approvedFilter.has(v.sid)) : batch.votes;
+            if (visibleLocalVotes.length > 0) {
               controller.enqueue(
                 encoder.encode(
                   formatVotesCsvRows(
-                    batch.votes.map((v) => ({
+                    visibleLocalVotes.map((v) => ({
                       participantLabel: labelFor(v.pid),
                       sid: v.sid,
                       value: v.value,
@@ -2750,11 +2758,12 @@ function streamVotesCsvResponse(
                 controller.error(new Error("export policy revoked"));
                 return;
               }
-              if (batch.votes.length > 0) {
+              const visibleShardVotes = approvedFilter ? batch.votes.filter((v) => approvedFilter.has(v.sid)) : batch.votes;
+              if (visibleShardVotes.length > 0) {
                 controller.enqueue(
                   encoder.encode(
                     formatVotesCsvRows(
-                      batch.votes.map((v) => {
+                      visibleShardVotes.map((v) => {
                         if (!prep.hasLocalVotes && v.participantSeq > 0) {
                           if (v.participantSeq > maxShardSeq) maxShardSeq = v.participantSeq;
                           return {
