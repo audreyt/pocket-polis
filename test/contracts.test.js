@@ -610,6 +610,17 @@ describe("結果頁無障礙、樣式與 CSP 合約", () => {
     expect(fnBody).toContain("tension-stat-compare");
   });
 
+  it("聲明投稿於 admission_required 時會重新整理 admission token 並單次重試", () => {
+    const js = read("public/js/participate.js");
+    const submitStart = js.indexOf('submitButton.addEventListener("click"');
+    expect(submitStart).toBeGreaterThan(-1);
+    const submitBody = js.slice(submitStart, submitStart + 1800);
+    expect(submitBody).toContain("/api/conversations/${convId}/statements");
+    expect(submitBody).toContain("admission_required");
+    expect(submitBody).toContain("clearAdmissionCache()");
+    expect(submitBody).toContain("ensureAdmissionToken({ forceRefresh: true })");
+  });
+
   it("意見地圖沿用寬版柔和色雲，群體卡片在地圖下方自適應排列", () => {
     const css = read("public/style.css");
     const js = read("public/js/opinion-map.js");

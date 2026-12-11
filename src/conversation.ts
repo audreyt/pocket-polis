@@ -3660,7 +3660,11 @@ export class Conversation extends DurableObject<Env> {
       }
       const { fallback, ...rawResult } = resolved;
       if (fallback) {
-        this.recordTranslationFailure("synthesis", `${afterMathReady.generatedAt}:${lang}`, now);
+        // Only record a negative backoff on anonymous on-demand reads; a transient Queue
+        // prewarm failure must not lock users out of recovery for 5 minutes.
+        if (expectedGeneratedAt === undefined) {
+          this.recordTranslationFailure("synthesis", `${afterMathReady.generatedAt}:${lang}`, now);
+        }
       } else {
         this.clearTranslationFailure("synthesis", `${afterMathReady.generatedAt}:${lang}`);
       }

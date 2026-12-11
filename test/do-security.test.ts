@@ -3303,6 +3303,91 @@ describe("L05-F1/F2/F3: translation failure backoff, rejected-statement results,
     expect(aiRun.mock.calls.length).toBeGreaterThan(afterFail);
   });
 
+  it("L05-F1: pinned queue prewarm failures do not trip the 5-minute backoff for subsequent on-demand reads", async () => {
+    let shouldFail = true;
+    const aiRun = vi.fn(async () => {
+      if (shouldFail) throw new Error("transient workers-ai error");
+      return {
+        output_text: JSON.stringify({
+          overview: { summary: "תקציר עברי.", participantContext: "10 מצביעים ב-2 קבוצות." },
+          themes: [],
+          commonGround: { summary: "מכנה משותף.", keyPoints: [] },
+          groupPortraits: [
+            { groupId: 0, title: "קבוצה A", summary: "תיאור A", keyStances: [] },
+            { groupId: 1, title: "קבוצה B", summary: "תיאור B", keyStances: [] },
+          ],
+          tensions: [],
+        }),
+      };
+    });
+    const h = createDoHarness({
+      AI: { run: aiRun },
+      NEURON_COORDINATOR: { getByName: () => ({ reserve: vi.fn().mockResolvedValue(true) }) },
+    });
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const rev = now - 5000;
+    const { id, conv } = await h.initPoll("l05f1pin01", {}, ["S1", "S2", "S3"], now);
+    const readySynthesis: SensemakingSynthesis = {
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      model: "meta/muse-ember-1.1",
+      generatedAt: rev,
+      mathRevision: 1,
+      lang: "en",
+      overview: { summary: "Original summary", participantContext: "10 voters", citedStatementIds: [1] },
+      themes: [],
+      commonGround: { summary: "CG", keyPoints: [] },
+      groupPortraits: [
+        { groupId: 0, groupLabel: "A", size: 5, title: "Group A", summary: "Desc A", keyStances: [], citedStatementIds: [] },
+        { groupId: 1, groupLabel: "B", size: 5, title: "Group B", summary: "Desc B", keyStances: [], citedStatementIds: [] },
+      ],
+      tensions: [],
+      provenance: {
+        generatedAt: rev,
+        mathRevision: 1,
+        participantCount: 10,
+        clusteredCount: 10,
+        statementCount: 3,
+        voteCount: 30,
+        groupCount: 2,
+      },
+    };
+    (conv as any).setMeta("synthesis_data", JSON.stringify(readySynthesis));
+    vi.spyOn(conv, "getResults").mockResolvedValue({
+      result: {
+        conversationId: id,
+        computedAt: 1,
+        nParticipantsTotal: 10,
+        nParticipantsClustered: 10,
+        nVotes: 30,
+        nStatements: 3,
+        inclusionThreshold: 2,
+        k: 2,
+        silhouette: 0.7,
+        points: [],
+        groups: [
+          { id: 0, label: "A", size: 5, center: [1, 0], representative: [], statementStats: [] },
+          { id: 1, label: "B", size: 5, center: [-1, 0], representative: [], statementStats: [] },
+        ],
+        consensus: { agree: [], disagree: [] },
+        statementStats: [],
+      },
+      you: null,
+    });
+
+    const pinnedFail = await conv.translateSynthesis("he", now, rev);
+    expect(pinnedFail).toMatchObject({ ok: true, fallback: true });
+    const callsAfterPinned = aiRun.mock.calls.length;
+    expect(callsAfterPinned).toBeGreaterThan(0);
+
+    // Immediately afterwards within the 5m window, an unpinned on-demand read must NOT be blocked by backoff.
+    shouldFail = false;
+    const unpinnedRecover = await conv.translateSynthesis("he", now + 10_000);
+    expect(unpinnedRecover).toMatchObject({ ok: true, result: { translated: true, translatedLang: "he" } });
+    expect(aiRun.mock.calls.length).toBeGreaterThan(callsAfterPinned);
+  });
+
   it("L05-F3: translateSynthesis re-reads math after the AI await so a group dropping below k is excluded mid-flight", async () => {
     let releaseAi!: () => void;
     const gate = new Promise<void>((r) => {

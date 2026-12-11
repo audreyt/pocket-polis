@@ -1002,13 +1002,27 @@ submitButton.addEventListener("click", async () => {
   submitBusy = true;
   submitButton.disabled = true;
   try {
-    const admissionToken = await ensureAdmissionToken();
-    const result = await api(`/api/conversations/${convId}/statements`, {
-      method: "POST",
-      retries: 0,
-      headers: { "X-Polis-Admission": admissionToken },
-      body: { pid, text, lang },
-    });
+    let admissionToken = await ensureAdmissionToken();
+    const postStatement = (token) =>
+      api(`/api/conversations/${convId}/statements`, {
+        method: "POST",
+        retries: 0,
+        headers: { "X-Polis-Admission": token },
+        body: { pid, text, lang },
+      });
+    let result;
+    try {
+      result = await postStatement(admissionToken);
+    } catch (submitErr) {
+      const submitCode = String(submitErr?.code || "").toLowerCase();
+      if (submitErr?.status === 403 && (submitCode === "admission_required" || /admission/i.test(String(submitErr?.message || "")))) {
+        clearAdmissionCache();
+        admissionToken = await ensureAdmissionToken({ forceRefresh: true });
+        result = await postStatement(admissionToken);
+      } else {
+        throw submitErr;
+      }
+    }
     textarea.value = "";
     submitMessage.textContent = result.status === "approved" ? t("p.submitApproved") : t("p.submitPending");
     show(submitMessage, true);
