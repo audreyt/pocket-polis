@@ -13,6 +13,7 @@ import {
 import { hashSeed, mulberry32 } from "./rng";
 import type {
   ConsensusStatement,
+  DiverseTensionsResult,
   GroupResult,
   MathResult,
   OpinionPoint,
@@ -405,14 +406,32 @@ export const MIN_GROUP_STATS_SIZE = 3;
  * 4. 差分通道：bridging、consensus 與 pcaModel.colMeans 原只彙總已分群者，
  *    不含未分群 padding；減去已公佈的可報告格即可還原被抑制小群的確切票數。故僅在確有群被抑制時收緊，
  *    consensus 改以可報告群重算（任一可報告群無可公佈格的條目移除，minGroupProb 維持原規則）、
- *    bridging 保留 score / polarity 但 counts 改用已公開的全體 totals、
  *    colMeans 改以可報告群參與者重算（pcaModel 其餘欄位保留，供前端本地「你」投影；伺服器端投影用完整版不受影響）。
- *    未有群被抑制時三通道維持原樣。
+ *    未有群被抑制時 consensus 與 colMeans 維持原樣。
+ * 5. 未分群餘數（G01-F3）：任一 sid 的未分群餘數 = 全體 seen − 所有群格 seen 之和（不論群是否可報告）。
+ *    bridging 的 counts 一律改用已公開的全體 totals（與是否抑制無關，保留 score / polarity），
+ *    使全體減 bridging 恆為 0；consensus 條目在餘數為 1..k-1 時仍予保留，metric 與 minGroupProb
+ *    依既有設計（跨群共識證據）維持原樣，唯 prob / probTest 改以已公開的全體 totals 計算，
+ *    使反推只能得到全體票數而非已分群者計數；diverseTensions 的計數只彙總已分群者，
+ *    餘數不安全的立場逐則移除（其餘立場、順序與欄位不變，coveredCount / coverageRatio 依保留
+ *    立場重算，無一保留時為 null；無立場被移除時整批原樣回傳）。餘數為 0 或 >= k 時維持原樣。
  */
 export function privacySafeMathResult(result: MathResult, k = MIN_GROUP_STATS_SIZE): MathResult {
   const totals = new Map(result.statementStats.map((s) => [s.sid, s]));
   const reportable = result.groups.filter((g) => g.size >= k && Array.isArray(g.statementStats));
   const cellOf = (g: GroupResult, sid: number) => g.statementStats?.find((s) => s.sid === sid);
+
+  // 未分群餘數（G01-F3）：全體 seen 減去所有群格 seen 之和（可報告與否皆計）。
+  // 餘數落在 1..k-1 時，任何只彙總已分群者的計數（consensus prob、diverse counts 等）
+  // 與全體 totals 相減即可還原該小池子的確切票數，故各通道須改用全體 totals 或移除（見下方）。
+  const isResidualSafe = (sid: number): boolean => {
+    const total = totals.get(sid);
+    if (!total) return false;
+    let clusteredSeen = 0;
+    for (const g of result.groups) clusteredSeen += cellOf(g, sid)?.seen ?? 0;
+    const residual = total.seen - clusteredSeen;
+    return residual === 0 || residual >= k;
+  };
 
   // 決定每個陳述是否可公佈群格（整列規則）
   const publishableSids = new Set<number>();
@@ -436,13 +455,31 @@ export function privacySafeMathResult(result: MathResult, k = MIN_GROUP_STATS_SI
   }
 
   const rawDiverse = result.diverseTensions ?? null;
-  const safeDiverse =
-    rawDiverse &&
-    result.nParticipantsClustered >= k &&
-    rawDiverse.stances.length > 0 &&
-    rawDiverse.stances.every((s) => s.seen >= k && s.supportCount >= k)
-      ? rawDiverse
-      : null;
+  const safeDiverse = ((): DiverseTensionsResult | null => {
+    if (
+      !rawDiverse ||
+      result.nParticipantsClustered < k ||
+      rawDiverse.stances.length === 0 ||
+      !rawDiverse.stances.every((s) => s.seen >= k && s.supportCount >= k)
+    ) {
+      return null;
+    }
+    // 未分群餘數不安全的立場逐則移除（G01-F3），其餘立場與順序不變；無移除時整批原樣回傳。
+    const kept = rawDiverse.stances.filter((s) => isResidualSafe(s.sid));
+    if (kept.length === rawDiverse.stances.length) return rawDiverse;
+    if (kept.length === 0) return null;
+    // 聚合欄位依保留立場重算（diverse-bjr 原定義：coveredCount 為各立場 newlyCovered 之和，
+    // coverageRatio 為其除以 nParticipants）。minPairwiseDistance 無法由已公開欄位重算故保留原值，
+    // 僅剩一則時無成對距離，歸 null；其餘配置欄位（method / targetK / epsilon / nParticipants / minSeen）不變。
+    const coveredCount = kept.reduce((sum, s) => sum + s.newlyCovered, 0);
+    return {
+      ...rawDiverse,
+      stances: kept,
+      coveredCount,
+      coverageRatio: rawDiverse.nParticipants > 0 ? round(coveredCount / rawDiverse.nParticipants) : 0,
+      minPairwiseDistance: kept.length >= 2 ? rawDiverse.minPairwiseDistance : null,
+    };
+  })();
 
   const sanitizeConsensus = (list: ConsensusStatement[]): ConsensusStatement[] => {
     if (result.nParticipantsClustered < k || reportable.length < 2) {
@@ -485,10 +522,23 @@ export function privacySafeMathResult(result: MathResult, k = MIN_GROUP_STATS_SI
     return out;
   };
 
-  // bridging 保留 score / polarity，counts 改用已公開的全體 totals：減去可報告格只剩
-  // 「小群 + 未分群者」餘數池，不再是僅入圖彙總的精確差分；無全體統計的陳述直接移除。
+  // 未分群餘數不安全時（G01-F3）：consensus 條目、metric 與 minGroupProb 依既有設計保留，
+  // 但只彙總已分群者的 prob / probTest 改以已公開的全體 totals 計算，使 prob 反推只能得到
+  // 全體票數。須在可報告群重算之後套用（先重算 metric，再以 totals 取代 prob / probTest）；
+  // 餘數安全（0 或 >= k）的條目不動。
+  const totalsBasedConsensus = (list: ConsensusStatement[]): ConsensusStatement[] =>
+    list.map((c) => {
+      if (isResidualSafe(c.sid)) return c;
+      const total = totals.get(c.sid);
+      if (!total) return c;
+      const succ = c.direction === "agree" ? total.agrees : total.disagrees;
+      return { ...c, prob: (succ + 1) / (total.seen + 2), probTest: propTest(succ, total.seen) };
+    });
+
+  // bridging 一律保留 score / polarity，counts 改用已公開的全體 totals（不論是否有群被抑制）:
+  // 全體減 bridging 恆為 0，不再是僅入圖彙總的精確差分；無全體統計的陳述直接移除。
   const safeBridging = (() => {
-    if (!hasSuppressedGroup || !result.bridging) return result.bridging;
+    if (!result.bridging) return result.bridging;
     const statements = [];
     for (const s of result.bridging.statements) {
       const total = totals.get(s.sid);
@@ -520,8 +570,8 @@ export function privacySafeMathResult(result: MathResult, k = MIN_GROUP_STATS_SI
     bridging: safeBridging,
     pcaModel: safePcaModel,
     consensus: {
-      agree: recomputeConsensus(sanitizeConsensus(result.consensus.agree)),
-      disagree: recomputeConsensus(sanitizeConsensus(result.consensus.disagree)),
+      agree: totalsBasedConsensus(recomputeConsensus(sanitizeConsensus(result.consensus.agree))),
+      disagree: totalsBasedConsensus(recomputeConsensus(sanitizeConsensus(result.consensus.disagree))),
     },
     diverseTensions: safeDiverse,
     groups: result.groups.map((g) => {

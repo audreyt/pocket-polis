@@ -420,8 +420,10 @@ describe("privacySafeMathResult（k-匿名）", () => {
     }
   });
 
-  it("differencing attack: suppressed small-group votes not recoverable from bridging/consensus/colMeans; unchanged when nothing suppressed", () => {
-    // sid 1 為 publishable：可報告群 A/B 的格子皆公佈，全體餘數 = 小群 seen 2 + 未分群者 2 = 4 (>= k)。
+  it("differencing attack: suppressed small-group votes not recoverable from bridging/consensus/colMeans; bridging counts always use totals even when nothing suppressed", () => {
+    // sid 1 為 publishable：可報告群 A/B 的格子皆公佈，全體餘數 = 小群 seen 2 + 未分群者 2 = 4 (>= k）。
+    // 未分群餘數（全體 − 所有群格 = 2）落在 1..k-1：G01-F3 起 consensus prob / probTest 會在
+    // 可報告群重算之後再改以全體 totals 計算（條目、metric、minGroupProb 保留），見通道 2。
     // 但 bridging / consensus / colMeans 原皆僅以入圖者（已分群）計算，不含未分群 padding，
     // 攻擊者以它們減去已公佈的可報告格即可完全還原小群（size 2）的確切票數（agrees 2 / disagrees 0）。
     const cellA = { sid: 1, agrees: 4, disagrees: 1, passes: 0, seen: 5 };
@@ -489,14 +491,15 @@ describe("privacySafeMathResult（k-匿名）", () => {
     expect(b!.agrees - repAgrees).not.toBe(2);
     expect(b!.disagrees - repDisagrees).not.toBe(0);
 
-    // 通道 2 — consensus 以可報告群 (A agrees 4/seen 5、B agrees 3/seen 5) 重算，條目仍在：
-    // prob = (7+1)/(10+2)、metric = (5/7)·(4/7)、probTest = propTest(7, 10)；minGroupProb 維持原規則
+    // 通道 2 — consensus 先以可報告群 (A agrees 4/seen 5、B agrees 3/seen 5) 重算 metric，條目仍在；
+    // 再因未分群餘數 = 2 (< k)，prob / probTest 改以全體 totals (agrees 10 / seen 14) 計算（G01-F3）；
+    // metric = (5/7)·(4/7)、minGroupProb 維持原規則（依既有設計保留）
     expect(safe.consensus.agree.length).toBeGreaterThan(0);
     const cons = safe.consensus.agree.find((c) => c.sid === 1);
     expect(cons).toBeDefined();
-    expect(cons!.prob).toBeCloseTo(8 / 12);
+    expect(cons!.prob).toBeCloseTo(11 / 16); // (10+1)/(14+2)，全體 totals 公式
+    expect(cons!.probTest).toBeCloseTo(propTest(10, 14));
     expect(cons!.metric).toBeCloseTo((5 / 7) * (4 / 7));
-    expect(cons!.probTest).toBeCloseTo(propTest(7, 10));
     expect(cons!.minGroupProb).toBeCloseTo(4 / 7);
     // metric 除以已公佈可報告群機率的乘積 = 1，小群機率 (3/4) 不可還原
     const recoveredSmallProb = cons!.metric / ((5 / 7) * (4 / 7));
@@ -514,11 +517,224 @@ describe("privacySafeMathResult（k-匿名）", () => {
     expect(result.pcaModel.colMeans).toEqual([0.5]);
     expect(result.bridging.statements[0].agrees).toBe(9);
 
-    // 無任何群被抑制時，結果與今天完全一致（三通道皆不改動）
+    // 無任何群被抑制時，consensus / colMeans 與原結果一致；但 bridging counts 依 G01-F3 新規則
+    // 一律改用全體 totals（不再原樣保留入圖彙總），score / polarity 不變
     const noSmall: any = { ...result, nParticipantsClustered: 10, groups: [result.groups[0], result.groups[1]] };
     const safe2 = privacySafeMathResult(noSmall);
-    expect(safe2.bridging).toEqual(noSmall.bridging);
+    expect(safe2.bridging).toEqual({
+      ...noSmall.bridging,
+      statements: [{ ...noSmall.bridging.statements[0], seen: 14, agrees: 10, disagrees: 4 }],
+    });
     expect(safe2.consensus).toEqual(noSmall.consensus);
     expect(safe2.pcaModel).toEqual(noSmall.pcaModel);
+  });
+
+  it("G01-F3: 未分群餘數 1..k-1 不得經 bridging/consensus/diverse 還原；餘數 >= k 時 consensus 保留", () => {
+    const buildVotes = (extra: { pid: string; sid: number; value: VoteValue }[]) => {
+      const votes: VoteRow[] = [];
+      const vote = (pid: string, sid: number, value: VoteValue) => votes.push({ pid, sid, value });
+      // 20 名已分群者投滿 10 句：兩陣營在 s1..s8 對立（s1 恰 10 同意 / 10 不同意），s9、s10 全體同意
+      for (let i = 0; i < 10; i++) {
+        const x = `x${i}`;
+        const y = `y${i}`;
+        for (let s = 1; s <= 4; s++) {
+          vote(x, s, 1);
+          vote(y, s, -1);
+        }
+        for (let s = 5; s <= 8; s++) {
+          vote(x, s, -1);
+          vote(y, s, 1);
+        }
+        vote(x, 9, 1);
+        vote(y, 9, 1);
+        vote(x, 10, 1);
+        vote(y, 10, 1);
+      }
+      for (const e of extra) vote(e.pid, e.sid, e.value);
+      return votes;
+    };
+    const run = (extra: { pid: string; sid: number; value: VoteValue }[]) =>
+      computeMath({
+        conversationId: "g01f3conv",
+        votes: buildVotes(extra),
+        statementIds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        computedAt: 1000,
+      }).publicResult;
+    // 未分群餘數（以原始結果計）：全體 seen − 所有群格 seen 之和（不論群是否可報告）
+    const residualOf = (r: any, sid: number) => {
+      const total = r.statementStats.find((s: any) => s.sid === sid)!;
+      const clusteredSeen = r.groups.reduce(
+        (sum: number, g: any) => sum + (g.statementStats?.find((c: any) => c.sid === sid)?.seen ?? 0),
+        0,
+      );
+      return total.seen - clusteredSeen;
+    };
+    const isResidualSafe = (r: any, sid: number) =>
+      residualOf(r, sid) === 0 || residualOf(r, sid) >= MIN_GROUP_STATS_SIZE;
+
+    // 餘數 1：victim 只投 s1、victim2 只投 s9，皆未達納入門檻 7 故未分群
+    const raw = run([
+      { pid: "victim", sid: 1, value: 1 },
+      { pid: "victim2", sid: 9, value: 1 },
+    ]);
+    expect(raw.nParticipantsClustered).toBe(20);
+    expect(residualOf(raw, 1)).toBe(1);
+    expect(residualOf(raw, 9)).toBe(1);
+    // 攻擊前提：原始 bridging 只彙總已分群者，與全體 totals 相減即餘數票數（s1 餘數 seen 1 / agrees 1）
+    const rawBridging1 = raw.bridging!.statements.find((s) => s.sid === 1)!;
+    const total1 = raw.statementStats.find((s) => s.sid === 1)!;
+    expect(total1.seen - rawBridging1.seen).toBe(1);
+    expect(total1.agrees - rawBridging1.agrees).toBe(1);
+    expect(raw.consensus.agree.map((c) => c.sid)).toContain(9);
+
+    const safe = privacySafeMathResult(raw);
+    // bridging counts 一律改用全體 totals：逐句相減必為 0（score / polarity 保留）
+    expect(safe.bridging).not.toBeNull();
+    for (const b of safe.bridging!.statements) {
+      const total = safe.statementStats.find((s) => s.sid === b.sid)!;
+      expect(total.seen - b.seen).toBe(0);
+      expect(total.agrees - b.agrees).toBe(0);
+      expect(total.disagrees - b.disagrees).toBe(0);
+      const rawB = raw.bridging!.statements.find((s) => s.sid === b.sid)!;
+      expect(b.score).toBe(rawB.score);
+      expect(b.polarity).toBe(rawB.polarity);
+    }
+    // consensus 條目保留（metric / minGroupProb 依既有設計不變），但餘數不安全的 sid9 之
+    // prob / probTest 改以全體 totals 計算：反推 (prob × (seen + 2) − 1) 只能得到已公開的全體
+    // agrees，不是已分群者的 20 票；s10 餘數 0，條目與數值皆不動
+    expect(safe.consensus.agree.map((c) => c.sid)).toContain(9);
+    expect(safe.consensus.agree.map((c) => c.sid)).toContain(10);
+    const safe9 = safe.consensus.agree.find((c) => c.sid === 9)!;
+    const raw9 = raw.consensus.agree.find((c) => c.sid === 9)!;
+    const total9 = raw.statementStats.find((s) => s.sid === 9)!;
+    expect(safe9.prob).toBeCloseTo((total9.agrees + 1) / (total9.seen + 2));
+    expect(safe9.probTest).toBeCloseTo(propTest(total9.agrees, total9.seen));
+    expect(safe9.prob * (total9.seen + 2) - 1).toBeCloseTo(total9.agrees);
+    expect(safe9.metric).toBeCloseTo(raw9.metric);
+    expect(safe9.minGroupProb).toBeCloseTo(raw9.minGroupProb!);
+    const safe10 = safe.consensus.agree.find((c) => c.sid === 10)!;
+    const raw10 = raw.consensus.agree.find((c) => c.sid === 10)!;
+    expect(safe10.prob).toBe(raw10.prob);
+    expect(safe10.probTest).toBe(raw10.probTest);
+    // 不變量：每條 consensus 條目——餘數安全者不動，不安全者 prob / probTest 必為全體 totals 公式
+    for (const c of [...safe.consensus.agree, ...safe.consensus.disagree]) {
+      if (isResidualSafe(raw, c.sid)) continue;
+      const total = raw.statementStats.find((s) => s.sid === c.sid)!;
+      const succ = c.direction === "agree" ? total.agrees : total.disagrees;
+      expect(c.prob).toBeCloseTo((succ + 1) / (total.seen + 2));
+      expect(c.probTest).toBeCloseTo(propTest(succ, total.seen));
+    }
+    // diverse 逐則移除：sid1 立場（餘數 1）被移除，sid2 立場保留且順序／欄位不變，
+    // coveredCount / coverageRatio 依保留立場重算（Σ newlyCovered 與其除以 nParticipants）
+    expect(raw.diverseTensions!.stances.map((s) => s.sid)).toContain(1);
+    expect(safe.diverseTensions).not.toBeNull();
+    const safeStances = safe.diverseTensions!.stances;
+    expect(safeStances.map((s) => s.sid)).not.toContain(1);
+    expect(safeStances.length).toBeGreaterThan(0);
+    for (const s of safeStances) {
+      expect(isResidualSafe(raw, s.sid)).toBe(true);
+      expect(s).toEqual(
+        raw.diverseTensions!.stances.find((r) => r.sid === s.sid && r.direction === s.direction),
+      );
+    }
+    const expectedCovered = safeStances.reduce((sum, s) => sum + s.newlyCovered, 0);
+    expect(safe.diverseTensions!.coveredCount).toBe(expectedCovered);
+    expect(safe.diverseTensions!.coverageRatio).toBeCloseTo(
+      expectedCovered / raw.diverseTensions!.nParticipants,
+    );
+
+    // 餘數 >= k：三名未分群者只投 s9 時，s9 的 consensus 條目保留
+    const raw3 = run([
+      { pid: "u1", sid: 9, value: 1 },
+      { pid: "u2", sid: 9, value: -1 },
+      { pid: "u3", sid: 9, value: 1 },
+    ]);
+    expect(residualOf(raw3, 9)).toBe(MIN_GROUP_STATS_SIZE);
+    expect(raw3.consensus.agree.map((c) => c.sid)).toContain(9);
+    const safe3 = privacySafeMathResult(raw3);
+    expect(safe3.consensus.agree.map((c) => c.sid)).toContain(9);
+    // 餘數 >= k：條目不動，prob / probTest 仍為已分群者公式而非 totals 公式
+    const raw39 = raw3.consensus.agree.find((c) => c.sid === 9)!;
+    const safe39 = safe3.consensus.agree.find((c) => c.sid === 9)!;
+    expect(safe39.prob).toBe(raw39.prob);
+    expect(safe39.probTest).toBe(raw39.probTest);
+
+    // 手工 MathResult：三則立場中僅 sid1 餘數 1，只移除該則；聚合欄位依保留立場重算
+    const stance = (
+      sid: number,
+      direction: "agree" | "disagree",
+      supportCount: number,
+      newlyCovered: number,
+    ) => ({
+      sid,
+      direction,
+      supportCount,
+      supportShare: supportCount / 20,
+      newlyCovered,
+      seen: 10,
+      agrees: direction === "agree" ? supportCount : 10 - supportCount,
+      disagrees: direction === "agree" ? 10 - supportCount : supportCount,
+      passes: 0,
+    });
+    const cell = (sid: number, agrees: number, disagrees: number) => ({
+      sid,
+      agrees,
+      disagrees,
+      passes: 0,
+      seen: agrees + disagrees,
+    });
+    const manualDiverse = {
+      method: "diverse-bjr-bipolar" as const,
+      targetK: 3,
+      epsilon: 0.15,
+      nParticipants: 20,
+      minSeen: 4,
+      coveredCount: 15,
+      coverageRatio: 0.75,
+      minPairwiseDistance: 0.42,
+      stances: [stance(1, "agree", 6, 5), stance(2, "agree", 6, 7), stance(3, "disagree", 4, 3)],
+    };
+    const manualResult = (total1Seen: number, total1Agrees: number): any => ({
+      computedAt: 1,
+      k: 2,
+      nParticipantsClustered: 20,
+      nParticipantsTotal: 21,
+      nVotes: 0,
+      points: [],
+      consensus: { agree: [], disagree: [] },
+      bridging: null,
+      // sid1：群格合計 seen 10（餘數隨 total1Seen 而定）；sid2 餘數 0；sid3 餘數 3（>= k）
+      statementStats: [
+        { sid: 1, agrees: total1Agrees, disagrees: total1Seen - total1Agrees, passes: 0, seen: total1Seen },
+        { sid: 2, agrees: 6, disagrees: 4, passes: 0, seen: 10 },
+        { sid: 3, agrees: 8, disagrees: 5, passes: 0, seen: 13 },
+      ],
+      groups: [
+        {
+          id: 0, label: "A", size: 10, center: [0, 0], representative: [],
+          statementStats: [cell(1, 3, 2), cell(2, 3, 2), cell(3, 3, 2)],
+        },
+        {
+          id: 1, label: "B", size: 10, center: [0, 0], representative: [],
+          statementStats: [cell(1, 2, 3), cell(2, 3, 2), cell(3, 3, 2)],
+        },
+      ],
+      diverseTensions: manualDiverse,
+    });
+    const manualSafe = privacySafeMathResult(manualResult(11, 6));
+    expect(manualSafe.diverseTensions!.stances).toEqual([
+      manualDiverse.stances[1],
+      manualDiverse.stances[2],
+    ]);
+    expect(manualSafe.diverseTensions!.coveredCount).toBe(10); // 7 + 3（保留立場 newlyCovered 之和）
+    expect(manualSafe.diverseTensions!.coverageRatio).toBeCloseTo(0.5); // 10 / 20
+    expect(manualSafe.diverseTensions!.targetK).toBe(3);
+    expect(manualSafe.diverseTensions!.nParticipants).toBe(20);
+    expect(manualSafe.diverseTensions!.minPairwiseDistance).toBe(0.42);
+    // 全安全（sid1 餘數 0）：無立場被移除，整批原樣回傳（同一物件）
+    const allSafeResult = manualResult(10, 5);
+    const allSafe = privacySafeMathResult(allSafeResult);
+    expect(allSafe.diverseTensions).toEqual(manualDiverse);
+    expect(allSafe.diverseTensions).toBe(allSafeResult.diverseTensions);
   });
 });
