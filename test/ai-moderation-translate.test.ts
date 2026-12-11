@@ -37,7 +37,10 @@ import {
   translateSingleLocale,
   translateStatementBatch,
   translateSynthesisPayload,
+  SYNTHESIS_GATEWAY_TRANSLATION_TIMEOUT_MS,
+  SYNTHESIS_TRANSLATION_TIMEOUT_MS,
   SYNTHESIS_WORKERS_CHUNK_THRESHOLD_BYTES,
+  SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS,
   SYNTHESIS_WORKERS_SECTION_SPLIT_BYTES,
 } from "../src/ai-moderation-translate";
 import { CANONICAL_LOCALES, LOCALE_ENGLISH_NAMES, sanitizeStatementInput } from "../src/cache";
@@ -3853,5 +3856,258 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     // Genuine source mention of "Group A" must remain untouched:
     expect(res?.synthesis.tensions[1]?.groupAPerspective).toBe("第 A 群不同，支持務實規則。");
     expect(res?.synthesis.tensions[1]?.groupBPerspective).toBe("第 C 群偏好嚴格暫停。");
+  });
+
+  it("caps primary gateway and chunked Workers AI timeouts so stalled Ember or Inkling fails over within the 90s budget", async () => {
+    expect(SYNTHESIS_GATEWAY_TRANSLATION_TIMEOUT_MS).toBe(55_000);
+    expect(SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS).toBe(35_000);
+    expect(SYNTHESIS_GATEWAY_TRANSLATION_TIMEOUT_MS + SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS).toBeLessThanOrEqual(
+      SYNTHESIS_TRANSLATION_TIMEOUT_MS,
+    );
+
+    const h = createHarness({ PER_POLL_DAILY_NEURON_CEILING: "500000" });
+    const padding =
+      "Deliberation on public AI governance, institutional transparency, and democratic oversight across borders. ".repeat(
+        5,
+      );
+    const largeSynth: any = {
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      generationMode: "ai",
+      model: DEFAULT_TRANSLATION_MODEL,
+      generatedAt: 9960,
+      mathRevision: 9959,
+      provenance: {
+        generatedAt: 9960,
+        mathRevision: 9959,
+        participantCount: 580,
+        clusteredCount: 428,
+        statementCount: 97,
+        voteCount: 22802,
+        groupCount: 2,
+      },
+      lang: "en",
+      overview: {
+        summary: `Overview: ${padding}`,
+        participantContext: `580 participants across 2 groups. ${padding}`,
+        citedStatementIds: [1],
+      },
+      themes: [
+        {
+          id: "th-1",
+          title: "Public Accountability",
+          description: `Theme description: ${padding}`,
+          primaryStatementIds: [1],
+          secondaryStatementIds: [],
+          statementIds: [1],
+        },
+        {
+          id: "th-2",
+          title: "Global Standards",
+          description: `Theme two description: ${padding}`,
+          primaryStatementIds: [2],
+          secondaryStatementIds: [],
+          statementIds: [2],
+        },
+      ],
+      commonGround: {
+        summary: `Common ground summary: ${padding}`,
+        keyPoints: [
+          {
+            title: "Independent Oversight",
+            description: `Key point description: ${padding}`,
+            citedStatementIds: [1],
+          },
+        ],
+      },
+      groupPortraits: [
+        {
+          groupId: 0,
+          title: "Group A Advocates",
+          summary: `Group A portrait: ${padding}`,
+          keyStances: [{ sid: 10, summary: `Key stance 10: ${padding}` }],
+          citedStatementIds: [10],
+        },
+        {
+          groupId: 1,
+          title: "Group B Realists",
+          summary: `Group B portrait: ${padding}`,
+          keyStances: [{ sid: 20, summary: `Key stance 20: ${padding}` }],
+          citedStatementIds: [20],
+        },
+      ],
+      tensions: [
+        {
+          topic: "Enforcement Speed vs Innovation",
+          groupAPerspective: `Group A asks for binding rules. ${padding}`,
+          groupBPerspective: `Group B favors phased flexibility. ${padding}`,
+          tensions: `Core tension narrative: ${padding}`,
+          bridgingQuestion: `How might phased safeguards verify compliance? ${padding}`,
+          citedStatementIds: [10, 20],
+        },
+      ],
+    };
+
+    const taPad =
+      " " +
+      "பொது செயற்கை நுண்ணறிவு ஆளுமை, வெளிப்படைத்தன்மை மற்றும் ஜனநாயக மேற்பார்வை குறித்து பரந்த கருத்தொற்றுமை உள்ளது. அனைத்து சமூகங்களும் சமமாக பங்கேற்க வேண்டும்.";
+    const taCore = {
+      overview: {
+        summary: `பங்கேற்பாளர்கள் வெளிப்படையான பொது ஆளுமையில் ஒன்றிணைந்தனர்.${taPad}`,
+        participantContext: `2 கருத்துக் குழுக்களில் 580 பங்கேற்பாளர்கள்.${taPad}`,
+      },
+      themes: [
+        { id: "th-1", title: "பொதுப் பொறுப்புக்கூறல்", description: `சுயாதீன கண்காணிப்பு அவசியம்.${taPad}` },
+        { id: "th-2", title: "உலகளாவிய தரநிலைகள்", description: `பொதுவான தரநிலைகள் தேவைப்படுகின்றன.${taPad}` },
+      ],
+      commonGround: {
+        summary: `பொதுப் பொறுப்புக்கூறலில் பரந்த கருத்தொற்றுமை உள்ளது.${taPad}`,
+        keyPoints: [{ idx: 0, title: "சுயாதீன கண்காணிப்பு", description: `சுயாதீன அமைப்பு இருக்க வேண்டும்.${taPad}` }],
+      },
+    };
+    const taPortraits = {
+      groupPortraits: [
+        {
+          groupId: 0,
+          title: "குழு A ஆதரவாளர்கள்",
+          summary: `குழு A கட்டாய விதிகளை ஆதரிக்கிறது.${taPad}`,
+          keyStances: [{ sid: 10, summary: `முக்கிய நிலைப்பாடு 10.${taPad}` }],
+        },
+        {
+          groupId: 1,
+          title: "குழு B நடைமுறையாளர்கள்",
+          summary: `குழு B கட்டம் கட்டமான அணுகுமுறையை ஆதரிக்கிறது.${taPad}`,
+          keyStances: [{ sid: 20, summary: `முக்கிய நிலைப்பாடு 20.${taPad}` }],
+        },
+      ],
+    };
+    const taTensions = {
+      tensions: [
+        {
+          idx: 0,
+          topic: "செயலாக்க வேகமும் புதுமையும்",
+          groupAPerspective: `குழு A கட்டாய விதிகளைக் கோருகிறது.${taPad}`,
+          groupBPerspective: `குழு B நெகிழ்வுத்தன்மையை விரும்புகிறது.${taPad}`,
+          tensions: `வேகத்திற்கும் நெகிழ்வுத்தன்மைக்கும் இடையே பதற்றம் உள்ளது.${taPad}`,
+          bridgingQuestion: `கட்டம் கட்டமான பாதுகாப்புகள் எவ்வாறு உறுதி செய்யப்படும்?${taPad}`,
+        },
+      ],
+    };
+
+    const amPad =
+      " " +
+      "በሕዝባዊ አስተዳደር እና በዓለም አቀፍ ግልጽነት ላይ ሰፊ መግባባት አለ። ሁሉም ማህበረሰቦች በእኩልነት መሳተፍ አለባቸው።";
+    const amCore = {
+      overview: {
+        summary: `ተሳታፊዎች በግልጽ የሕዝብ አስተዳደር ላይ ተስማምተዋል።${amPad}`,
+        participantContext: `580 ተሳታፊዎች በ2 ቡድኖች ተከፍለዋል።${amPad}`,
+      },
+      themes: [
+        { id: "th-1", title: "የሕዝብ ተጠያቂነት", description: `ገለልተኛ ቁጥጥር አስፈላጊ ነው።${amPad}` },
+        { id: "th-2", title: "ዓለም አቀፍ ደረጃዎች", description: `ጋራ ዓለም አቀፍ መመዘኛዎች ያስፈልጋሉ።${amPad}` },
+      ],
+      commonGround: {
+        summary: `በተጠያቂነት ላይ ሰፊ መግባባት አለ።${amPad}`,
+        keyPoints: [{ idx: 0, title: "ገለልተኛ ቁጥጥር", description: `ገለልተኛ የክትትል ተቋም መኖር አለበት።${amPad}` }],
+      },
+    };
+    const amPortraits = {
+      groupPortraits: [
+        {
+          groupId: 0,
+          title: "ቡድን A ደጋፊዎች",
+          summary: `ቡድን A አስገዳጅ ሕጎችን ይደግፋል።${amPad}`,
+          keyStances: [{ sid: 10, summary: `ቁልፍ አቋም 10 በአማርኛ ተተርጉሟል።${amPad}` }],
+        },
+        {
+          groupId: 1,
+          title: "ቡድን B ተግባራውያን",
+          summary: `ቡድን B በደረጃ የሚተገበር አቀራረብን ይደግፋል።${amPad}`,
+          keyStances: [{ sid: 20, summary: `ቁልፍ አቋም 20 በአማርኛ ተተርጉሟል።${amPad}` }],
+        },
+      ],
+    };
+    const amTensions = {
+      tensions: [
+        {
+          idx: 0,
+          topic: "የአፈጻጸም ፍጥነት እና ፈጠራ",
+          groupAPerspective: `ቡድን A አስገዳጅ ደንቦችን ይጠይቃል።${amPad}`,
+          groupBPerspective: `ቡድን B ተለዋዋጭነትን ይመርጣል።${amPad}`,
+          tensions: `በፍጥነት እና በተለዋዋጭነት መካከል ውጥረት አለ።${amPad}`,
+          bridgingQuestion: `ደረጃ በደረጃ የሚተገበሩ መከላከያዎች እንዴት ሊረጋገጡ ይችላሉ?${amPad}`,
+        },
+      ],
+    };
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.useFakeTimers();
+    try {
+      // Scenario 1: primary Muse Ember hangs -> times out at 55s and completes via chunked Inkling
+      const aiStalledEmber = vi.fn(async (model: string, payload: any) => {
+        if (model === DEFAULT_TRANSLATION_MODEL) {
+          return new Promise(() => {});
+        }
+        expect(model).toBe(INKLING_TRANSLATION_MODEL);
+        const userObj = JSON.parse(payload.messages[1].content);
+        if (userObj.overview) return { response: taCore };
+        if (userObj.groupPortraits) return { response: taPortraits };
+        if (userObj.tensions) return { response: taTensions };
+        throw new Error(`Unexpected chunk keys: ${Object.keys(userObj).join(",")}`);
+      });
+
+      const taPromise = translateSynthesisPayload(
+        { AI: { run: aiStalledEmber }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR, AI_GATEWAY_ID: "default" },
+        { synthesis: largeSynth, targetLang: "ta", conversationId: "mmjan4nhog" },
+      );
+      await vi.advanceTimersByTimeAsync(SYNTHESIS_GATEWAY_TRANSLATION_TIMEOUT_MS);
+      const taRes = await taPromise;
+      expect(taRes?.source).toBe("ai-inkling");
+      expect(taRes?.synthesis.translated).toBe(true);
+      expect(taRes?.synthesis.overview.summary).toBe(taCore.overview.summary);
+
+      const gatewayWarn = warnSpy.mock.calls
+        .map((args) => String(args[0]))
+        .find((msg) => msg.includes("synthesis_translation.gateway_error"));
+      expect(gatewayWarn).toBeDefined();
+      expect(gatewayWarn).toContain("55000ms");
+
+      // Scenario 2: chunked Inkling stalls on tensions -> times out at 35s and completes via Gemma 4
+      warnSpy.mockClear();
+      const aiStalledInklingChunk = vi.fn(async (model: string, payload: any) => {
+        const userObj = JSON.parse(payload.messages[1].content);
+        if (userObj.overview) return { response: amCore };
+        if (userObj.groupPortraits) return { response: amPortraits };
+        if (userObj.tensions) {
+          if (model === INKLING_TRANSLATION_MODEL) {
+            return new Promise(() => {});
+          }
+          expect(model).toBe(FALLBACK_TRANSLATION_MODEL);
+          return { response: amTensions };
+        }
+        throw new Error(`Unexpected chunk keys: ${Object.keys(userObj).join(",")}`);
+      });
+
+      const amPromise = translateSynthesisPayload(
+        { AI: { run: aiStalledInklingChunk }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR, AI_GATEWAY_ID: "default" },
+        { synthesis: largeSynth, targetLang: "am", conversationId: "mmjan4nhog" },
+      );
+      await vi.advanceTimersByTimeAsync(SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS);
+      const amRes = await amPromise;
+      expect(amRes?.source).toBe("ai-gemma");
+      expect(amRes?.synthesis.translated).toBe(true);
+      expect(amRes?.synthesis.tensions[0]?.bridgingQuestion).toBe(amTensions.tensions[0]!.bridgingQuestion);
+
+      const workersWarn = warnSpy.mock.calls
+        .map((args) => String(args[0]))
+        .find((msg) => msg.includes("synthesis_translation.workers_ai_error"));
+      expect(workersWarn).toBeDefined();
+      expect(workersWarn).toContain("tensions");
+      expect(workersWarn).toContain("35000ms");
+    } finally {
+      warnSpy.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

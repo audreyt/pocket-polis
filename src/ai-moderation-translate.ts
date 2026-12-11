@@ -45,6 +45,8 @@ export const AI_TIMEOUT_MS = 12_000;
 export const TRANSLATION_TIMEOUT_MS = 30_000;
 export const BATCH_TRANSLATION_TIMEOUT_MS = 90_000;
 export const SYNTHESIS_TRANSLATION_TIMEOUT_MS = 90_000;
+export const SYNTHESIS_GATEWAY_TRANSLATION_TIMEOUT_MS = 55_000;
+export const SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS = 35_000;
 const MAX_STATEMENT_LENGTH = 280;
 
 export type AiModerationMode = "off" | "assist" | "auto";
@@ -2135,7 +2137,7 @@ export async function translateSynthesisPayload(
     try {
       const raw = await withTimeout(
         aiBinding.run(model, payload, { gateway: { id: gatewayId } }),
-        SYNTHESIS_TRANSLATION_TIMEOUT_MS,
+        SYNTHESIS_GATEWAY_TRANSLATION_TIMEOUT_MS,
         `synthesis-translation:${model}`,
       );
       const rawText = extractGatewayResponseText(raw);
@@ -2241,7 +2243,7 @@ export async function translateSynthesisPayload(
           workersGatewayOpts
             ? aiBinding.run(tier.model, tier.payload, workersGatewayOpts)
             : aiBinding.run(tier.model, tier.payload),
-          SYNTHESIS_TRANSLATION_TIMEOUT_MS,
+          chunkLabel ? SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS : SYNTHESIS_TRANSLATION_TIMEOUT_MS,
           `synthesis-translation:${tier.model}`,
         );
         const rawText = extractGatewayResponseText(raw);
