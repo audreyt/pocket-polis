@@ -85,6 +85,14 @@ const adminTokenSchema = z
   .describe(
     "Per-conversation admin token, when required. Security warning: tool arguments may be recorded in LLM client transcripts; rotate via rotate_admin_token after MCP admin sessions.",
   );
+const admissionTokenSchema = z
+  .string()
+  .min(1)
+  .max(512)
+  .optional()
+  .describe(
+    "Admission token obtained from POST /api/conversations/<conversationId>/admit; required for anonymous callers when Turnstile is configured.",
+  );
 
 const titleTranslationsSchema = z
   .partialRecord(canonicalLocaleSchema, z.string().min(1).max(120))
@@ -191,6 +199,7 @@ type ExtendedConversationStub = {
     now: number,
     options?: { turnstileVerified?: boolean; maxNewPidsPerIpWindow?: number },
   ) => Promise<{ ok: true; pid: string; admissionToken: string; expiresAt: number } | { ok: false; error: string; status?: number }>;
+  verifyAdmissionToken?: (token: string, expectedConvId: string, expectedPid: string, now?: number) => Promise<boolean>;
   checkExportPolicyGen?: (expectedGen: number) => Promise<boolean>;
   takedownConversation?: (reason: string, now: number) => Promise<{ ok: boolean; error?: string; delisted?: boolean; synthesisRev?: number | null }>;
   rotateAdminToken?: (
@@ -404,6 +413,58 @@ export function checkToolInputBounds(
   return { ok: true };
 }
 
+// X05-F1: Anonymous MCP admission must match REST. A supplied admission token (minted
+// by the web /admit endpoint, which enforces Turnstile) is verified via the DO and
+// never re-minted; without one, Turnstile-configured deployments refuse instead of
+// minting at the no-Turnstile tier. Without Turnstile, keep server-side minting.
+async function admitAnonymousMcpCaller(args: {
+  env: Env;
+  stubExt: ExtendedConversationStub;
+  conversationId: string;
+  pid: string;
+  ipHash: string | null;
+  now: number;
+  admissionToken?: string;
+  fallbackError: string;
+}): Promise<string | null> {
+  const supplied = args.admissionToken?.trim() || "";
+  if (supplied) {
+    const valid =
+      typeof args.stubExt.verifyAdmissionToken === "function"
+        ? await args.stubExt.verifyAdmissionToken(supplied, args.conversationId, args.pid, args.now)
+        : false;
+    if (valid) return null;
+    logEvent("warn", "security.admission_denied", {
+      surface: "mcp",
+      conversationId: args.conversationId,
+      reason: "mcp_admission_token_invalid",
+    });
+    return "invalid admission token";
+  }
+  if ((args.env.TURNSTILE_SECRET_KEY?.trim() || "").length > 0) {
+    logEvent("warn", "security.admission_denied", {
+      surface: "mcp",
+      conversationId: args.conversationId,
+      reason: "mcp_admission_token_required",
+    });
+    return "admission token from the web admit endpoint is required";
+  }
+  if (typeof args.stubExt.issueAdmissionToken === "function") {
+    const admission = await args.stubExt.issueAdmissionToken(args.pid, args.ipHash, args.now, {
+      turnstileVerified: false,
+    });
+    if (!admission.ok) {
+      logEvent("warn", "security.admission_denied", {
+        surface: "mcp",
+        conversationId: args.conversationId,
+        reason: "mcp_admission_rejected",
+      });
+      return admission.error || args.fallbackError;
+    }
+  }
+  return null;
+}
+
 // ---- MCP Server factory ----
 
 export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAccess): McpServer {
@@ -569,10 +630,11 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
         pid: participantIdSchema,
         statementId: statementIdSchema,
         value: z.union([z.literal(-1), z.literal(0), z.literal(1)]),
+        admissionToken: admissionTokenSchema,
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async ({ conversationId, pid, statementId, value }) => {
+    async ({ conversationId, pid, statementId, value, admissionToken }) => {
       const stub = await getConversation(env, conversationId);
       if (!stub) return toolError("conversation not found");
       const now = Date.now();
@@ -601,17 +663,17 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
           return toolError("statement not available");
         }
 
-        if (typeof stubExt.issueAdmissionToken === "function") {
-          const admission = await stubExt.issueAdmissionToken(pid, ipHash, now, { turnstileVerified: false });
-          if (!admission.ok) {
-            logEvent("warn", "security.admission_denied", {
-              surface: "mcp",
-              conversationId,
-              reason: "mcp_admission_rejected",
-            });
-            return toolError(admission.error || "vote admission rate limit exceeded");
-          }
-        }
+        const admissionError = await admitAnonymousMcpCaller({
+          env,
+          stubExt,
+          conversationId,
+          pid,
+          ipHash,
+          now,
+          admissionToken,
+          fallbackError: "vote admission rate limit exceeded",
+        });
+        if (admissionError) return toolError(admissionError);
       }
 
       if (shardNs && meta) {
@@ -652,10 +714,11 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
         pid: participantIdSchema,
         text: z.string().min(1).max(280),
         lang: supportedLangSchema.optional(),
+        admissionToken: admissionTokenSchema,
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    async ({ conversationId, pid, text, lang }) => {
+    async ({ conversationId, pid, text, lang, admissionToken }) => {
       const stub = await getConversation(env, conversationId);
       if (!stub) return toolError("conversation not found");
       const now = Date.now();
@@ -669,16 +732,18 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
 
       // C1: Anonymous MCP callers must pass the same server-side per-IP admission step
       // as cast_vote before any slot claim or moderation spend. Global admins are trusted.
-      if (!access.globalAdmin && typeof stubExt.issueAdmissionToken === "function") {
-        const admission = await stubExt.issueAdmissionToken(pid, ipHash, now, { turnstileVerified: false });
-        if (!admission.ok) {
-          logEvent("warn", "security.admission_denied", {
-            surface: "mcp",
-            conversationId,
-            reason: "mcp_admission_rejected",
-          });
-          return toolError(admission.error || "statement admission rejected");
-        }
+      if (!access.globalAdmin) {
+        const admissionError = await admitAnonymousMcpCaller({
+          env,
+          stubExt,
+          conversationId,
+          pid,
+          ipHash,
+          now,
+          admissionToken,
+          fallbackError: "statement admission rejected",
+        });
+        if (admissionError) return toolError(admissionError);
       }
 
       // M-02 / H2 + M-34 + M-58: always run atomic slot precheck BEFORE moderation regardless of env.AI.
@@ -1247,7 +1312,9 @@ export function createPocketPolisMcpServer(env: Env, access: PocketPolisMcpAcces
         return {
           resources: page.conversations.map((item) => ({
             uri: `pocket-polis://conversations/${item.id}`,
-            name: item.title,
+            // L07-F5: titles are untrusted text; name entries by id here and
+            // keep the title only inside the framed resources/read payload.
+            name: item.id,
             description: `${item.status}; ${item.counts.participants} participants; ${item.counts.votes} votes`,
             mimeType: "application/json",
           })),

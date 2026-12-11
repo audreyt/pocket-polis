@@ -734,6 +734,58 @@ describe("Edge HTTP Security Hardening", () => {
       expect(ctRes.status).toBe(415);
     });
 
+    it("X02-F5 regression: POST /mcp is rate limited per IP per JSON-RPC message with global-admin exemption", async () => {
+      const env = { MCP_ADMIN_TOKEN: "mcp-admin-secret-for-test" } as any;
+      const clientIp = "203.0.113.7";
+      const post = async (body: string, extraHeaders: Record<string, string> = {}) => {
+        return worker.fetch(
+          new Request("https://example.test/mcp", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json, text/event-stream",
+              "CF-Connecting-IP": clientIp,
+              ...extraHeaders,
+            },
+            body,
+          }),
+          env,
+          makeExecCtx(),
+        );
+      };
+      const batchOf10 = (offset: number) =>
+        JSON.stringify(
+          Array.from({ length: 10 }, (_, i) => ({ jsonrpc: "2.0", id: offset + i + 1, method: "tools/list" })),
+        );
+      const single = JSON.stringify({ jsonrpc: "2.0", id: 999, method: "tools/list" });
+
+      // 12 batches x 10 messages = 120 messages (the per-IP limit) all pass.
+      for (let b = 0; b < 12; b++) {
+        const res = await post(batchOf10(b * 10));
+        expect(res.status).toBe(200);
+        await res.text();
+      }
+
+      const limited = await post(single);
+      expect(limited.status).toBe(429);
+      const retryAfter = Number(limited.headers.get("Retry-After"));
+      expect(Number.isFinite(retryAfter) && retryAfter > 0).toBe(true);
+      await limited.text();
+
+      // A different IP has its own bucket.
+      const otherIp = await post(single, { "CF-Connecting-IP": "203.0.113.8" });
+      expect(otherIp.status).toBe(200);
+      await otherIp.text();
+
+      // A valid global admin bearer token is exempt; an invalid one is not.
+      const adminRes = await post(single, { Authorization: "Bearer mcp-admin-secret-for-test" });
+      expect(adminRes.status).toBe(200);
+      await adminRes.text();
+      const invalidBearer = await post(single, { Authorization: "Bearer not-the-admin-token" });
+      expect(invalidBearer.status).toBe(429);
+      await invalidBearer.text();
+    });
+
     it("enforces allowedOriginHostnames and disables wildcard CORS on /mcp when CANONICAL_HOST is set (M-65)", async () => {
       const env = { CANONICAL_HOST: "polis.tw" } as any;
       const initPayload = JSON.stringify({

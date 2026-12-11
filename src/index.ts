@@ -85,6 +85,8 @@ const DEFAULT_NEXT_RATE_LIMIT_PER_IP = 120;
 const DEFAULT_NEXT_RATE_WINDOW_MS = 60_000;
 const DEFAULT_DIRECTORY_SEARCH_RATE_LIMIT_PER_IP = 30;
 const DEFAULT_DIRECTORY_SEARCH_WINDOW_MS = 60_000;
+const DEFAULT_MCP_RATE_LIMIT_PER_IP = 120;
+const DEFAULT_MCP_RATE_WINDOW_MS = 60_000;
 const FALLBACK_ADMIT_WINDOW_MS = 10 * 60 * 1000;
 const FALLBACK_ADMIT_MAX_NEW_PIDS = 12;
 const FALLBACK_ADMIT_MAX_NEW_PIDS_TURNSTILE = 120;
@@ -910,6 +912,7 @@ async function handleMcpRoute(
   url: URL,
 ): Promise<Response> {
   let mcpRequest = request;
+  let mcpMessageCount = 1;
 
   // M-04: Cap POST /mcp request body bytes (256 KiB) and JSON-RPC batch size (<= 10) before SDK parsing.
   if (request.method === "POST") {
@@ -933,6 +936,7 @@ async function handleMcpRoute(
     if (!isRecord(parsed) && !Array.isArray(parsed)) {
       return jsonError("invalid json-rpc payload", 400);
     }
+    mcpMessageCount = Array.isArray(parsed) ? parsed.length : 1;
     if (Array.isArray(parsed)) {
       if (parsed.length === 0 || parsed.length > MAX_MCP_BATCH_SIZE) {
         logEvent("warn", "security.mcp_batch_rejected", {
@@ -950,6 +954,40 @@ async function handleMcpRoute(
       headers: forwardHeaders,
       body: bodyRes.bytes,
     });
+  }
+
+  // X02-F5: Per-IP isolate throttle before dispatch, one unit per JSON-RPC message.
+  // Valid global admins are exempt; an invalid bearer token is not (throttling guessing).
+  if (!(await isGlobalMcpAdmin(request, env))) {
+    const clientIp = request.headers.get("CF-Connecting-IP")?.trim() || "anon";
+    const now = Date.now();
+    let limitedRetryAfterSec = 0;
+    for (let i = 0; i < mcpMessageCount; i++) {
+      const rl = checkIsolateRateLimit(
+        `mcp:${clientIp}`,
+        DEFAULT_MCP_RATE_LIMIT_PER_IP,
+        DEFAULT_MCP_RATE_WINDOW_MS,
+        now,
+      );
+      if (!rl.allowed) {
+        limitedRetryAfterSec = rl.retryAfterSec;
+        break;
+      }
+    }
+    if (limitedRetryAfterSec > 0) {
+      logEvent("warn", "security.rate_limited", {
+        scope: "mcp",
+        retryAfterSec: limitedRetryAfterSec,
+      });
+      return json(
+        { error: "too many requests, please slow down", code: "rate_limited" },
+        429,
+        {
+          "Retry-After": String(limitedRetryAfterSec),
+          "Cache-Control": "no-store, no-cache, must-revalidate",
+        },
+      );
+    }
   }
 
   const access = await buildMcpAccess(mcpRequest, env, url);
