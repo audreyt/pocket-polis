@@ -187,6 +187,34 @@ describe("computeMath 整條管線", () => {
     for (const c of publicResult.consensus.agree) expect(c.sid).toBe(9);
   });
 
+  it("G01-F1 consensus coverage floor excludes a statement seen by only 5 of 205 participants", () => {
+    // 200 honest participants in two opposed camps on sid 1-19, both agree on sid 20.
+    // 5 attackers vote agree on sid 21 (seen by nobody else) plus sid 1-6 filler (7 votes = inclusion threshold).
+    const votes: VoteRow[] = [];
+    const vote = (pid: string, sid: number, value: VoteValue) => votes.push({ pid, sid, value });
+    for (let i = 0; i < 100; i++) {
+      for (const sid of Array.from({ length: 19 }, (_, j) => j + 1)) vote(`a${i}`, sid, 1);
+      vote(`a${i}`, 20, 1);
+      for (const sid of Array.from({ length: 19 }, (_, j) => j + 1)) vote(`b${i}`, sid, -1);
+      vote(`b${i}`, 20, 1);
+    }
+    for (let i = 0; i < 5; i++) {
+      vote(`atk${i}`, 21, 1);
+      for (let sid = 1; sid <= 6; sid++) vote(`atk${i}`, sid, 1);
+    }
+    const { publicResult } = computeMath({
+      conversationId: "g01-f1-consensus-floor",
+      votes,
+      statementIds: Array.from({ length: 21 }, (_, j) => j + 1),
+      computedAt: 1000,
+    });
+    expect(publicResult.nParticipantsClustered).toBe(205);
+    const agreeSids = publicResult.consensus.agree.map((c) => c.sid);
+    expect(agreeSids).not.toContain(21);
+    // A statement seen by the full floor and agreed by both camps still appears.
+    expect(agreeSids).toContain(20);
+  });
+
   it("同輸入重算結果一致（決定性）", () => {
     const votes: VoteRow[] = [];
     for (let i = 0; i < 10; i++) {
