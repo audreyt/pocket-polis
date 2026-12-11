@@ -80,8 +80,8 @@ const HELP = `用法：node scripts/stress-test-10k.mjs <base-url> [users] [vote
   --concurrency <C>       投票／突發階段並發數（預設 300）
   --herd-concurrency <H>  第一階段開頁並發數（預設 min(max(C, 300), 1000)）
   --cid <id>              沿用既有討論，不建立新討論
-  --token-stdin           從 stdin 讀取搭配 --cid 的管理金鑰（或使用環境變數 ADMIN_TOKEN）
-  --token <adminToken>    （不建議，會出現在 ps）搭配 --cid 的管理金鑰；建議改用 ADMIN_TOKEN 或 --token-stdin
+  --token-stdin           從 stdin 讀取搭配 --cid 的管理金鑰（或使用環境變數 POLIS_ADMIN_TOKEN）
+  --token <adminToken>    （不建議，會出現在 ps）搭配 --cid 的管理金鑰；建議改用 POLIS_ADMIN_TOKEN 或 --token-stdin
   --allow-prod            允許對網址含 polis.tw 的部署執行
   --keep-open             測試結束後不關閉自建的討論
   --json-out <path>       把摘要寫成 JSON（絕不寫入 adminToken）
@@ -118,7 +118,7 @@ function parseArgs(argv) {
 
 function resolveAdminToken(opts) {
   if (opts.token) {
-    console.error("警告：透過 --token 傳入管理金鑰會暴露於行程清單（ps）；建議改用 ADMIN_TOKEN 環境變數或 --token-stdin。");
+    console.error("警告：透過 --token 傳入管理金鑰會暴露於行程清單（ps）；建議改用 POLIS_ADMIN_TOKEN 環境變數或 --token-stdin。");
     return opts.token.trim() || null;
   }
   if (opts.tokenStdin) {
@@ -126,7 +126,7 @@ function resolveAdminToken(opts) {
     if (!fromStdin) throw new Error("--token-stdin 未讀到任何金鑰");
     return fromStdin;
   }
-  return process.env.ADMIN_TOKEN?.trim() || null;
+  return process.env.POLIS_ADMIN_TOKEN?.trim() || process.env.ADMIN_TOKEN?.trim() || null;
 }
 
 function finalizeOpts(opts) {
@@ -151,7 +151,7 @@ function finalizeOpts(opts) {
     if (opts[key] !== null && (!Number.isInteger(opts[key]) || opts[key] < 1)) throw new Error(`${flag} 必須是正整數`);
   }
   // 安全護欄：在任何 HTTP 請求之前檢查
-  const host = parsedUrl.hostname.toLowerCase();
+  const host = parsedUrl.hostname.toLowerCase().replace(/\.+$/, "");
   if ((host === "polis.tw" || host.endsWith(".polis.tw") || opts.url.toLowerCase().includes("polis.tw")) && !opts.allowProd) {
     console.error("拒絕執行：網址含 polis.tw。正式站不得壓測；確定要執行請加 --allow-prod。");
     process.exit(1);
@@ -260,7 +260,7 @@ async function call(method, path, bucket, { body, token, admissionToken } = {}) 
   try {
     const response = await fetch(BASE + path, {
       method,
-      redirect: token ? "error" : "follow",
+      redirect: "error",
       headers: {
         "Content-Type": "application/json",
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -405,8 +405,11 @@ function voteValue(archetype, sidIndex) {
 
 async function runSubmitters(cid, count) {
   await pool(count, Math.min(count, 20), async (i) => {
+    const pid = randomUUID();
+    const admissionToken = await ensureAdmitted(cid, pid);
     await call("POST", `/api/conversations/${cid}/statements`, B.submit, {
-      body: { pid: randomUUID(), text: `${SUBMISSION_TEMPLATES[i % SUBMISSION_TEMPLATES.length]} (${randomUUID()})` },
+      body: { pid, text: `${SUBMISSION_TEMPLATES[i % SUBMISSION_TEMPLATES.length]} (${randomUUID()})` },
+      admissionToken: admissionToken ?? undefined,
     });
   });
 }
@@ -414,7 +417,10 @@ async function runSubmitters(cid, count) {
 async function runDuplicateProbe(cid, seedText) {
   console.log("  濫用探針：");
   const codeOf = (r) => r.json?.code ?? "";
-  const submit = (pid, text) => call("POST", `/api/conversations/${cid}/statements`, B.probe, { body: { pid, text } });
+  const submit = async (pid, text) => call("POST", `/api/conversations/${cid}/statements`, B.probe, {
+    body: { pid, text },
+    admissionToken: (await ensureAdmitted(cid, pid)) ?? undefined,
+  });
   // 重複探針：先於大量投稿／洪水探針執行，避免同 IP 速率限制先攔截而測不到重複檢查
 
   // 重複探針：先於大量投稿／洪水探針執行，避免同 IP 速率限制先攔截而測不到重複檢查
@@ -430,10 +436,14 @@ async function runDuplicateProbe(cid, seedText) {
 
 async function runFloodAndCanaryProbes(cid, sids) {
   const codeOf = (r) => r.json?.code ?? "";
-  const submit = (pid, text) => call("POST", `/api/conversations/${cid}/statements`, B.probe, { body: { pid, text } });
+  const submit = async (pid, text) => call("POST", `/api/conversations/${cid}/statements`, B.probe, {
+    body: { pid, text },
+    admissionToken: (await ensureAdmitted(cid, pid)) ?? undefined,
+  });
 
   // 洪水探針：同一 pid 連拍 8 篇投稿，速率限制應回乾淨的 429（或 4xx）
   const floodPid = randomUUID();
+  await ensureAdmitted(cid, floodPid);
   const flood = await Promise.all(Array.from({ length: 8 }, (_, i) => submit(floodPid, `Flood probe ${i} ${randomUUID()}: automated rate-limit check.`)));
   const floodStatuses = flood.map((r) => r.status);
   const floodCodes = [...new Set(flood.map(codeOf))];

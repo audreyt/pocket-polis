@@ -150,4 +150,33 @@ describe("維運腳本安全護欄（M-43 / C-F2）", () => {
     expect(src).toContain("ADMIN_TOKEN");
     expect(src).toContain("--token-stdin");
   });
+
+  it("L13-F1: stress/seed/webinar 腳本所有 fetch 都拒絕 redirect", () => {
+    for (const file of [
+      "scripts/stress-test-10k.mjs",
+      "scripts/stress-test.mjs",
+      "scripts/seed-demo-legislature.mjs",
+      "data/webinar-humanity-pace/launch-webinar.mjs",
+    ]) {
+      const src = read(file);
+      expect(src, file).not.toContain('"follow"');
+      expect(src, file).toContain('redirect: "error"');
+    }
+  });
+
+  it("L13-F2: backfill-mcp-registry 拒絕尾點主機名 polis.tw.", () => {
+    expect(() => validateBaseUrl("https://polis.tw.")).toThrow(/--allow-prod/);
+    expect(() => validateBaseUrl("https://sub.polis.tw.")).toThrow(/--allow-prod/);
+    expect(() => validateBaseUrl("https://POLIS.TW.")).toThrow(/--allow-prod/);
+    expect(validateBaseUrl("https://polis.tw.", { allowProd: true })).toBe("https://polis.tw.");
+  });
+
+  it("stress-test-10k 所有 POST /statements 路徑都先 ensureAdmitted 並帶 admission token", () => {
+    const src = read("scripts/stress-test-10k.mjs");
+    const submitters = src.slice(src.indexOf("async function runSubmitters"), src.indexOf("async function runDuplicateProbe"));
+    expect(submitters).toContain("ensureAdmitted");
+    expect(submitters).toContain("admissionToken");
+    const submitHelpers = src.match(/const submit = async \(pid, text\) =>[\s\S]{0,240}?admissionToken/g) ?? [];
+    expect(submitHelpers).toHaveLength(2);
+  });
 });

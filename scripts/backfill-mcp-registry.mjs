@@ -22,7 +22,7 @@ Options:
 The tokens are read from the environment and are never printed.`;
 
 export function isProdHost(hostname) {
-  const lower = String(hostname ?? "").toLowerCase();
+  const lower = String(hostname ?? "").toLowerCase().replace(/\.+$/, "");
   return lower === "polis.tw" || lower.endsWith(".polis.tw");
 }
 

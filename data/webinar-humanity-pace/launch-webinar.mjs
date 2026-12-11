@@ -256,7 +256,7 @@ export function buildCreatePayload(pack, { lightning = false } = {}) {
 }
 
 async function fetchJson(url, options) {
-  const res = await fetch(url, options);
+  const res = await fetch(url, { ...options, redirect: "error" });
   const text = await res.text();
   let data = null;
   try {
@@ -316,7 +316,7 @@ async function main() {
   }
 
   const baseUrl = new URL(opts.base);
-  if (baseUrl.hostname.toLowerCase().includes("polis.tw") && !opts.allowProd) {
+  if (baseUrl.hostname.toLowerCase().replace(/\.+$/, "").includes("polis.tw") && !opts.allowProd) {
     throw new Error("Refusing to execute against polis.tw without explicit --allow-prod flag");
   }
   const base = baseUrl.origin;

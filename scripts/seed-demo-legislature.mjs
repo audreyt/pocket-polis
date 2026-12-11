@@ -59,7 +59,7 @@ function parseCli(argv) {
     console.error(`不支援的協定：${parsedUrl.protocol}`);
     process.exit(1);
   }
-  const host = parsedUrl.hostname.toLowerCase();
+  const host = parsedUrl.hostname.toLowerCase().replace(/\.+$/, "");
   if ((host === "polis.tw" || host.endsWith(".polis.tw") || base.toLowerCase().includes("polis.tw")) && !allowProd) {
     console.error("拒絕執行：目標含 polis.tw。正式站不得未經確認就播種；確定要執行請加 --allow-prod。");
     process.exit(1);
@@ -232,6 +232,7 @@ function sampleVote(probs, offset) {
 async function api(path, { method = "GET", body, token, admissionToken } = {}) {
   const response = await fetch(BASE + path, {
     method,
+    redirect: "error",
     headers: {
       "Content-Type": "application/json",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),

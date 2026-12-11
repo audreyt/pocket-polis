@@ -24,7 +24,7 @@ try {
   console.error(`無效的目標網址：${BASE}`);
   process.exit(1);
 }
-const baseHost = parsedBase.hostname.toLowerCase();
+const baseHost = parsedBase.hostname.toLowerCase().replace(/\.+$/, "");
 if ((baseHost === "polis.tw" || baseHost.endsWith(".polis.tw") || BASE.toLowerCase().includes("polis.tw")) && !ALLOW_PROD) {
   console.error("拒絕執行：網址含 polis.tw。正式站不得壓測；確定要執行請加 --allow-prod。");
   process.exit(1);
@@ -48,7 +48,7 @@ async function timed(bucket, fn) {
 async function api(path, { method = "GET", body, token, admissionToken } = {}) {
   const response = await fetch(BASE + path, {
     method,
-    redirect: token ? "error" : "follow",
+    redirect: "error",
     headers: {
       "Content-Type": "application/json",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
