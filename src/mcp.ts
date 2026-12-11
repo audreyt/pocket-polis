@@ -26,6 +26,7 @@ import { logEvent } from "./log";
 import type { VoteValue } from "./math/types";
 import {
   KNOWN_CONVERSATION_IDS,
+  canonicalizeClientIp,
   createConversationFromInput,
   enqueueTranslationJobs,
   getConversation,
@@ -1744,7 +1745,7 @@ async function computeConversationIpHash(
   now: number,
 ): Promise<string> {
   const trimmedIp = access.clientIp?.trim() || "";
-  const ipSubject = trimmedIp || MCP_ANON_IP_SENTINEL;
+  const ipSubject = trimmedIp ? canonicalizeClientIp(trimmedIp) : MCP_ANON_IP_SENTINEL;
   let salt = hotMeta?.dailySalt?.trim() || "";
   if (!salt && typeof stub.getDailySalt === "function") {
     salt = (await stub.getDailySalt(now)).trim();
@@ -1758,7 +1759,7 @@ async function computeConversationIpHash(
 async function computeCreationIpHash(env: Env, access: PocketPolisMcpAccess, now: number): Promise<string | null> {
   const trimmedIp = access.clientIp?.trim() || "";
   if (access.globalAdmin && !trimmedIp) return null;
-  const ipSubject = trimmedIp || MCP_ANON_IP_SENTINEL;
+  const ipSubject = trimmedIp ? canonicalizeClientIp(trimmedIp) : MCP_ANON_IP_SENTINEL;
   const utcDay = new Date(now).toISOString().slice(0, 10);
   const salt = (env as Env & { ADMISSION_SECRET?: string }).ADMISSION_SECRET?.trim() || "pocket-polis-create";
   return (await sha256Hex(`${salt}:${utcDay}:${ipSubject}`)).slice(0, 32);

@@ -43,6 +43,7 @@ import { formatVotesCsvRows, POLIS_VOTES_HEADER } from "./export";
 import { logEvent } from "./log";
 import { createPocketPolisMcpServer, isGlobalMcpAdmin } from "./mcp";
 import {
+  canonicalizeClientIp,
   createConversationFromInput,
   directoryCacheKeySuffix,
   enqueueTranslationJobs,
@@ -739,7 +740,12 @@ async function handleFetchWithCache(
   // 4. 僅允許明確定義之公開頁面與 GET API 端點
   // 5. M-19 / M-26: 忽略用戶端 Cache-Control / Pragma bypass 標頭，避免惡意繞過邊緣快取直打 DO
   const hasAuth = request.headers.has("Authorization");
-  const hasPid = url.searchParams.has("pid") || request.headers.has("X-Participant-Id");
+  // L01-F1: a pid only bypasses the edge cache on routes that actually personalize
+  // by pid (/results, /next) and only when it is a valid participant id; a pid on
+  // any other route (or an invalid value) is ignored for cache eligibility.
+  const pidCandidate = request.headers.get("X-Participant-Id") ?? url.searchParams.get("pid");
+  const pidPersonalizesRoute = /^\/api\/conversations\/[a-z0-9]{10}\/(results|next)$/.test(url.pathname);
+  const hasPid = pidPersonalizesRoute && requirePid(pidCandidate) !== null;
   const cacheKeyUrl = isGet && !hasAuth && !hasPid ? publicCacheKeyUrl(url) : null;
   const isCacheableCandidate = cacheKeyUrl !== null;
 
@@ -972,7 +978,7 @@ async function handleMcpRoute(
     let limitedRetryAfterSec = 0;
     for (let i = 0; i < mcpMessageCount; i++) {
       const rl = checkIsolateRateLimit(
-        `mcp:${clientIp}`,
+        `mcp:${canonicalizeClientIp(clientIp)}`,
         DEFAULT_MCP_RATE_LIMIT_PER_IP,
         DEFAULT_MCP_RATE_WINDOW_MS,
         now,
@@ -1315,7 +1321,7 @@ async function listConversationDirectory(request: Request, url: URL, env: Env): 
       asEdgeEnv(env).DIRECTORY_SEARCH_RATE_LIMIT,
       DEFAULT_DIRECTORY_SEARCH_RATE_LIMIT_PER_IP,
     );
-    const rl = checkIsolateRateLimit(`dir:${clientIp}`, limit, DEFAULT_DIRECTORY_SEARCH_WINDOW_MS, now);
+    const rl = checkIsolateRateLimit(`dir:${canonicalizeClientIp(clientIp)}`, limit, DEFAULT_DIRECTORY_SEARCH_WINDOW_MS, now);
     if (!rl.allowed) {
       logEvent("warn", "security.rate_limited", {
         scope: "directory_search",
@@ -1352,7 +1358,7 @@ function isolateRateLimitResponse(
 ): Response | null {
   const clientIp = request.headers.get("CF-Connecting-IP")?.trim() || "anon";
   const rl = checkIsolateRateLimit(
-    `${options.keyPrefix}:${clientIp}`,
+    `${options.keyPrefix}:${canonicalizeClientIp(clientIp)}`,
     options.limit,
     options.windowMs,
     options.now,
@@ -1407,7 +1413,7 @@ async function handleConversationApi(
       asEdgeEnv(env).NEXT_RATE_LIMIT_PER_IP,
       DEFAULT_NEXT_RATE_LIMIT_PER_IP,
     );
-    const rl = checkIsolateRateLimit(`next:${clientIp}`, nextLimit, DEFAULT_NEXT_RATE_WINDOW_MS, now);
+    const rl = checkIsolateRateLimit(`next:${canonicalizeClientIp(clientIp)}`, nextLimit, DEFAULT_NEXT_RATE_WINDOW_MS, now);
     if (!rl.allowed) {
       logEvent("warn", "security.rate_limited", {
         scope: "next_statement",
@@ -1664,18 +1670,23 @@ async function handleConversationApi(
       }
     }
     const revParam = url.searchParams.get("rev") ?? "";
+    const currentRev = typeof res.result.generatedAt === "number" ? res.result.generatedAt : null;
     const hasValidRev =
-      /^\d+$/.test(revParam) &&
-      (typeof res.result.generatedAt !== "number" || Number(revParam) === res.result.generatedAt);
+      /^[1-9]\d{0,12}$/.test(revParam) && currentRev !== null && Number(revParam) === currentRev;
+    // L01-F1: a rev that is not the current synthesis revision must not be stored
+    // under an invented cache key.
+    const hasStaleRev = url.searchParams.has("rev") && !hasValidRev;
     // M-09: Rev-pinned synthesis translations stay cacheable for 300s (60s on fallback);
     // unpinned latest requests match /synthesis freshness so clients do not lag 5 minutes behind.
-    const cacheControl = res.fallback
-      ? hasValidRev
-        ? "public, max-age=60, s-maxage=60"
-        : "public, max-age=0, s-maxage=15"
-      : hasValidRev
-        ? "public, max-age=300, s-maxage=300"
-        : "public, max-age=0, s-maxage=30";
+    const cacheControl = hasStaleRev
+      ? "no-store"
+      : res.fallback
+        ? hasValidRev
+          ? "public, max-age=60, s-maxage=60"
+          : "public, max-age=0, s-maxage=15"
+        : hasValidRev
+          ? "public, max-age=300, s-maxage=300"
+          : "public, max-age=0, s-maxage=30";
     return json(res.result, 200, { "Cache-Control": cacheControl });
   }
 
@@ -2138,7 +2149,7 @@ async function handleAdmit(
       return jsonError("conversation closed", 400);
     }
     if (clientIp) {
-      ipHash = (await sha256Hex(`${hotMeta.dailySalt}:${clientIp}`)).slice(0, 32);
+      ipHash = (await sha256Hex(`${hotMeta.dailySalt}:${canonicalizeClientIp(clientIp)}`)).slice(0, 32);
     }
   } else if (clientIp) {
     const salt = eEnv.ADMISSION_SECRET?.trim() || `admit:${conversationId}`;
@@ -2315,7 +2326,7 @@ async function handleVote(
     eEnv.VOTE_BURST_WINDOW_MS,
     DEFAULT_VOTE_BURST_WINDOW_MS,
   );
-  const voteRl = checkIsolateRateLimit(`vote:${clientIp}`, burstLimit, burstWindowMs, now);
+  const voteRl = checkIsolateRateLimit(`vote:${canonicalizeClientIp(clientIp)}`, burstLimit, burstWindowMs, now);
   if (!voteRl.allowed) {
     logEvent("warn", "security.rate_limited", {
       scope: "vote_burst",
@@ -2490,7 +2501,7 @@ async function handleSubmitStatement(
   let ipHash: string | null = null;
   const clientIp = request.headers.get("CF-Connecting-IP");
   if (clientIp && hotMeta) {
-    ipHash = (await sha256Hex(`${hotMeta.dailySalt}:${clientIp}`)).slice(0, 32);
+    ipHash = (await sha256Hex(`${hotMeta.dailySalt}:${canonicalizeClientIp(clientIp)}`)).slice(0, 32);
   }
 
   const langHint = typeof body.lang === "string" ? body.lang : null;
@@ -3515,7 +3526,9 @@ function publicCacheKeyUrl(url: URL): string | null {
     const lang = canonicalizeLocale(url.searchParams.get("lang"));
     if (!lang) return null;
     const rev = url.searchParams.get("rev") ?? "";
-    const revPart = /^\d+$/.test(rev) ? `&rev=${rev}` : "";
+    // L01-F1: only a canonical rev (1-13 digits, no leading zero) may split the
+    // cache key; any other rev value shares the unpinned key.
+    const revPart = /^[1-9]\d{0,12}$/.test(rev) ? `&rev=${rev}` : "";
     return `${url.origin}${pathname}?lang=${encodeURIComponent(lang)}${revPart}`;
   }
   // M-26: 嚴格正規化 sid（拒絕 "03"、"3.0" 等非正整數形式），不合法直接不碰快取

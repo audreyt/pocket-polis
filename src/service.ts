@@ -29,13 +29,20 @@ export type CreateConversationResult =
   | { ok: true; value: CreatedConversation }
   | { ok: false; error: string; status: number };
 
-export function normalizeTextTranslations(raw: unknown, maxLen: number): Record<string, string> {
+export function normalizeTextTranslations(
+  raw: unknown,
+  maxLen: number,
+  options?: { preserveLineBreaks?: boolean },
+): Record<string, string> {
   if (!isRecord(raw)) return {};
   const out: Record<string, string> = {};
   for (const [key, val] of Object.entries(raw)) {
     const loc = canonicalizeLocale(key);
     if (!loc || typeof val !== "string") continue;
-    const trimmed = clampUtf16Clean(val, maxLen);
+    const trimmed = clampUtf16Clean(
+      sanitizeStatementInput(val, options),
+      maxLen,
+    );
     if (trimmed) out[loc] = trimmed;
   }
   return out;
@@ -62,7 +69,9 @@ export async function createConversationFromInput(
   const title = typeof input.title === "string" ? clampUtf16Clean(sanitizeStatementInput(input.title), MAX_TITLE_LENGTH) : "";
   if (!title) return { ok: false, error: "title is required", status: 400 };
   const description =
-    typeof input.description === "string" ? clampUtf16Clean(input.description, MAX_DESCRIPTION_LENGTH) : "";
+    typeof input.description === "string"
+      ? clampUtf16Clean(sanitizeStatementInput(input.description, { preserveLineBreaks: true }), MAX_DESCRIPTION_LENGTH)
+      : "";
 
   const rawSeeds = Array.isArray(input.seedStatements) ? input.seedStatements.slice(0, MAX_SEED_STATEMENTS) : [];
   const keptIndices: number[] = [];
@@ -77,7 +86,9 @@ export async function createConversationFromInput(
   }
 
   const titleTranslations = normalizeTextTranslations(input.titleTranslations, MAX_TITLE_LENGTH);
-  const descriptionTranslations = normalizeTextTranslations(input.descriptionTranslations, MAX_DESCRIPTION_LENGTH);
+  const descriptionTranslations = normalizeTextTranslations(input.descriptionTranslations, MAX_DESCRIPTION_LENGTH, {
+    preserveLineBreaks: true,
+  });
   const seedTranslations: Record<string, string[]> = {};
   if (isRecord(input.seedTranslations)) {
     for (const [key, arr] of Object.entries(input.seedTranslations)) {
@@ -227,12 +238,78 @@ export async function sha256Hex(input: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/**
+ * Canonical rate-limit identity for a client address: an IPv6 address collapses to its
+ * /64 prefix (a normal home/hosting allocation would otherwise mint a fresh bucket per
+ * address), an IPv4-mapped IPv6 address collapses to the IPv4 address, and IPv4 or
+ * unparseable input is returned trimmed and unchanged.
+ */
+export function canonicalizeClientIp(ip: string): string {
+  const trimmed = ip.trim();
+  if (!trimmed || !trimmed.includes(":") || trimmed.includes("%")) return trimmed;
+  let candidate = trimmed;
+  if (candidate.startsWith("[") && candidate.endsWith("]")) {
+    candidate = candidate.slice(1, -1);
+  } else if (candidate.startsWith("[") || candidate.endsWith("]")) {
+    return trimmed;
+  }
+  const parseIpv4Tail = (value: string): number[] | null => {
+    const octets = value.split(".");
+    if (octets.length !== 4) return null;
+    const parsed: number[] = [];
+    for (const octet of octets) {
+      if (!/^\d+$/.test(octet)) return null;
+      const n = Number(octet);
+      if (n > 255) return null;
+      parsed.push(n);
+    }
+    return [(parsed[0]! << 8) | parsed[1]!, (parsed[2]! << 8) | parsed[3]!];
+  };
+  const toHextets = (parts: string[]): number[] | null => {
+    const out: number[] = [];
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i]!;
+      if (part.includes(".")) {
+        if (i !== parts.length - 1) return null;
+        const tail = parseIpv4Tail(part);
+        if (!tail) return null;
+        out.push(...tail);
+      } else {
+        if (!/^[0-9a-fA-F]{1,4}$/.test(part)) return null;
+        out.push(Number.parseInt(part, 16));
+      }
+    }
+    return out;
+  };
+  const halves = candidate.split("::");
+  if (halves.length > 2) return trimmed;
+  const head = toHextets(halves[0] ? halves[0]!.split(":") : []);
+  if (!head) return trimmed;
+  let hextets: number[];
+  if (halves.length === 2) {
+    const tail = toHextets(halves[1] ? halves[1]!.split(":") : []);
+    if (!tail) return trimmed;
+    const missing = 8 - head.length - tail.length;
+    if (missing < 1) return trimmed;
+    hextets = [...head, ...Array.from({ length: missing }, () => 0), ...tail];
+  } else {
+    if (head.length !== 8) return trimmed;
+    hextets = head;
+  }
+  if (hextets.length !== 8) return trimmed;
+  const isMapped = hextets.slice(0, 5).every((v) => v === 0) && hextets[5] === 0xffff;
+  if (isMapped) {
+    return `${hextets[6]! >> 8}.${hextets[6]! & 0xff}.${hextets[7]! >> 8}.${hextets[7]! & 0xff}`;
+  }
+  return `${hextets.slice(0, 4).map((v) => v.toString(16)).join(":")}::/64`;
+}
+
 export async function hashClientIpForDay(
   clientIp: string | null | undefined,
   salt: string,
   now = Date.now(),
 ): Promise<string | null> {
-  const ip = typeof clientIp === "string" ? clientIp.trim() : "";
+  const ip = typeof clientIp === "string" ? canonicalizeClientIp(clientIp) : "";
   if (!ip) return null;
   const utcDay = new Date(now).toISOString().slice(0, 10);
   return (await sha256Hex(`${salt}:${utcDay}:${ip}`)).slice(0, 32);

@@ -347,8 +347,21 @@ function toWellFormedUtf16(text: string): string {
  * Normalize to well-formed UTF-16 (eliminating lone surrogates) and strip ASCII C0/C1
  * control characters, zero-width characters, BOM, and Unicode bidirectional/format controls.
  */
-export function sanitizeStatementInput(text: string): string {
-  return toWellFormedUtf16(text)
+export function sanitizeStatementInput(
+  text: string,
+  options?: { preserveLineBreaks?: boolean },
+): string {
+  const cleaned = toWellFormedUtf16(text);
+  if (options?.preserveLineBreaks) {
+    // Descriptions render with pre-wrap, so keep \n while stripping the same
+    // control/bidi/invisible set (\u000a is the one C0 kept here).
+    return cleaned
+      .replace(/\r\n?/g, "\n")
+      .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "")
+      .replace(/[^\S\n]+/g, " ")
+      .trim();
+  }
+  return cleaned
     .replace(/[\r\n\t]+/g, " ")
     .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "")
     .replace(/\s+/g, " ")

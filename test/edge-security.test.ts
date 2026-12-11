@@ -19,7 +19,7 @@ import {
   sanitizeStatementInput,
   setHotMetaCacheEntry,
 } from "../src/cache";
-import { createConversationFromInput } from "../src/service";
+import { canonicalizeClientIp, createConversationFromInput, hashClientIpForDay } from "../src/service";
 
 const VALID_CID = "abc1234567";
 const VALID_PID = "11111111-2222-3333-4444-555555555555";
@@ -2719,6 +2719,170 @@ describe("Edge HTTP Security Hardening", () => {
         const res = await worker.fetch(new Request(badUrl), env, makeExecCtx());
         expect(res.status).toBe(404);
       }
+    });
+  });
+
+  // ---- A4: X02-F4 IPv6 /64 canonicalization, L01-F1 cache bypass, L10-F3 description sanitizer ----
+  describe("A4 security regressions (X02-F4, L01-F1, L10-F3)", () => {
+    it("X02-F4: canonicalizeClientIp maps IPv6 /64 and IPv4-mapped addresses", () => {
+      expect(canonicalizeClientIp("2001:db8:85a3:8d3:1319:8a2e:370:7348")).toBe("2001:db8:85a3:8d3::/64");
+      expect(canonicalizeClientIp("2001:0DB8:85a3:08d3:0000:0000:0000:0001")).toBe("2001:db8:85a3:8d3::/64");
+      expect(canonicalizeClientIp("2001:db8::1")).toBe("2001:db8:0:0::/64");
+      expect(canonicalizeClientIp("::1")).toBe("0:0:0:0::/64");
+      expect(canonicalizeClientIp("::ffff:192.0.2.1")).toBe("192.0.2.1");
+      expect(canonicalizeClientIp("192.0.2.1")).toBe("192.0.2.1");
+      expect(canonicalizeClientIp("  not-an-ip  ")).toBe("not-an-ip");
+      expect(canonicalizeClientIp("fe80::1%eth0")).toBe("fe80::1%eth0");
+    });
+
+    it("X02-F4: hashClientIpForDay and admit share one IPv6 /64 bucket", async () => {
+      const a = await hashClientIpForDay("2001:db8:85a3:8d3:1319:8a2e:370:7348", "salt", Date.UTC(2026, 11, 11));
+      const b = await hashClientIpForDay("2001:db8:85a3:8d3:ffff:ffff:ffff:ffff", "salt", Date.UTC(2026, 11, 11));
+      const other64 = await hashClientIpForDay("2001:db8:85a3:8d4::1", "salt", Date.UTC(2026, 11, 11));
+      const mapped = await hashClientIpForDay("::ffff:192.0.2.1", "salt", Date.UTC(2026, 11, 11));
+      const plain = await hashClientIpForDay("192.0.2.1", "salt", Date.UTC(2026, 11, 11));
+      expect(a).toBe(b);
+      expect(a).not.toBe(other64);
+      expect(mapped).toBe(plain);
+
+      const issueAdmissionToken = vi.fn().mockImplementation(async (pid: string, _h: string | null, now: number) => ({
+        ok: true,
+        pid,
+        admissionToken: "v1.tok",
+        expiresAt: now + 86_400_000,
+      }));
+      const stub = { getHotMetadata: vi.fn().mockResolvedValue(makeBaseHotMeta()), issueAdmissionToken };
+      const env = { CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) } } as any;
+      const admit = (ip: string) =>
+        worker.fetch(
+          new Request(`https://polis.tw/api/conversations/${VALID_CID}/admit`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
+            body: JSON.stringify({}),
+          }),
+          env,
+          makeExecCtx(),
+        );
+      expect((await admit("2001:db8:85a3:8d3::1")).status).toBe(200);
+      expect((await admit("2001:db8:85a3:8d3:ffff::99")).status).toBe(200);
+      expect((await admit("2001:db8:85a3:8d4::1")).status).toBe(200);
+      expect((await admit("::ffff:192.0.2.7")).status).toBe(200);
+      expect((await admit("192.0.2.7")).status).toBe(200);
+      const hashes = issueAdmissionToken.mock.calls.map((c) => c[1]);
+      expect(hashes[0]).toBe(hashes[1]);
+      expect(hashes[0]).not.toBe(hashes[2]);
+      expect(hashes[3]).toBe(hashes[4]);
+    });
+
+    it("X02-F4: isolate /next limit is shared across one IPv6 /64", async () => {
+      const stub = {};
+      const env = {
+        CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) },
+        NEXT_RATE_LIMIT_PER_IP: "2",
+      } as any;
+      const next = (ip: string) =>
+        worker.fetch(
+          new Request(`https://polis.tw/api/conversations/${VALID_CID}/next`, {
+            headers: { "CF-Connecting-IP": ip },
+          }),
+          env,
+          makeExecCtx(),
+        );
+      // Rate limit is charged before pid validation, so allowed requests answer 400.
+      expect((await next("2001:db8::1")).status).toBe(400);
+      expect((await next("2001:db8::2")).status).toBe(400);
+      expect((await next("2001:db8:0:0:ffff::1")).status).toBe(429);
+      expect((await next("2001:db8:0:1::1")).status).toBe(400);
+      expect((await next("::ffff:192.0.2.9")).status).toBe(400);
+      expect((await next("::ffff:192.0.2.9")).status).toBe(400);
+      expect((await next("192.0.2.9")).status).toBe(429);
+    });
+
+    it("L01-F1: pid on routes that do not use a pid is served from edge cache", async () => {
+      const cacheMatch = vi.fn().mockImplementation(async () =>
+        new Response(JSON.stringify({ cached: true }), { status: 200, headers: { "Content-Type": "application/json" } }),
+      );
+      const cachePut = vi.fn().mockResolvedValue(undefined);
+      vi.stubGlobal("caches", { default: { match: cacheMatch, put: cachePut } });
+      const stub = { publicInfo: vi.fn(), getResults: vi.fn() };
+      const env = {
+        CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) },
+        ASSETS: { fetch: vi.fn() },
+      } as any;
+
+      const urls = [
+        `https://polis.tw/c/${VALID_CID}?pid=junk`,
+        `https://polis.tw/c/${VALID_CID}?pid=${VALID_PID}`,
+        `https://polis.tw/api/conversations/${VALID_CID}?pid=${VALID_PID}`,
+        `https://polis.tw/api/conversations/${VALID_CID}/results?pid=junk`,
+      ];
+      for (const url of urls) {
+        cacheMatch.mockClear();
+        const res = await worker.fetch(new Request(url), env, makeExecCtx());
+        expect(await res.json()).toEqual({ cached: true });
+        expect(cacheMatch).toHaveBeenCalledTimes(1);
+      }
+      cacheMatch.mockClear();
+      const headerRes = await worker.fetch(
+        new Request(`https://polis.tw/c/${VALID_CID}`, { headers: { "X-Participant-Id": "junk" } }),
+        env,
+        makeExecCtx(),
+      );
+      expect(await headerRes.json()).toEqual({ cached: true });
+      expect(cacheMatch).toHaveBeenCalledTimes(1);
+      expect(stub.publicInfo).not.toHaveBeenCalled();
+      expect(stub.getResults).not.toHaveBeenCalled();
+    });
+
+    it("L01-F1: canonical rev is the only rev kept in the synthesis/translate cache key", () => {
+      const base = `https://polis.tw/api/conversations/${VALID_CID}/synthesis/translate`;
+      expect(_internal.publicCacheKeyUrl(new URL(`${base}?lang=en&rev=123`))).toBe(`${base}?lang=en&rev=123`);
+      expect(_internal.publicCacheKeyUrl(new URL(`${base}?lang=en&rev=1234567890123`))).toBe(
+        `${base}?lang=en&rev=1234567890123`,
+      );
+      for (const rev of ["0", "0123", "12345678901234", "abc", "12a3", ""]) {
+        expect(_internal.publicCacheKeyUrl(new URL(`${base}?lang=en&rev=${rev}`))).toBe(`${base}?lang=en`);
+      }
+    });
+
+    it("L01-F1: synthesis/translate with a non-current rev is no-store", async () => {
+      const stub = {
+        translateSynthesis: vi.fn().mockResolvedValue({
+          ok: true,
+          result: { status: "ready", generatedAt: 55555, overview: { summary: "S" }, cached: true, translated: false },
+        }),
+      };
+      const env = { CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) } } as any;
+      const get = (suffix: string) =>
+        worker.fetch(new Request(`https://polis.tw/api/conversations/${VALID_CID}/synthesis/translate${suffix}`), env, makeExecCtx());
+
+      expect(((await get("?lang=ja&rev=55555")).headers.get("Cache-Control"))).toBe("public, max-age=300, s-maxage=300");
+      expect(((await get("?lang=ja")).headers.get("Cache-Control"))).toBe("public, max-age=0, s-maxage=30");
+      expect(((await get("?lang=ja&rev=99999")).headers.get("Cache-Control"))).toBe("no-store");
+      expect(((await get("?lang=ja&rev=abc")).headers.get("Cache-Control"))).toBe("no-store");
+    });
+
+    it("L10-F3: creation description and meta translations are sanitized, keeping line breaks in descriptions", async () => {
+      const reserveCreation = vi.fn().mockResolvedValue({ ok: true });
+      const initConversation = vi.fn().mockResolvedValue({ ok: true });
+      const env = {
+        CONVERSATION: {
+          getByName: vi.fn((name: string) => (name === "creation-limiter" ? { reserveCreation } : { initConversation })),
+        },
+      } as any;
+
+      const result = await createConversationFromInput(env, {
+        title: "Poll",
+        description: "First\u202Eline\u200B\nSecond\u0001 line",
+        titleTranslations: { en: "Ti\u202Etle\u200B\nMore" },
+        descriptionTranslations: { en: "Desc\u2060ription\nline\u202E2" },
+      });
+      expect(result.ok).toBe(true);
+      const settings = initConversation.mock.calls[0]![1] as any;
+      const translations = initConversation.mock.calls[0]![5] as any;
+      expect(settings.description).toBe("Firstline\nSecond line");
+      expect(translations.titleTranslations.en).toBe("Title More");
+      expect(translations.descriptionTranslations.en).toBe("Description\nline2");
     });
   });
 });
