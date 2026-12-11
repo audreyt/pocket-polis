@@ -16,6 +16,7 @@ import worker, { clearHotMetaCache, type WorkerQueueMessage } from "../src/index
 import {
   CLAIRIC_FLASH_MODEL,
   CLAIRIC_MODEL,
+  cleanTranslatedMetaText,
   cleanTranslatedText,
   CLEF_FLASH_MODEL,
   CLEF_MODEL,
@@ -39,7 +40,7 @@ import {
   SYNTHESIS_WORKERS_CHUNK_THRESHOLD_BYTES,
   SYNTHESIS_WORKERS_SECTION_SPLIT_BYTES,
 } from "../src/ai-moderation-translate";
-import { CANONICAL_LOCALES, LOCALE_ENGLISH_NAMES } from "../src/cache";
+import { CANONICAL_LOCALES, LOCALE_ENGLISH_NAMES, sanitizeStatementInput } from "../src/cache";
 import { Conversation } from "../src/conversation";
 import { NeuronCoordinator } from "../src/neuron-coordinator";
 import { SYNTHESIS_PRIVACY_VERSION } from "../src/sensemaking";
@@ -1827,6 +1828,30 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     expect(translatedSynth?.synthesis.tensions[0]!.bridgingQuestion).toBe(
       "是否可先針對高風險系統實施年度稽核？",
     );
+  });
+
+  it("L08-F1: translation keeping a dangerous-URI token from the source is valid, introducing one is rejected", () => {
+    // The faithful translation keeps the token present in the source, like its neighbours.
+    expect(
+      isValidAiTranslation("Blokir tautan javascript: di aplikasi.", "Block javascript: links in the app."),
+    ).toBe(true);
+    expect(isValidAiTranslation("Data: semua harus terbuka.", "Data: everything should be open.")).toBe(true);
+    // A dangerous URI absent from the source is still rejected.
+    expect(
+      isValidAiTranslation(
+        "Unggah javascript:alert(1) sekarang juga untuk semua orang sekarang.",
+        "Public hospitals should publish independent AI safety audits every year.",
+      ),
+    ).toBe(false);
+  });
+
+  it("L08-F2: sanitizers strip tag block, variation-supplement, ARABIC LETTER MARK and Mongolian vowel separator", () => {
+    const dirty = "Fund\u{E0041}\u{E007F} libraries\u{E0100}\u{E01EF} now\u061C\u180E please";
+    expect(sanitizeStatementInput(dirty)).toBe("Fund libraries now please");
+    expect(cleanTranslatedText(dirty)).toBe("Fund libraries now please");
+    expect(cleanTranslatedMetaText(dirty, 500)).toBe("Fund libraries now please");
+    // Emoji presentation (U+FE0F) is left alone.
+    expect(sanitizeStatementInput("I \u2764\uFE0F open data")).toBe("I \u2764\uFE0F open data");
   });
 
   it("omits max_output_tokens on all meta/muse-* translation payloads while reserving conservative neurons and logging gateway_invalid diagnostics", async () => {

@@ -119,7 +119,7 @@ export function formatTttcCsv(rows: TttcRow[]): string {
 
 const FORMULA_TRIGGER_RE =
   /^(?:[=+\-@\t\r\uFF1D\uFF0B\uFF0D\uFF20\u2212\uFE62\uFE63\uFE66\uFE6B]|[\u0020\u00a0\u3000\s]+[=+\-@\uFF1D\uFF0B\uFF0D\uFF20\u2212\uFE62\uFE63\uFE66\uFE6B])/;
-const LEADING_INVISIBLE_RE = /^[\u200B-\u200F\u2060\uFEFF]+/;
+const LEADING_INVISIBLE_RE = /^[\s\p{Cf}\u061C\u180E\uFE00-\uFE0F\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]+/u;
 const CSV_STRIP_CONTROL_BIDI_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
 
 /**

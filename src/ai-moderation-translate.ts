@@ -928,9 +928,9 @@ function validateAiTranslationReason(
   if (!trimmed) return "empty";
   if (trimmed.includes("\uFFFD")) return "replacement_char";
   if (toWellFormedUtf16(trimmed) !== trimmed) return "malformed_utf16";
-  if (DANGEROUS_URI_RE.test(trimmed)) return "dangerous_uri";
 
   const src = typeof sourceText === "string" ? sourceText.trim() : "";
+  if (DANGEROUS_URI_RE.test(trimmed) && !DANGEROUS_URI_RE.test(src)) return "dangerous_uri";
   if (MARKDOWN_LINK_RE.test(trimmed) && !MARKDOWN_LINK_RE.test(src)) {
     return "markdown_link";
   }

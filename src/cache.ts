@@ -350,7 +350,7 @@ function toWellFormedUtf16(text: string): string {
 export function sanitizeStatementInput(text: string): string {
   return toWellFormedUtf16(text)
     .replace(/[\r\n\t]+/g, " ")
-    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "")
+    .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "")
     .replace(/\s+/g, " ")
     .trim();
 }

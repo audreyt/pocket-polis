@@ -140,6 +140,16 @@ describe("polis comments.csv", () => {
     expect(csvNeutralizeText("正常中文意見＝沒有在開頭")).toBe("正常中文意見＝沒有在開頭");
   });
 
+  it("L10-F5: neutralizes formula triggers preceded by invisible/format characters outside the old probe set", () => {
+    expect(csvNeutralizeText("\u061C=1+1")).toBe("'\u061C=1+1");
+    expect(csvNeutralizeText("\u180E=1+1")).toBe("'\u180E=1+1");
+    expect(csvNeutralizeText("\u{E0001}=1+1")).toBe("'\u{E0001}=1+1");
+    expect(csvNeutralizeText("\u{E0100}=1+1")).toBe("'\u{E0100}=1+1");
+    expect(csvNeutralizeText(" \u200B=1+1")).toBe("' \u200B=1+1");
+    expect(csvNeutralizeText("\u2063@SUM(A1:A5)")).toBe("'\u2063@SUM(A1:A5)");
+    expect(csvNeutralizeText("\u061Chello")).toBe("\u061Chello");
+  });
+
   it("M-15: coarsens vote timestamps to UTC day or hour when requested", () => {
     const ms = Date.UTC(2026, 11, 10, 15, 42, 19, 876);
     expect(coarsenVoteTimestamp(ms, "exact")).toBe(ms);
