@@ -6,6 +6,7 @@ import { powerPCA, projectParticipants } from "./pca";
 import {
   consensusStatements,
   groupStatementStatsFromTallies,
+  propTest,
   representativeStatements,
   tallyByGroup,
 } from "./repness";
@@ -401,6 +402,12 @@ export const MIN_GROUP_STATS_SIZE = 3;
  *    不會單獨成為餘數；再要求餘數的 seen 為 0 或 >= k，否則同樣整列抑制。於是每個可公佈或可推導的
  *    池子都 >= k。
  * 代表性陳述亦套用逐格下限（nSeen < k 者移除），因其自帶 nSuccess / nSeen。
+ * 4. 差分通道：bridging、consensus 與 pcaModel.colMeans 原只彙總已分群者，
+ *    不含未分群 padding；減去已公佈的可報告格即可還原被抑制小群的確切票數。故僅在確有群被抑制時收緊，
+ *    consensus 改以可報告群重算（任一可報告群無可公佈格的條目移除，minGroupProb 維持原規則）、
+ *    bridging 保留 score / polarity 但 counts 改用已公開的全體 totals、
+ *    colMeans 改以可報告群參與者重算（pcaModel 其餘欄位保留，供前端本地「你」投影；伺服器端投影用完整版不受影響）。
+ *    未有群被抑制時三通道維持原樣。
  */
 export function privacySafeMathResult(result: MathResult, k = MIN_GROUP_STATS_SIZE): MathResult {
   const totals = new Map(result.statementStats.map((s) => [s.sid, s]));
@@ -447,12 +454,74 @@ export function privacySafeMathResult(result: MathResult, k = MIN_GROUP_STATS_SI
     return list;
   };
 
+  const hasSuppressedGroup = result.groups.some((g) => g.size < k);
+
+  // consensus 改以可報告群重算：prob / metric / probTest 皆只來自已公佈的可報告格，
+  // 差分只能得到 1（或可報告群自身的資訊）；任一可報告群沒有可公佈格時該條目移除，不清空整批。
+  const recomputeConsensus = (list: ConsensusStatement[]): ConsensusStatement[] => {
+    if (!hasSuppressedGroup) return list;
+    const out: ConsensusStatement[] = [];
+    for (const c of list) {
+      if (reportable.length === 0 || !publishableSids.has(c.sid)) continue;
+      let succ = 0;
+      let seen = 0;
+      let metric = 1;
+      let ok = true;
+      for (const g of reportable) {
+        const cell = cellOf(g, c.sid);
+        if (!cell) {
+          ok = false;
+          break;
+        }
+        const s = c.direction === "agree" ? cell.agrees : cell.disagrees;
+        succ += s;
+        seen += cell.seen;
+        metric *= (s + 1) / (cell.seen + 2);
+      }
+      if (!ok) continue;
+      out.push({ ...c, prob: (succ + 1) / (seen + 2), probTest: propTest(succ, seen), metric });
+    }
+    out.sort((a, b) => b.metric - a.metric || a.sid - b.sid);
+    return out;
+  };
+
+  // bridging 保留 score / polarity，counts 改用已公開的全體 totals：減去可報告格只剩
+  // 「小群 + 未分群者」餘數池，不再是僅入圖彙總的精確差分；無全體統計的陳述直接移除。
+  const safeBridging = (() => {
+    if (!hasSuppressedGroup || !result.bridging) return result.bridging;
+    const statements = [];
+    for (const s of result.bridging.statements) {
+      const total = totals.get(s.sid);
+      if (!total) continue;
+      statements.push({ ...s, seen: total.seen, agrees: total.agrees, disagrees: total.disagrees });
+    }
+    return { ...result.bridging, statements };
+  })();
+
+  const safePcaModel: PcaModel | undefined = (() => {
+    if (result.nParticipantsClustered < k || !result.pcaModel) return undefined;
+    if (!hasSuppressedGroup) return result.pcaModel;
+    const colMeans = result.pcaModel.sids.map((sid) => {
+      let sum = 0;
+      let seen = 0;
+      for (const g of reportable) {
+        const cell = cellOf(g, sid);
+        if (!cell) continue;
+        sum += cell.agrees - cell.disagrees;
+        seen += cell.seen;
+      }
+      return seen > 0 ? sum / seen : 0;
+    });
+    return { ...result.pcaModel, colMeans };
+  })();
+
   return {
     ...result,
-    pcaModel: result.nParticipantsClustered >= k ? result.pcaModel : undefined,
+    bridging: safeBridging,
+    pcaModel: safePcaModel,
     consensus: {
-      agree: sanitizeConsensus(result.consensus.agree),
-      disagree: sanitizeConsensus(result.consensus.disagree),
+      agree: recomputeConsensus(sanitizeConsensus(result.consensus.agree)),
+      disagree: recomputeConsensus(sanitizeConsensus(result.consensus.disagree)),
     },
     diverseTensions: safeDiverse,
     groups: result.groups.map((g) => {

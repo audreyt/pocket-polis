@@ -369,7 +369,12 @@ describe("privacySafeMathResult（k-匿名）", () => {
       ],
     };
     const safe = privacySafeMathResult(result);
-    expect(safe.pcaModel).toEqual(result.pcaModel);
+    // pcaModel 保留供本地「你」投影，但 colMeans 不再原樣保留：原值 [0.5] 為含 size 1 小群的入圖平均，
+    // 減去可報告群格即可還原小群票數（X03-F3），改由可報告群重算（agrees 3 / seen 3 = 1）
+    expect(safe.pcaModel!.sids).toEqual(result.pcaModel.sids);
+    expect(safe.pcaModel!.comp1).toEqual(result.pcaModel.comp1);
+    expect(safe.pcaModel!.comp2).toEqual(result.pcaModel.comp2);
+    expect(safe.pcaModel!.colMeans).toEqual([1]);
     expect(safe.pointsTotal).toBe(4);
     expect(safe.pointsDownsampled).toBe(false);
     expect(safe.groups[1]!.statsRedacted).toBe(true);
@@ -413,5 +418,107 @@ describe("privacySafeMathResult（k-匿名）", () => {
       const residual = s.seen - cells.reduce((a, c) => a + c.seen, 0);
       expect(residual === 0 || residual >= k || cells.length === 0).toBe(true);
     }
+  });
+
+  it("differencing attack: suppressed small-group votes not recoverable from bridging/consensus/colMeans; unchanged when nothing suppressed", () => {
+    // sid 1 為 publishable：可報告群 A/B 的格子皆公佈，全體餘數 = 小群 seen 2 + 未分群者 2 = 4 (>= k)。
+    // 但 bridging / consensus / colMeans 原皆僅以入圖者（已分群）計算，不含未分群 padding，
+    // 攻擊者以它們減去已公佈的可報告格即可完全還原小群（size 2）的確切票數（agrees 2 / disagrees 0）。
+    const cellA = { sid: 1, agrees: 4, disagrees: 1, passes: 0, seen: 5 };
+    const cellB = { sid: 1, agrees: 3, disagrees: 2, passes: 0, seen: 5 };
+    const cellSmall = { sid: 1, agrees: 2, disagrees: 0, passes: 0, seen: 2 }; // 小群機密：agrees 2 / disagrees 0
+    const repAgrees = cellA.agrees + cellB.agrees; // 7
+    const repDisagrees = cellA.disagrees + cellB.disagrees; // 3
+    const repSum = repAgrees - repDisagrees; // 4
+    const result: any = {
+      computedAt: 1,
+      k: 3,
+      nParticipantsClustered: 12,
+      nParticipantsTotal: 14,
+      nVotes: 14,
+      nStatements: 1,
+      inclusionThreshold: 1,
+      silhouette: null,
+      points: [],
+      // 全體 = 可報告 (7/3/10) + 小群 (2/0/2) + 未分群 padding (1/1/2)
+      statementStats: [{ sid: 1, agrees: 10, disagrees: 4, passes: 0, seen: 14 }],
+      // 入圖彙總 = 可報告 + 小群：seen 12、agrees 9、disagrees 3、vote sum 6
+      bridging: {
+        method: "matrix-factorization-1d",
+        nParticipants: 12,
+        minSeen: 3,
+        iterations: 20,
+        statements: [{ sid: 1, score: 0.42, polarity: 0.1, seen: 12, agrees: 9, disagrees: 3 }],
+      },
+      consensus: {
+        agree: [
+          {
+            sid: 1,
+            direction: "agree",
+            prob: 10 / 14, // (9+1)/(12+2)
+            probTest: 1.48,
+            metric: (5 / 7) * (4 / 7) * (3 / 4), // 各群 pseudoProb 連乘，含小群的 3/4
+            minGroupProb: 4 / 7,
+          },
+        ],
+        disagree: [],
+      },
+      pcaModel: { sids: [1], colMeans: [0.5], comp1: [1], comp2: [0], groupCenters: [[0, 0], [0, 0], [0, 0]] },
+      groups: [
+        { id: 0, label: "A", size: 5, center: [0, 0], representative: [], statementStats: [cellA] },
+        { id: 1, label: "B", size: 5, center: [0, 0], representative: [], statementStats: [cellB] },
+        { id: 2, label: "C", size: 2, center: [0, 0], representative: [], statementStats: [cellSmall] },
+      ],
+    };
+    const safe = privacySafeMathResult(result);
+    // 攻擊前提成立：可報告格仍公佈、小群統計已遮蔽
+    expect(safe.groups[0]!.statementStats).toEqual([cellA]);
+    expect(safe.groups[1]!.statementStats).toEqual([cellB]);
+    expect(safe.groups[2]!.statsRedacted).toBe(true);
+
+    // 通道 1 — bridging 保留 score / polarity，counts 改以已公開的全體 totals 呈現：
+    // 減去可報告群只得到「小群 + 未分群者」的餘數池 (agrees 3 / disagrees 1)，不是小群確切票數
+    expect(safe.bridging).not.toBeNull();
+    const b = safe.bridging?.statements.find((s) => s.sid === 1);
+    expect(b).toBeDefined();
+    expect(b!.agrees).toBe(10);
+    expect(b!.disagrees).toBe(4);
+    expect(b!.seen).toBe(14);
+    expect(b!.score).toBe(0.42);
+    expect(b!.polarity).toBe(0.1);
+    expect(b!.agrees - repAgrees).not.toBe(2);
+    expect(b!.disagrees - repDisagrees).not.toBe(0);
+
+    // 通道 2 — consensus 以可報告群 (A agrees 4/seen 5、B agrees 3/seen 5) 重算，條目仍在：
+    // prob = (7+1)/(10+2)、metric = (5/7)·(4/7)、probTest = propTest(7, 10)；minGroupProb 維持原規則
+    expect(safe.consensus.agree.length).toBeGreaterThan(0);
+    const cons = safe.consensus.agree.find((c) => c.sid === 1);
+    expect(cons).toBeDefined();
+    expect(cons!.prob).toBeCloseTo(8 / 12);
+    expect(cons!.metric).toBeCloseTo((5 / 7) * (4 / 7));
+    expect(cons!.probTest).toBeCloseTo(propTest(7, 10));
+    expect(cons!.minGroupProb).toBeCloseTo(4 / 7);
+    // metric 除以已公佈可報告群機率的乘積 = 1，小群機率 (3/4) 不可還原
+    const recoveredSmallProb = cons!.metric / ((5 / 7) * (4 / 7));
+    expect(recoveredSmallProb).toBeCloseTo(1);
+    expect(recoveredSmallProb).not.toBeCloseTo(3 / 4);
+
+    // 通道 3 — colMeans × 入圖 seen 減可報告群 vote sum（前端本地投影仍需 pcaModel，改以可報告者重算）
+    const colMean = safe.pcaModel!.colMeans[0]!;
+    expect(colMean * 12 - repSum).not.toBeCloseTo(2);
+    expect(colMean).toBeCloseTo(repSum / 10);
+    expect(safe.pcaModel!.sids).toEqual([1]);
+    expect(safe.pcaModel!.comp1).toEqual([1]);
+    expect(safe.pcaModel!.comp2).toEqual([0]);
+    // 原物件不被修改
+    expect(result.pcaModel.colMeans).toEqual([0.5]);
+    expect(result.bridging.statements[0].agrees).toBe(9);
+
+    // 無任何群被抑制時，結果與今天完全一致（三通道皆不改動）
+    const noSmall: any = { ...result, nParticipantsClustered: 10, groups: [result.groups[0], result.groups[1]] };
+    const safe2 = privacySafeMathResult(noSmall);
+    expect(safe2.bridging).toEqual(noSmall.bridging);
+    expect(safe2.consensus).toEqual(noSmall.consensus);
+    expect(safe2.pcaModel).toEqual(noSmall.pcaModel);
   });
 });
