@@ -1,6 +1,7 @@
 import {
   api,
   applyAltBanner,
+  applyCompanionBanner,
   conversationIdFromPath,
   el,
   formatNumber,
@@ -27,6 +28,7 @@ const titleNode = document.getElementById("conv-title");
 const descNode = document.getElementById("conv-description");
 const altBanner = document.getElementById("alt-banner");
 const altLink = document.getElementById("alt-link");
+const companionBanner = document.getElementById("companion-banner");
 const openDataBanner = document.getElementById("open-data-banner");
 const admissionSection = document.getElementById("admission-section");
 const admissionMessage = document.getElementById("admission-message");
@@ -856,6 +858,9 @@ function applyConversationState(info) {
   if (Object.prototype.hasOwnProperty.call(info, "altUrl")) {
     applyAltBanner(altBanner, altLink, info.altUrl);
   }
+  if (Object.prototype.hasOwnProperty.call(info, "companionReading")) {
+    applyCompanionBanner(companionBanner, info.companionReading);
+  }
   const isOpen = info.status === "open";
   const wasOpen = convOpen;
   convOpen = isOpen;
@@ -1129,6 +1134,7 @@ window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change"
     document.title = `${info.title} — Pocket Polis`;
     ensureMetaTranslation(info).catch(() => {});
     applyAltBanner(altBanner, altLink, info.altUrl);
+    applyCompanionBanner(companionBanner, info.companionReading);
     const reportUrl = `/r/${convId}`;
     document.getElementById("report-link").href = reportUrl;
     document.getElementById("footer-report").href = reportUrl;

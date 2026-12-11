@@ -582,6 +582,49 @@ label {
   font-size: 0.9rem;
 }
 
+.companion-banner {
+  border-inline-start-color: var(--accent-2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.75rem;
+  font-size: 0.92rem;
+}
+
+.companion-note {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.companion-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.65rem;
+  align-items: center;
+}
+
+.companion-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.14rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--accent);
+  font-size: 0.86rem;
+  font-weight: 500;
+  text-decoration: none;
+  line-height: 1.45;
+}
+
+.companion-link:hover,
+.companion-link:focus-visible {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  outline: none;
+}
+
 .admission-card {
   display: flex;
   flex-direction: column;
@@ -2194,6 +2237,7 @@ body.present-mode .site-nav,
 body.present-mode #conv-title,
 body.present-mode #conv-description,
 body.present-mode #alt-banner,
+body.present-mode #companion-banner,
 body.present-mode #stats-row,
 body.present-mode .report-toolbar,
 body.present-mode .group-summary,

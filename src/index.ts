@@ -40,6 +40,7 @@ import {
   type CanonicalLocale,
 } from "./cache";
 import { formatVotesCsvRows, POLIS_VOTES_HEADER } from "./export";
+import { resolveCompanionReading } from "./companion-links";
 import { logEvent } from "./log";
 import { createPocketPolisMcpServer, isGlobalMcpAdmin } from "./mcp";
 import {
@@ -1398,9 +1399,23 @@ async function handleConversationApi(
     const info = await stub.publicInfo(requestedLang);
     if (!info) return jsonError("conversation not found", 404);
     const turnstileSiteKey = asEdgeEnv(env).TURNSTILE_SITE_KEY?.trim() || null;
-    return json({ ...info, turnstileSiteKey }, 200, {
-      "Cache-Control": "public, max-age=0, s-maxage=10",
-    });
+    const resolvedLang = canonicalizeLocale(requestedLang ?? info.lang) ?? "en";
+    const companionReading = resolveCompanionReading(
+      conversationId,
+      resolvedLang,
+      asEdgeEnv(env).CANONICAL_HOST,
+    );
+    return json(
+      {
+        ...info,
+        turnstileSiteKey,
+        ...(companionReading ? { companionReading } : {}),
+      },
+      200,
+      {
+        "Cache-Control": "public, max-age=0, s-maxage=10",
+      },
+    );
   }
 
   if (subPath === "/admit") {

@@ -1,6 +1,7 @@
 import {
   api,
   applyAltBanner,
+  applyCompanionBanner,
   conversationIdFromPath,
   el,
   formatNumber,
@@ -1332,6 +1333,7 @@ async function refresh(options = {}) {
     ensureMetaTranslation(info).catch(() => {});
     document.getElementById("participate-link").href = `/c/${convId}`;
     applyAltBanner(document.getElementById("alt-banner"), document.getElementById("alt-link"), info.altUrl);
+    applyCompanionBanner(document.getElementById("companion-banner"), info.companionReading);
     // 主持人開啟「公開資料下載」時才出現 comments.csv 入口（伺服器端另有把關）
     if (info.openData) {
       document.getElementById("export-comments").href = `/api/conversations/${convId}/export/comments.csv`;

@@ -293,6 +293,54 @@ export function applyAltBanner(bannerEl, linkEl, rawAltUrl, baseOrigin) {
   return true;
 }
 
+/** Render curated companion links using DOM nodes only (HTTPS or safe same-origin only). */
+export function applyCompanionBanner(bannerEl, companionReading, baseOrigin) {
+  if (!bannerEl) return false;
+  bannerEl.replaceChildren();
+  if (!companionReading || typeof companionReading !== "object" || !Array.isArray(companionReading.links)) {
+    show(bannerEl, false);
+    return false;
+  }
+  const validLinks = [];
+  for (const item of companionReading.links) {
+    if (!item || typeof item !== "object") continue;
+    const label = typeof item.label === "string" ? item.label.trim() : "";
+    const safe = parseSafeAltUrl(item.url, baseOrigin);
+    if (label && safe) {
+      validLinks.push({ label, safe });
+    }
+  }
+  if (validLinks.length === 0) {
+    show(bannerEl, false);
+    return false;
+  }
+  const note = typeof companionReading.note === "string" ? companionReading.note.trim() : "";
+  if (note) {
+    bannerEl.setAttribute("aria-label", note);
+    bannerEl.append(el("span", { class: "companion-note", text: note }));
+  }
+  bannerEl.append(
+    el(
+      "span",
+      { class: "companion-links" },
+      validLinks.map(({ label, safe }) =>
+        el(
+          "a",
+          {
+            class: "companion-link",
+            href: safe.href,
+            target: "_blank",
+            rel: "noopener noreferrer",
+          },
+          [label, " ", el("span", { class: "rtl-flip", "aria-hidden": "true", text: "↗" })],
+        ),
+      ),
+    ),
+  );
+  show(bannerEl, true);
+  return true;
+}
+
 const VALID_VOTE_VALUES = new Set([-1, 0, 1]);
 
 export function isValidPendingVoteEntry(item) {
