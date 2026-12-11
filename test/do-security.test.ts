@@ -3027,3 +3027,283 @@ describe("C-F5 & C-F6: Post-await revalidation on translations and pre-claim/pre
     }
   });
 });
+
+describe("L05-F1/F2/F3: translation failure backoff, rejected-statement results, stale synthesis math", () => {
+  it("L05-F1: failed statement and meta translations back off for 5 minutes instead of re-running the AI cascade", async () => {
+    const aiRun = vi.fn(async () => {
+      throw new Error("provider failure");
+    });
+    const h = createDoHarness({
+      AI: { run: aiRun },
+      NEURON_COORDINATOR: { getByName: () => ({ reserve: vi.fn().mockResolvedValue(true) }) },
+    });
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { conv, sql } = await h.initPoll("l05f1stmt1", {}, ["Statement one"], now);
+
+    const stmt1 = await conv.translateStatement(1, "ja", now);
+    expect(stmt1).toMatchObject({ ok: true, fallback: true });
+    expect(aiRun.mock.calls.length).toBeGreaterThan(0);
+    const afterStmtFail = aiRun.mock.calls.length;
+
+    const stmt2 = await conv.translateStatement(1, "ja", now + 60_000);
+    expect(stmt2).toMatchObject({ ok: true, fallback: true });
+    expect(aiRun.mock.calls.length).toBe(afterStmtFail);
+
+    const meta1 = await conv.translateMeta("ja", now);
+    expect(meta1).toMatchObject({ ok: true, fallback: true });
+    const afterMetaFail = aiRun.mock.calls.length;
+    expect(afterMetaFail).toBeGreaterThan(afterStmtFail);
+
+    const meta2 = await conv.translateMeta("ja", now + 60_000);
+    expect(meta2).toMatchObject({ ok: true, fallback: true });
+    expect(aiRun.mock.calls.length).toBe(afterMetaFail);
+
+    // After the 300s backoff window the on-demand path may retry the AI layer again.
+    const stmt3 = await conv.translateStatement(1, "ja", now + 300_001);
+    expect(stmt3).toMatchObject({ ok: true, fallback: true });
+    expect(aiRun.mock.calls.length).toBeGreaterThan(afterMetaFail);
+
+    // Recording the next failure prunes expired markers only: a seeded expired marker is
+    // removed, while unrelated meta rows (id, settings) stay byte-for-byte untouched.
+    const idBefore = String(
+      (sql.exec(`SELECT value FROM meta WHERE key = 'id'`).one() as { value: string }).value,
+    );
+    const settingsBefore = String(
+      (sql.exec(`SELECT value FROM meta WHERE key = 'settings'`).one() as { value: string }).value,
+    );
+    (conv as any).setMeta("translationFailure:statement:999:ko", String(now - 300_001));
+    const stmtFr = await conv.translateStatement(1, "fr", now + 400_000);
+    expect(stmtFr).toMatchObject({ ok: true, fallback: true });
+    expect(sql.exec(`SELECT value FROM meta WHERE key = 'translationFailure:statement:999:ko'`).toArray()).toHaveLength(0);
+    expect(String((sql.exec(`SELECT value FROM meta WHERE key = 'id'`).one() as { value: string }).value)).toBe(idBefore);
+    expect(
+      String((sql.exec(`SELECT value FROM meta WHERE key = 'settings'`).one() as { value: string }).value),
+    ).toBe(settingsBefore);
+  });
+
+  it("L05-F1: failed synthesis translation backs off for unpinned reads while pinned queue reads still retry", async () => {
+    const aiRun = vi.fn(async () => {
+      throw new Error("provider failure");
+    });
+    const h = createDoHarness({
+      AI: { run: aiRun },
+      NEURON_COORDINATOR: { getByName: () => ({ reserve: vi.fn().mockResolvedValue(true) }) },
+    });
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { id, conv } = await h.initPoll("l05f1syn01", {}, ["S1", "S2", "S3"], now);
+    const readySynthesis: SensemakingSynthesis = {
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      model: "meta/muse-ember-1.1",
+      generatedAt: now - 5000,
+      mathRevision: 1,
+      lang: "en",
+      overview: { summary: "Original summary", participantContext: "10 voters", citedStatementIds: [1] },
+      themes: [],
+      commonGround: { summary: "CG", keyPoints: [] },
+      groupPortraits: [],
+      tensions: [],
+      provenance: {
+        generatedAt: now - 5000,
+        mathRevision: 1,
+        participantCount: 10,
+        clusteredCount: 10,
+        statementCount: 3,
+        voteCount: 30,
+        groupCount: 2,
+      },
+    };
+    (conv as any).setMeta("synthesis_data", JSON.stringify(readySynthesis));
+    vi.spyOn(conv, "getResults").mockResolvedValue({
+      result: {
+        conversationId: id,
+        computedAt: 1,
+        nParticipantsTotal: 10,
+        nParticipantsClustered: 10,
+        nVotes: 30,
+        nStatements: 3,
+        inclusionThreshold: 2,
+        k: 2,
+        silhouette: 0.7,
+        points: [],
+        groups: [
+          { id: 0, label: "A", size: 5, center: [1, 0], representative: [], statementStats: [] },
+          { id: 1, label: "B", size: 5, center: [-1, 0], representative: [], statementStats: [] },
+        ],
+        consensus: { agree: [], disagree: [] },
+        statementStats: [],
+      },
+      you: null,
+    });
+
+    const first = await conv.translateSynthesis("am", now);
+    expect(first).toMatchObject({ ok: true, fallback: true });
+    expect(aiRun.mock.calls.length).toBeGreaterThan(0);
+    const afterFail = aiRun.mock.calls.length;
+
+    const second = await conv.translateSynthesis("am", now + 60_000);
+    expect(second).toMatchObject({ ok: true, fallback: true });
+    expect(aiRun.mock.calls.length).toBe(afterFail);
+
+    // Queue prewarm calls pinned (expectedGeneratedAt) and must still be able to retry.
+    const pinned = await conv.translateSynthesis("am", now + 61_000, now - 5000);
+    expect(pinned).toMatchObject({ ok: true, fallback: true });
+    expect(aiRun.mock.calls.length).toBeGreaterThan(afterFail);
+  });
+
+  it("L05-F3: translateSynthesis re-reads math after the AI await so a group dropping below k is excluded mid-flight", async () => {
+    let releaseAi!: () => void;
+    const gate = new Promise<void>((r) => {
+      releaseAi = r;
+    });
+    const aiRun = vi.fn(async () => {
+      await gate;
+      return {
+        output_text: JSON.stringify({
+          overview: { summary: "完整繁中綜整。", participantContext: "99 位參與者分為 3 群。" },
+          themes: [{ id: "t1", title: "代表制度", description: "討論各國與個人代表權。" }],
+          commonGround: { summary: "共同基礎。", keyPoints: [{ idx: 0, title: "面向公部門", description: "建議應送交政府機構。" }] },
+          groupPortraits: [
+            { groupId: 0, title: "第 A 群", summary: "A 群摘要", keyStances: [{ sid: 1, summary: "支持意見一" }] },
+            { groupId: 1, title: "第 B 群", summary: "B 群摘要", keyStances: [{ sid: 2, summary: "支持意見二" }] },
+            { groupId: 2, title: "第 C 群", summary: "C 群摘要", keyStances: [{ sid: 1, summary: "保留態度" }] },
+          ],
+          tensions: [
+            {
+              idx: 0,
+              topic: "國家保障名額強度",
+              groupAPerspective: "A 群支持每國一席",
+              groupBPerspective: "C 群偏向比例代表",
+              tensions: "主權席次與個人機會均等的張力",
+              bridgingQuestion: "如何兼顧國家代表性與個人公平？",
+            },
+          ],
+        }),
+      };
+    });
+    const h = createDoHarness({
+      AI: { run: aiRun },
+      NEURON_COORDINATOR: { getByName: () => ({ reserve: vi.fn().mockResolvedValue(true) }) },
+    });
+    const now = Date.UTC(2026, 11, 10, 1, 10, 0);
+    const { id, conv } = await h.initPoll("l05f3syn01", { title: "AI Governance" }, ["S1", "S2", "S3"], now);
+    const readyEn: SensemakingSynthesis = {
+      version: "v1",
+      privacyVersion: SYNTHESIS_PRIVACY_VERSION,
+      status: "ready",
+      generationMode: "ai",
+      model: "meta/muse-ember-1.1",
+      generatedAt: now,
+      mathRevision: now - 1000,
+      isStale: false,
+      provenance: { generatedAt: now, mathRevision: now - 1000, participantCount: 99, clusteredCount: 99, statementCount: 3, voteCount: 297, groupCount: 3 },
+      lang: "en",
+      overview: { summary: "Complete EN synthesis.", participantContext: "99 participants in 3 groups.", citedStatementIds: [1] },
+      themes: [{ id: "t1", title: "Representation", description: "Model of seats.", primaryStatementIds: [1], secondaryStatementIds: [], statementIds: [1] }],
+      commonGround: { summary: "Shared baseline.", keyPoints: [{ title: "Target public bodies", description: "Address governments.", direction: "agree", citedStatementIds: [3] }] },
+      groupPortraits: [
+        { groupId: 0, groupLabel: "A", size: 45, title: "Group A", summary: "A view", keyStances: [{ sid: 1, stance: "agree", summary: "Supports #1" }], citedStatementIds: [1] },
+        { groupId: 1, groupLabel: "B", size: 27, title: "Group B", summary: "B view", keyStances: [{ sid: 2, stance: "agree", summary: "Supports #2" }], citedStatementIds: [2] },
+        { groupId: 2, groupLabel: "C", size: 27, title: "Group C", summary: "C view", keyStances: [{ sid: 1, stance: "disagree", summary: "Cool on #1" }], citedStatementIds: [1] },
+      ],
+      tensions: [
+        {
+          topic: "Country guarantees",
+          groupAId: 0,
+          groupALabel: "A",
+          groupBId: 2,
+          groupBLabel: "C",
+          groupAPerspective: "Group A backs country seats.",
+          groupBPerspective: "Group C backs equal odds.",
+          tensions: "Sovereign presence vs demographic parity.",
+          bridgingQuestion: "How can both values be balanced?",
+          citedStatementIds: [1, 2],
+        },
+      ],
+    };
+    (conv as any).setMeta("synthesis_data", JSON.stringify(readyEn));
+
+    const healthyMath = {
+      conversationId: id,
+      computedAt: now,
+      nParticipantsTotal: 99,
+      nParticipantsClustered: 99,
+      nVotes: 297,
+      nStatements: 3,
+      inclusionThreshold: 2,
+      k: 3,
+      silhouette: 0.41,
+      points: [],
+      groups: [
+        { id: 0, label: "A", size: 45, center: [1, 0], representative: [{ sid: 1, direction: "agree", prob: 0.85, probTest: 1, repness: 2, repnessTest: 1, metric: 2, nSuccess: 17, nSeen: 20 }], statementStats: [{ sid: 1, agrees: 17, disagrees: 3, passes: 0, seen: 20 }, { sid: 2, agrees: 12, disagrees: 8, passes: 0, seen: 20 }, { sid: 3, agrees: 19, disagrees: 1, passes: 0, seen: 20 }] },
+        { id: 1, label: "B", size: 27, center: [0, 1], representative: [{ sid: 2, direction: "agree", prob: 0.8, probTest: 1, repness: 2, repnessTest: 1, metric: 2, nSuccess: 16, nSeen: 20 }], statementStats: [{ sid: 1, agrees: 4, disagrees: 16, passes: 0, seen: 20 }, { sid: 2, agrees: 16, disagrees: 4, passes: 0, seen: 20 }, { sid: 3, agrees: 18, disagrees: 2, passes: 0, seen: 20 }] },
+        { id: 2, label: "C", size: 27, center: [-1, 0], representative: [{ sid: 1, direction: "disagree", prob: 0.8, probTest: 1, repness: 2, repnessTest: 1, metric: 2, nSuccess: 14, nSeen: 20 }], statementStats: [{ sid: 1, agrees: 14, disagrees: 6, passes: 0, seen: 20 }, { sid: 2, agrees: 11, disagrees: 9, passes: 0, seen: 20 }, { sid: 3, agrees: 18, disagrees: 2, passes: 0, seen: 20 }] },
+      ],
+      consensus: { agree: [{ sid: 3, prob: 0.9, pVal: 0.01 }], disagree: [] },
+      statementStats: [{ sid: 1, agrees: 35, disagrees: 25, passes: 0, seen: 60 }, { sid: 2, agrees: 39, disagrees: 21, passes: 0, seen: 60 }, { sid: 3, agrees: 55, disagrees: 5, passes: 0, seen: 60 }],
+    };
+    const shrunkMath = {
+      ...healthyMath,
+      groups: healthyMath.groups.map((g) => (g.id === 2 ? { ...g, size: 2, representative: [], statementStats: [] } : g)),
+    };
+    let shrunk = false;
+    vi.spyOn(conv, "getResults").mockImplementation(async () => ({
+      result: (shrunk ? shrunkMath : healthyMath) as any,
+      you: null,
+    }));
+
+    const inflight = conv.translateSynthesis("zh-TW", now + 10);
+    for (let i = 0; i < 20 && aiRun.mock.calls.length === 0; i++) await Promise.resolve();
+    expect(aiRun.mock.calls.length).toBeGreaterThan(0);
+    // Group C drops below k=3 while the model call is in flight; generatedAt is unchanged.
+    shrunk = true;
+    releaseAi();
+
+    const res = await inflight;
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.result.groupPortraits.map((p) => p.groupId)).toEqual([0, 1]);
+      expect(res.result.tensions).toEqual([]);
+    }
+  });
+
+  it("L05-F2: getResults never serves a just-rejected approved statement from the stale math cache (setAlarm harness)", async () => {
+    const h = createDoHarness();
+    const t0 = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { conv, token } = await h.initPoll(
+      "l05f2poll1",
+      {},
+      ["Alpha statement", "Beta statement", "Gamma statement", "Delta statement"],
+      t0,
+    );
+    for (let i = 0; i < 6; i++) {
+      const pid = crypto.randomUUID();
+      const half = i < 3;
+      await conv.castVote(pid, 1, half ? 1 : -1, t0);
+      await conv.castVote(pid, 2, half ? -1 : 1, t0);
+      await conv.castVote(pid, 3, i % 2 === 0 ? 1 : -1, t0);
+      await conv.castVote(pid, 4, 1, t0);
+    }
+    const before = await conv.getResults(null, t0);
+    expect(before?.result.nStatements).toBe(4);
+    expect(before?.result.statementStats.map((s) => s.sid)).toContain(1);
+
+    await conv.moderateStatement(token, 1, "reject");
+
+    // No alarm() fires in this harness; the very next read must already exclude sid 1.
+    const after = await conv.getResults(null, t0 + 1000);
+    expect(after).not.toBeNull();
+    const result = after!.result;
+    expect(result.nStatements).toBe(3);
+    const sidLists: number[][] = [
+      result.statementStats.map((s) => s.sid),
+      result.groups.flatMap((g) => (g.statementStats ?? []).map((s) => s.sid)),
+      result.groups.flatMap((g) => (g.representative ?? []).map((r: any) => r.sid)),
+      (result.consensus?.agree ?? []).map((c: any) => c.sid),
+      (result.consensus?.disagree ?? []).map((c: any) => c.sid),
+      (result.bridging?.statements ?? []).map((s: any) => s.sid),
+    ];
+    for (const sids of sidLists) expect(sids).not.toContain(1);
+  });
+});

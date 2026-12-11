@@ -264,6 +264,10 @@ const ALARM_CIRCUIT_OPEN_MS = 10 * 60 * 1000;
 // M-10 / M-12 / M-16 / M-27 / M-56 hardening constants
 const MAX_UPSERT_TRANSLATION_ITEMS = 2_000;
 export const TRANSLATION_REFRESH_COOLDOWN_MS = 60_000;
+// L05-F1: on-demand translation failures are negatively recorded for this long so
+// repeated anonymous reads cannot re-run the paid AI cascade on every request.
+export const TRANSLATION_FAILURE_BACKOFF_MS = 5 * 60 * 1000;
+const TRANSLATION_FAILURE_META_PREFIX = "translationFailure:";
 export const SYNTHESIS_FORCE_REFRESH_COOLDOWN_MS = 60_000;
 export const SYNTHESIS_PENDING_TIMEOUT_MS = 5 * 60 * 1000;
 const PUBLIC_REFRESH_MIN_VOTE_DELTA = 3;
@@ -934,8 +938,10 @@ export class Conversation extends DurableObject<Env> {
 
   /**
    * M-16 timing-differencing guard: once a public snapshot exists, require >= 3 new total votes,
-   * >= 3 new participants, >= 60s elapsed, moderation count change, or reaching the initial 3-voter
-   * threshold before publishing a refreshed public snapshot.
+   * >= 3 new participants, >= 60s elapsed, an approved-set shrink (L05-F2), or reaching the initial
+   * 3-voter threshold before publishing a refreshed public snapshot. Approved-set growth alone
+   * (X05-F4) must not force a refresh, or one attacker-submitted statement would expose a single
+   * victim vote inside the deferral window.
    */
   private canRefreshPublicMath(cache: MathCache | null, liveVotes: number, now: number): boolean {
     if (!cache) return true;
@@ -943,7 +949,7 @@ export class Conversation extends DurableObject<Env> {
     const cachedParticipants = cache.publicResult.nParticipantsTotal;
     const liveParticipants = this.totalParticipantCount();
     const liveStatements = this.countApprovedStatements();
-    if (liveStatements !== cache.publicResult.nStatements) return true;
+    if (liveStatements < cache.publicResult.nStatements) return true;
     if (cachedParticipants < 3 && liveParticipants >= 3) return true;
     if (Math.abs(liveVotes - cachedVotes) >= PUBLIC_REFRESH_MIN_VOTE_DELTA) return true;
     if (Math.abs(liveParticipants - cachedParticipants) >= PUBLIC_REFRESH_MIN_PARTICIPANT_DELTA) return true;
@@ -2201,7 +2207,13 @@ export class Conversation extends DurableObject<Env> {
     } else if (stale) {
       const liveVotes = this.countApprovedVotes();
       const allowRefresh = this.canRefreshPublicMath(fresh, liveVotes, now);
-      if (typeof this.ctx.storage?.setAlarm === "function") {
+      // L05-F2: when the approved set shrank (e.g. an approved statement was just rejected),
+      // never serve the pre-moderation snapshot — recompute synchronously even in production,
+      // where the setAlarm branch below would otherwise stale-while-revalidate the leak.
+      const approvedShrunk = this.countApprovedStatements() < fresh.publicResult.nStatements;
+      if (approvedShrunk) {
+        fresh = await this.recomputeOnce(id, now);
+      } else if (typeof this.ctx.storage?.setAlarm === "function") {
         // Stale-while-revalidate：立刻回傳現有快照，重算交給背景 alarm()，絕不阻塞投票與讀取
         await this.scheduleMathAlarmIfNeeded(now);
       } else if (allowRefresh) {
@@ -3117,6 +3129,64 @@ export class Conversation extends DurableObject<Env> {
     };
   }
 
+  private translationFailureMetaKey(kind: "statement" | "meta" | "synthesis", keyPart: string): string {
+    return `${TRANSLATION_FAILURE_META_PREFIX}${kind}:${keyPart}`;
+  }
+
+  private translationFailureBackoffOpen(
+    kind: "statement" | "meta" | "synthesis",
+    keyPart: string,
+    now: number,
+  ): boolean {
+    const raw = this.getMeta(this.translationFailureMetaKey(kind, keyPart));
+    if (!raw) return false;
+    const failedAt = Number(raw);
+    return Number.isFinite(failedAt) && failedAt > 0 && now - failedAt < TRANSLATION_FAILURE_BACKOFF_MS;
+  }
+
+  private recordTranslationFailure(
+    kind: "statement" | "meta" | "synthesis",
+    keyPart: string,
+    now: number,
+  ): void {
+    this.setMeta(this.translationFailureMetaKey(kind, keyPart), String(now));
+    this.pruneExpiredTranslationFailures(now);
+  }
+
+  private clearTranslationFailure(kind: "statement" | "meta" | "synthesis", keyPart: string): void {
+    this.sql().exec(`DELETE FROM meta WHERE key = ?`, this.translationFailureMetaKey(kind, keyPart));
+  }
+
+  // Failure keys are bounded by (sids x locales) / locales / (revisions x locales); prune
+  // expired markers on every recorded failure so the meta table cannot grow without bound.
+  // The meta table also holds very large values (mathCache, synthesis data), so the sweep
+  // must never scan it unfiltered: restrict to the marker-key range the primary key index
+  // can serve ([prefix, prefix-with-last-char-incremented)) and to expired rows only.
+  private pruneExpiredTranslationFailures(now: number): void {
+    const prefix = TRANSLATION_FAILURE_META_PREFIX;
+    const prefixEnd =
+      prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
+    const expiredBefore = now - TRANSLATION_FAILURE_BACKOFF_MS;
+    const rows = this.sql()
+      .exec(
+        `SELECT key, value FROM meta WHERE key >= ? AND key < ? AND CAST(value AS INTEGER) <= ?`,
+        prefix,
+        prefixEnd,
+        expiredBefore,
+      )
+      .toArray() as Array<{ key?: unknown; value?: unknown }>;
+    for (const row of rows) {
+      const key = String(row.key ?? "");
+      // Defensive re-check for storage mocks that ignore the WHERE clause and return all rows:
+      // only ever delete expired marker keys, never an unrelated meta row.
+      if (!key.startsWith(prefix)) continue;
+      const failedAt = Number(row.value);
+      if (!Number.isFinite(failedAt) || now - failedAt >= TRANSLATION_FAILURE_BACKOFF_MS) {
+        this.sql().exec(`DELETE FROM meta WHERE key = ?`, key);
+      }
+    }
+  }
+
   async translateStatement(
     sid: number,
     rawLang: string,
@@ -3181,6 +3251,24 @@ export class Conversation extends DurableObject<Env> {
       };
     }
 
+    // L05-F1: a recent failure for this (sid, lang) serves the fallback without re-running AI.
+    // Only this anonymous on-demand path is gated; queue/admin paths never call this method.
+    if (this.translationFailureBackoffOpen("statement", `${sid}:${lang}`, now)) {
+      return {
+        ok: true,
+        result: {
+          sid,
+          lang,
+          text: originalText,
+          originalText,
+          originalLang,
+          translated: false,
+          cached: false,
+        },
+        fallback: true,
+      };
+    }
+
     const inflightKey = `${sid}:${lang}`;
     let pending = this.inflightTranslations.get(inflightKey);
     if (!pending) {
@@ -3198,6 +3286,11 @@ export class Conversation extends DurableObject<Env> {
       return { ok: false, error: "statement not found", status: 404 };
     }
     const { fallback, ...result } = resolved;
+    if (fallback) {
+      this.recordTranslationFailure("statement", `${sid}:${lang}`, now);
+    } else {
+      this.clearTranslationFailure("statement", `${sid}:${lang}`);
+    }
     return { ok: true, result, ...(fallback ? { fallback: true } : {}) };
   }
 
@@ -3321,6 +3414,24 @@ export class Conversation extends DurableObject<Env> {
       };
     }
 
+    // L05-F1: recent meta-translation failure for this lang serves the source fallback directly.
+    if (this.translationFailureBackoffOpen("meta", lang, now)) {
+      return {
+        ok: true,
+        result: {
+          lang,
+          originalLang,
+          title: sourceTitle,
+          description: sourceDescription,
+          originalTitle: sourceTitle,
+          originalDescription: sourceDescription,
+          translated: false,
+          cached: false,
+        },
+        fallback: true,
+      };
+    }
+
     let pending = this.inflightMetaTranslations.get(lang);
     if (!pending) {
       pending = this.runAiMetaTranslation(
@@ -3339,6 +3450,11 @@ export class Conversation extends DurableObject<Env> {
     const latest = this.settings();
     if (!latest) return { ok: false, error: "conversation not found", status: 404 };
     const { fallback, ...result } = resolved;
+    if (fallback) {
+      this.recordTranslationFailure("meta", lang, now);
+    } else {
+      this.clearTranslationFailure("meta", lang);
+    }
     return { ok: true, result, ...(fallback ? { fallback: true } : {}) };
   }
 
@@ -3497,6 +3613,20 @@ export class Conversation extends DurableObject<Env> {
         }
       }
 
+      // L05-F1: unpinned (anonymous HTTP) reads back off after a failure for this
+      // (generatedAt, lang). Pinned calls (expectedGeneratedAt set) are queue/admin
+      // prewarm and must still be able to retry inside the window.
+      if (
+        expectedGeneratedAt === undefined &&
+        this.translationFailureBackoffOpen("synthesis", `${afterMathReady.generatedAt}:${lang}`, now)
+      ) {
+        return {
+          ok: true,
+          result: { ...publicSynthesis, translated: false, cached: false },
+          fallback: true,
+        };
+      }
+
       const inflightKey = `${afterMathReady.generatedAt}:${lang}`;
       let pending = this.inflightSynthesisTranslations.get(inflightKey);
       if (!pending) {
@@ -3518,7 +3648,24 @@ export class Conversation extends DurableObject<Env> {
         return { ok: false, error: "synthesis not ready", status: 404 };
       }
       const { fallback, ...rawResult } = resolved;
-      const result = math ? dropUnreportableGroups(rawResult, math.result) : rawResult;
+      if (fallback) {
+        this.recordTranslationFailure("synthesis", `${afterMathReady.generatedAt}:${lang}`, now);
+      } else {
+        this.clearTranslationFailure("synthesis", `${afterMathReady.generatedAt}:${lang}`);
+      }
+      // L05-F3: the pre-await math snapshot may be stale by now (a background recompute can
+      // drop a group below k while the model call is in flight, with generatedAt unchanged).
+      // Re-read current math and apply sufficiency + dropUnreportableGroups against it.
+      const latestMath = await this.getResults(null, now);
+      const effectiveMath = latestMath ?? math;
+      if (
+        effectiveMath &&
+        (effectiveMath.result.nParticipantsClustered < 4 ||
+          (Array.isArray(effectiveMath.result.groups) && effectiveMath.result.groups.length < 2))
+      ) {
+        return { ok: false, error: "synthesis not ready", status: 404 };
+      }
+      const result = effectiveMath ? dropUnreportableGroups(rawResult, effectiveMath.result) : rawResult;
       return { ok: true, result, ...(fallback ? { fallback: true } : {}) };
     }
 
@@ -4144,6 +4291,9 @@ export class Conversation extends DurableObject<Env> {
         // 撤銷已核准陳述會使舊綜整的 prose / citations 可能引用已下架內容：
         // 立即清除綜整與翻譯快取，不走冷卻期 stale。
         this.clearSynthesisForModeration();
+        // L05-F2: also drop the math snapshot so no read can serve the rejected sid
+        // before the background alarm recomputes (computeResults re-derives it).
+        this.setMeta("mathCache", "");
       } else if (status === "approved") {
         this.markDirty(now, true);
         // 核准新陳述不會讓既有綜整引用遭撤銷內容：保留現有 AI 綜整與多語翻譯直到下次冷卻期滿刷新。
@@ -4269,6 +4419,8 @@ export class Conversation extends DurableObject<Env> {
         this.markDirty(now, true);
         if (rejectedApproved) {
           this.clearSynthesisForModeration();
+          // L05-F2: drop the math snapshot together with the synthesis (see moderateStatement).
+          this.setMeta("mathCache", "");
         } else {
           this.setMeta(SYNTHESIS_ENQUEUED_REVISION_KEY, "");
         }
