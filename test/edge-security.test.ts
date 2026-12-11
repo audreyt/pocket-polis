@@ -245,6 +245,124 @@ describe("Edge HTTP Security Hardening", () => {
       );
     });
 
+    it("L03-F2 regression: POST /admit checks conversation exists/is open and rate-limits per IP before siteverify, with a fetch timeout", async () => {
+      const fetchMock = vi.fn(async () =>
+        new Response(JSON.stringify({ success: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const envFor = (stub: any) =>
+        ({
+          CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) },
+          TURNSTILE_SECRET_KEY: "ts-secret-key",
+        }) as any;
+      const admitReq = (cid: string, ip: string) =>
+        new Request(`https://polis.tw/api/conversations/${cid}/admit`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
+          body: JSON.stringify({ pid: VALID_PID, turnstileToken: "tok" }),
+        });
+
+      // Missing conversation: 404 without ever calling siteverify
+      const missingStub = {
+        getHotMetadata: vi.fn().mockResolvedValue(null),
+        issueAdmissionToken: vi.fn(),
+      };
+      const missingRes = await worker.fetch(admitReq(VALID_CID, "203.0.113.10"), envFor(missingStub), makeExecCtx());
+      expect(missingRes.status).toBe(404);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(missingStub.issueAdmissionToken).not.toHaveBeenCalled();
+
+      // Closed conversation: 400 without ever calling siteverify
+      const closedStub = {
+        getHotMetadata: vi.fn().mockResolvedValue(makeBaseHotMeta({ id: "def4567890", status: "closed" })),
+        issueAdmissionToken: vi.fn(),
+      };
+      const closedRes = await worker.fetch(admitReq("def4567890", "203.0.113.10"), envFor(closedStub), makeExecCtx());
+      expect(closedRes.status).toBe(400);
+      expect(((await closedRes.json()) as any).error).toBe("conversation closed");
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(closedStub.issueAdmissionToken).not.toHaveBeenCalled();
+
+      // Open conversation: 30 verification attempts allowed, 31st is 429 before siteverify
+      const issueAdmissionToken = vi.fn().mockImplementation(async (pid: string) => ({
+        ok: true,
+        pid,
+        admissionToken: "v1.tok",
+        expiresAt: Date.now() + 86400_000,
+      }));
+      const openStub = {
+        getHotMetadata: vi.fn().mockResolvedValue(makeBaseHotMeta({ id: "9999999999" })),
+        issueAdmissionToken,
+      };
+      const env = envFor(openStub);
+      for (let i = 0; i < 30; i++) {
+        const res = await worker.fetch(admitReq("9999999999", "203.0.113.11"), env, makeExecCtx());
+        expect(res.status).toBe(200);
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(30);
+      const firstInit = (fetchMock.mock.calls[0] as any)[1];
+      expect(firstInit.signal).toBeInstanceOf(AbortSignal);
+      const limitedRes = await worker.fetch(admitReq("9999999999", "203.0.113.11"), env, makeExecCtx());
+      expect(limitedRes.status).toBe(429);
+      expect(((await limitedRes.json()) as any).code).toBe("rate_limited");
+      expect(fetchMock).toHaveBeenCalledTimes(30);
+      expect(issueAdmissionToken).toHaveBeenCalledTimes(30);
+    });
+
+    it("X01-F3 regression: siteverify hostname must match CANONICAL_HOST when configured", async () => {
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+      const siteverifyRes = (body: Record<string, unknown>) =>
+        new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+      const issueAdmissionToken = vi.fn().mockResolvedValue({
+        ok: true,
+        pid: VALID_PID,
+        admissionToken: "v1.tok",
+        expiresAt: Date.now() + 86400_000,
+      });
+      const stub = {
+        getHotMetadata: vi.fn().mockResolvedValue(makeBaseHotMeta()),
+        issueAdmissionToken,
+      };
+      const admit = (ip: string) =>
+        worker.fetch(
+          new Request(`https://polis.tw/api/conversations/${VALID_CID}/admit`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
+            body: JSON.stringify({ pid: VALID_PID, turnstileToken: "tok" }),
+          }),
+          envCanonical,
+          makeExecCtx(),
+        );
+      const envCanonical = {
+        CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) },
+        TURNSTILE_SECRET_KEY: "ts-secret-key",
+        CANONICAL_HOST: "polis.tw",
+      } as any;
+
+      // Token solved on a foreign hostname -> 403 turnstile_failed, no admission issued
+      fetchMock.mockResolvedValueOnce(siteverifyRes({ success: true, hostname: "evil.example" }));
+      const evilRes = await admit("203.0.113.21");
+      expect(evilRes.status).toBe(403);
+      expect(((await evilRes.json()) as any).code).toBe("turnstile_failed");
+      expect(issueAdmissionToken).not.toHaveBeenCalled();
+
+      // Matching hostname (case-insensitive) -> 200
+      fetchMock.mockResolvedValueOnce(siteverifyRes({ success: true, hostname: "POLIS.TW" }));
+      const okRes = await admit("203.0.113.22");
+      expect(okRes.status).toBe(200);
+      expect(issueAdmissionToken).toHaveBeenCalledTimes(1);
+
+      // No hostname field in the siteverify response -> behaves as before (200)
+      fetchMock.mockResolvedValueOnce(siteverifyRes({ success: true }));
+      const noHostRes = await admit("203.0.113.23");
+      expect(noHostRes.status).toBe(200);
+      expect(issueAdmissionToken).toHaveBeenCalledTimes(2);
+    });
+
     it("POST /votes fails closed 403 on missing/forged/wrong-pid/wrong-conv/expired admission token and accepts valid HMAC token", async () => {
       const hotMeta = makeBaseHotMeta();
       const stub = {
@@ -1209,6 +1327,73 @@ describe("Edge HTTP Security Hardening", () => {
       expect(r2.status).toBe(200);
       expect(translateStatement).toHaveBeenCalledTimes(1);
     });
+
+    it("L02-F4 regression: anonymous translate routes share a per-IP rate limit before the DO call", async () => {
+      const matchSpy = vi.fn().mockResolvedValue(null);
+      const putSpy = vi.fn().mockResolvedValue(undefined);
+      vi.stubGlobal("caches", { default: { match: matchSpy, put: putSpy } });
+
+      const translateStatement = vi.fn().mockResolvedValue({
+        ok: true,
+        fallback: false,
+        result: { sid: 1, lang: "ja", text: "X", originalText: "Orig", originalLang: "en", translated: true, cached: true },
+      });
+      const translateMeta = vi.fn().mockResolvedValue({
+        ok: true,
+        fallback: false,
+        result: { lang: "ja", translated: true, cached: true },
+      });
+      const translateSynthesis = vi.fn().mockResolvedValue({
+        ok: true,
+        fallback: false,
+        result: { status: "ready", generatedAt: 55555, translated: true, cached: true },
+      });
+      const stub = { translateStatement, translateMeta, translateSynthesis };
+      const env = { CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) } } as any;
+      const ip = "198.51.100.120";
+      const translateReq = (fromIp: string) =>
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/translate?sid=1&lang=ja`, {
+          headers: { "CF-Connecting-IP": fromIp },
+        });
+
+      for (let i = 0; i < 120; i++) {
+        const res = await worker.fetch(translateReq(ip), env, makeExecCtx());
+        expect(res.status).toBe(200);
+      }
+      expect(translateStatement).toHaveBeenCalledTimes(120);
+
+      // 121st request from the same IP is throttled before the DO call
+      const limitedRes = await worker.fetch(translateReq(ip), env, makeExecCtx());
+      expect(limitedRes.status).toBe(429);
+      expect(((await limitedRes.json()) as any).code).toBe("rate_limited");
+      expect(translateStatement).toHaveBeenCalledTimes(120);
+
+      // The same bucket covers the other anonymous translate routes
+      const metaRes = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/meta/translate?lang=ja`, {
+          headers: { "CF-Connecting-IP": ip },
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(metaRes.status).toBe(429);
+      expect(translateMeta).not.toHaveBeenCalled();
+
+      const synthRes = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/synthesis/translate?lang=ja`, {
+          headers: { "CF-Connecting-IP": ip },
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(synthRes.status).toBe(429);
+      expect(translateSynthesis).not.toHaveBeenCalled();
+
+      // A different IP still gets through
+      const otherIpRes = await worker.fetch(translateReq("198.51.100.121"), env, makeExecCtx());
+      expect(otherIpRes.status).toBe(200);
+      expect(translateStatement).toHaveBeenCalledTimes(121);
+    });
   });
 
   // ---- 9. M-20: X-Participant-Id header & M-21: Remove ?token= ----
@@ -1317,6 +1502,57 @@ describe("Edge HTTP Security Hardening", () => {
       expect(okRes.status).toBe(200);
       expect(((await okRes.json()) as any).you).toEqual({ x: 1, y: 0, group: 0 });
       expect(getResults).toHaveBeenCalledWith(VALID_PID, expect.any(Number));
+    });
+
+    it("X02-F7 regression: GET /results with pid is rate limited per IP before getResults; anonymous stays unlimited", async () => {
+      const getResults = vi.fn().mockImplementation(async (pid: string | null) => ({
+        result: { ok: true },
+        you: pid ? { x: 1, y: 0, group: 0 } : null,
+      }));
+      const stub = {
+        getHotMetadata: vi.fn().mockResolvedValue(makeBaseHotMeta()),
+        getResults,
+      };
+      const env = { CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) } } as any;
+      const ip = "198.51.100.60";
+      const pidReq = () =>
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results?pid=${VALID_PID}`, {
+          headers: { "CF-Connecting-IP": ip },
+        });
+
+      for (let i = 0; i < 60; i++) {
+        const res = await worker.fetch(pidReq(), env, makeExecCtx());
+        expect(res.status).toBe(200);
+      }
+      expect(getResults).toHaveBeenCalledTimes(60);
+
+      // 61st personalized request from the same IP is throttled before the DO call
+      const limitedRes = await worker.fetch(pidReq(), env, makeExecCtx());
+      expect(limitedRes.status).toBe(429);
+      expect(((await limitedRes.json()) as any).code).toBe("rate_limited");
+      expect(getResults).toHaveBeenCalledTimes(60);
+
+      // The X-Participant-Id header form shares the same exhausted bucket
+      const headerRes = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, {
+          headers: { "CF-Connecting-IP": ip, "X-Participant-Id": VALID_PID },
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(headerRes.status).toBe(429);
+      expect(getResults).toHaveBeenCalledTimes(60);
+
+      // Anonymous /results without a pid stays unlimited
+      const anonRes = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/results`, {
+          headers: { "CF-Connecting-IP": ip },
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(anonRes.status).toBe(200);
+      expect(getResults).toHaveBeenCalledTimes(61);
     });
 
     it("rejects ?token= query parameter fallback on admin and export routes (M-21)", async () => {
@@ -2061,6 +2297,48 @@ describe("Edge HTTP Security Hardening", () => {
       await expect(res.text()).rejects.toThrow(/revoked/i);
       expect(checkExportPolicyGen).toHaveBeenCalledTimes(2);
       expect(CANONICAL_LOCALES).toHaveLength(30);
+    });
+  });
+
+  describe("X02-F6: GET /export/* per-IP rate limit", () => {
+    it("X02-F6 regression: /export/* routes share a per-IP rate limit before any export DO call", async () => {
+      const exportCommentsCsv = vi.fn().mockResolvedValue("a,b\n");
+      const prepareVotesExport = vi.fn().mockResolvedValue(null);
+      const stub = { exportCommentsCsv, prepareVotesExport };
+      const env = { CONVERSATION: { getByName: vi.fn().mockReturnValue(stub) } } as any;
+      const ip = "198.51.100.12";
+      const commentsReq = (fromIp: string) =>
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/export/comments.csv`, {
+          headers: { "CF-Connecting-IP": fromIp },
+        });
+
+      for (let i = 0; i < 12; i++) {
+        const res = await worker.fetch(commentsReq(ip), env, makeExecCtx());
+        expect(res.status).toBe(200);
+      }
+      expect(exportCommentsCsv).toHaveBeenCalledTimes(12);
+
+      // 13th export start from the same IP is throttled before the DO call
+      const limitedRes = await worker.fetch(commentsReq(ip), env, makeExecCtx());
+      expect(limitedRes.status).toBe(429);
+      expect(((await limitedRes.json()) as any).code).toBe("rate_limited");
+      expect(exportCommentsCsv).toHaveBeenCalledTimes(12);
+
+      // votes.csv shares the same exhausted bucket and never reaches prepareVotesExport
+      const votesRes = await worker.fetch(
+        new Request(`https://polis.tw/api/conversations/${VALID_CID}/export/votes.csv`, {
+          headers: { "CF-Connecting-IP": ip },
+        }),
+        env,
+        makeExecCtx(),
+      );
+      expect(votesRes.status).toBe(429);
+      expect(prepareVotesExport).not.toHaveBeenCalled();
+
+      // A different IP still gets through
+      const otherIpRes = await worker.fetch(commentsReq("198.51.100.13"), env, makeExecCtx());
+      expect(otherIpRes.status).toBe(200);
+      expect(exportCommentsCsv).toHaveBeenCalledTimes(13);
     });
   });
 

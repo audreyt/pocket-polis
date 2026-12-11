@@ -87,6 +87,14 @@ const DEFAULT_DIRECTORY_SEARCH_RATE_LIMIT_PER_IP = 30;
 const DEFAULT_DIRECTORY_SEARCH_WINDOW_MS = 60_000;
 const DEFAULT_MCP_RATE_LIMIT_PER_IP = 120;
 const DEFAULT_MCP_RATE_WINDOW_MS = 60_000;
+const DEFAULT_TRANSLATION_RATE_LIMIT_PER_IP = 120;
+const DEFAULT_TRANSLATION_RATE_WINDOW_MS = 60_000;
+const DEFAULT_EXPORT_RATE_LIMIT_PER_IP = 12;
+const DEFAULT_EXPORT_RATE_WINDOW_MS = 60_000;
+const DEFAULT_PERSONAL_RESULTS_RATE_LIMIT_PER_IP = 60;
+const DEFAULT_PERSONAL_RESULTS_RATE_WINDOW_MS = 60_000;
+const DEFAULT_TURNSTILE_RATE_LIMIT_PER_IP = 30;
+const DEFAULT_TURNSTILE_RATE_WINDOW_MS = 60_000;
 const FALLBACK_ADMIT_WINDOW_MS = 10 * 60 * 1000;
 const FALLBACK_ADMIT_MAX_NEW_PIDS = 12;
 const FALLBACK_ADMIT_MAX_NEW_PIDS_TURNSTILE = 120;
@@ -1331,6 +1339,40 @@ async function listConversationDirectory(request: Request, url: URL, env: Env): 
 
 // ---- per-conversation API ----
 
+function isolateRateLimitResponse(
+  request: Request,
+  options: {
+    keyPrefix: string;
+    limit: number;
+    windowMs: number;
+    scope: string;
+    conversationId?: string;
+    now: number;
+  },
+): Response | null {
+  const clientIp = request.headers.get("CF-Connecting-IP")?.trim() || "anon";
+  const rl = checkIsolateRateLimit(
+    `${options.keyPrefix}:${clientIp}`,
+    options.limit,
+    options.windowMs,
+    options.now,
+  );
+  if (rl.allowed) return null;
+  logEvent("warn", "security.rate_limited", {
+    scope: options.scope,
+    ...(options.conversationId ? { conversationId: options.conversationId } : {}),
+    retryAfterSec: rl.retryAfterSec,
+  });
+  return json(
+    { error: "too many requests, please slow down", code: "rate_limited" },
+    429,
+    {
+      "Retry-After": String(rl.retryAfterSec),
+      "Cache-Control": "no-store, no-cache, must-revalidate",
+    },
+  );
+}
+
 async function handleConversationApi(
   request: Request,
   url: URL,
@@ -1453,6 +1495,17 @@ async function handleConversationApi(
       return json(negCached, 200, { "Cache-Control": "public, max-age=30, s-maxage=30" });
     }
 
+    // L02-F4: throttle anonymous translation reads per IP before the DO call.
+    const metaLimited = isolateRateLimitResponse(request, {
+      keyPrefix: "translate",
+      limit: DEFAULT_TRANSLATION_RATE_LIMIT_PER_IP,
+      windowMs: DEFAULT_TRANSLATION_RATE_WINDOW_MS,
+      scope: "translate_read",
+      conversationId,
+      now,
+    });
+    if (metaLimited) return metaLimited;
+
     const res = await stub.translateMeta(requestedLang, now);
     if (!res.ok) return jsonError(res.error, res.status);
     if (res.fallback) {
@@ -1482,6 +1535,17 @@ async function handleConversationApi(
       return json(negCached, 200, { "Cache-Control": "public, max-age=30, s-maxage=30" });
     }
 
+    // L02-F4: throttle anonymous translation reads per IP before the DO call.
+    const translateLimited = isolateRateLimitResponse(request, {
+      keyPrefix: "translate",
+      limit: DEFAULT_TRANSLATION_RATE_LIMIT_PER_IP,
+      windowMs: DEFAULT_TRANSLATION_RATE_WINDOW_MS,
+      scope: "translate_read",
+      conversationId,
+      now,
+    });
+    if (translateLimited) return translateLimited;
+
     const res = await stub.translateStatement(sid, requestedLang, now);
     if (!res.ok) return jsonError(res.error, res.status);
     if (res.fallback) {
@@ -1499,6 +1563,18 @@ async function handleConversationApi(
     // M-20: Prefer X-Participant-Id header over ?pid= query param.
     const pidParam = request.headers.get("X-Participant-Id") ?? url.searchParams.get("pid");
     const requestedPid = pidParam ? requirePid(pidParam) : null;
+    // X02-F7: pid-bearing results bypass the edge cache, so throttle them per IP before any DO call.
+    if (pidParam) {
+      const resultsLimited = isolateRateLimitResponse(request, {
+        keyPrefix: "results",
+        limit: DEFAULT_PERSONAL_RESULTS_RATE_LIMIT_PER_IP,
+        windowMs: DEFAULT_PERSONAL_RESULTS_RATE_WINDOW_MS,
+        scope: "personal_results",
+        conversationId,
+        now,
+      });
+      if (resultsLimited) return resultsLimited;
+    }
     // X03-F2: only a valid admission token for this pid may personalize the response;
     // otherwise fall through to the anonymous aggregate (you: null).
     let pid: string | null = null;
@@ -1557,6 +1633,16 @@ async function handleConversationApi(
   if (subPath === "/synthesis/translate") {
     if (request.method !== "GET") return methodNotAllowed(["GET"]);
     if (!requestedLang) return jsonError("valid lang query param required", 400);
+    // L02-F4: throttle anonymous translation reads per IP before the DO call.
+    const synthesisLimited = isolateRateLimitResponse(request, {
+      keyPrefix: "translate",
+      limit: DEFAULT_TRANSLATION_RATE_LIMIT_PER_IP,
+      windowMs: DEFAULT_TRANSLATION_RATE_WINDOW_MS,
+      scope: "translate_read",
+      conversationId,
+      now,
+    });
+    if (synthesisLimited) return synthesisLimited;
     const res = await stub.translateSynthesis(requestedLang, now);
     if (!res.ok) return jsonError(res.error, res.status);
     if (typeof res.result.generatedAt === "number") {
@@ -1591,6 +1677,19 @@ async function handleConversationApi(
         ? "public, max-age=300, s-maxage=300"
         : "public, max-age=0, s-maxage=30";
     return json(res.result, 200, { "Cache-Control": cacheControl });
+  }
+
+  // X02-F6: every export start is throttled per IP before any export DO call.
+  if (subPath.startsWith("/export/") && request.method === "GET") {
+    const exportLimited = isolateRateLimitResponse(request, {
+      keyPrefix: "export",
+      limit: DEFAULT_EXPORT_RATE_LIMIT_PER_IP,
+      windowMs: DEFAULT_EXPORT_RATE_WINDOW_MS,
+      scope: "export_csv",
+      conversationId,
+      now,
+    });
+    if (exportLimited) return exportLimited;
   }
 
   // pol.is 相容的 comments.csv（Sensemaker 等工具可直接讀取）
@@ -2028,6 +2127,24 @@ async function handleAdmit(
   const turnstileRequired = turnstileSecret.length > 0;
   const clientIp = request.headers.get("CF-Connecting-IP")?.trim() || null;
 
+  // L03-F2: conversation existence/open checks run before any Turnstile siteverify.
+  let ipHash: string | null = null;
+  let hotMeta: CachedHotMetaEntry["meta"] = null;
+  const supportsHotMeta = typeof stub.getHotMetadata === "function";
+  if (supportsHotMeta) {
+    hotMeta = await getHotMetadataCached(stub, conversationId, now);
+    if (!hotMeta) return jsonError("conversation not found", 404);
+    if (typeof hotMeta.status === "string" && hotMeta.status !== "open") {
+      return jsonError("conversation closed", 400);
+    }
+    if (clientIp) {
+      ipHash = (await sha256Hex(`${hotMeta.dailySalt}:${clientIp}`)).slice(0, 32);
+    }
+  } else if (clientIp) {
+    const salt = eEnv.ADMISSION_SECRET?.trim() || `admit:${conversationId}`;
+    ipHash = await hashClientIpForDay(clientIp, salt, now);
+  }
+
   if (turnstileRequired) {
     if (!turnstileToken || turnstileToken.length > 4096) {
       logEvent("warn", "security.admission_denied", {
@@ -2045,7 +2162,22 @@ async function handleAdmit(
         { "Cache-Control": "no-store, no-cache, must-revalidate" },
       );
     }
-    const verified = await verifyTurnstileToken(turnstileSecret, turnstileToken, clientIp);
+    // L03-F2: throttle siteverify attempts per IP before the outbound fetch.
+    const turnstileLimited = isolateRateLimitResponse(request, {
+      keyPrefix: "turnstile",
+      limit: DEFAULT_TURNSTILE_RATE_LIMIT_PER_IP,
+      windowMs: DEFAULT_TURNSTILE_RATE_WINDOW_MS,
+      scope: "turnstile_verify",
+      conversationId,
+      now,
+    });
+    if (turnstileLimited) return turnstileLimited;
+    const verified = await verifyTurnstileToken(
+      turnstileSecret,
+      turnstileToken,
+      clientIp,
+      eEnv.CANONICAL_HOST?.trim().toLowerCase() || "",
+    );
     if (!verified) {
       logEvent("warn", "security.admission_denied", {
         conversationId,
@@ -2057,20 +2189,6 @@ async function handleAdmit(
         { "Cache-Control": "no-store, no-cache, must-revalidate" },
       );
     }
-  }
-
-  let ipHash: string | null = null;
-  let hotMeta: CachedHotMetaEntry["meta"] = null;
-  const supportsHotMeta = typeof stub.getHotMetadata === "function";
-  if (supportsHotMeta) {
-    hotMeta = await getHotMetadataCached(stub, conversationId, now);
-    if (!hotMeta) return jsonError("conversation not found", 404);
-    if (clientIp) {
-      ipHash = (await sha256Hex(`${hotMeta.dailySalt}:${clientIp}`)).slice(0, 32);
-    }
-  } else if (clientIp) {
-    const salt = eEnv.ADMISSION_SECRET?.trim() || `admit:${conversationId}`;
-    ipHash = await hashClientIpForDay(clientIp, salt, now);
   }
 
   const maxNewPidsRaw = eEnv.MAX_NEW_PIDS_PER_IP_WINDOW;
@@ -2890,6 +3008,7 @@ async function verifyTurnstileToken(
   secret: string,
   responseToken: string,
   remoteIp: string | null,
+  expectedHostname?: string,
 ): Promise<boolean> {
   try {
     const form = new URLSearchParams();
@@ -2900,10 +3019,18 @@ async function verifyTurnstileToken(
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: form.toString(),
+      signal: AbortSignal.timeout(5_000),
     });
     if (!resp.ok) return false;
     const data: unknown = await resp.json();
-    return isRecord(data) && data.success === true;
+    if (!isRecord(data) || data.success !== true) return false;
+    // X01-F3: when a canonical host is configured and siteverify reports the hostname
+    // the token was solved on, it must match; a missing hostname keeps prior behavior.
+    const expected = expectedHostname?.trim().toLowerCase().split(":")[0];
+    if (expected && typeof data.hostname === "string" && data.hostname.toLowerCase() !== expected) {
+      return false;
+    }
+    return true;
   } catch {
     return false;
   }
