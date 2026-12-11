@@ -296,6 +296,50 @@ describe("M-01 / H1: Admission tokens, IP new-PID throttling, and VoteShard burs
     expect(afterWindow.ok).toBe(true);
   });
 
+  it("L04-F2: a participant-only pid (no admit_pid row) consumes a new-PID slot but is exempt from the participant cap", async () => {
+    const h = createDoHarness();
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { conv, sql } = await h.initPoll("l04poll0001", {}, ["S1"], now);
+
+    // A bare participants row (created by submitStatement) is not proof of prior admission.
+    const participantPid = crypto.randomUUID();
+    expect((await conv.submitStatement(participantPid, "Seed a participant row", now, "ip-seed")).ok).toBe(true);
+    expect(sql.exec(`SELECT 1 FROM participants WHERE pid = ?`, participantPid).toArray()).toHaveLength(1);
+    expect(
+      sql.exec(`SELECT total FROM rate_limits WHERE bucket_key = ?`, `admit_pid:${participantPid}`).toArray(),
+    ).toHaveLength(0);
+
+    // Fill the 12-per-window budget for ip-fill with genuinely new pids.
+    for (let i = 0; i < 12; i++) {
+      expect((await conv.issueAdmissionToken(crypto.randomUUID(), "ip-fill", now)).ok).toBe(true);
+    }
+    // The participant-only pid is throttled like a new pid from the same IP.
+    expect(await conv.issueAdmissionToken(participantPid, "ip-fill", now + 1000)).toMatchObject({
+      ok: false,
+      status: 429,
+      code: "admission_rate_limited",
+    });
+
+    // From a fresh IP it is admitted and gains its admit_pid row.
+    expect((await conv.issueAdmissionToken(participantPid, "ip-fresh", now + 2000)).ok).toBe(true);
+    expect(
+      sql.exec(`SELECT total FROM rate_limits WHERE bucket_key = ?`, `admit_pid:${participantPid}`).toArray(),
+    ).toHaveLength(1);
+
+    // Participant-cap exemption: an already-counted pid is not rejected at the cap.
+    const cappedPid = crypto.randomUUID();
+    expect((await conv.submitStatement(cappedPid, "Second participant row", now + 3000, "ip-seed-2")).ok).toBe(true);
+    sql.exec(
+      `INSERT INTO meta (key, value) VALUES ('participantCount', '50000') ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    );
+    expect(await conv.issueAdmissionToken(crypto.randomUUID(), "ip-fresh-2", now + 4000)).toMatchObject({
+      ok: false,
+      status: 400,
+      code: "participant_limit",
+    });
+    expect((await conv.issueAdmissionToken(cappedPid, "ip-fresh-2", now + 5000)).ok).toBe(true);
+  });
+
   it("enforces per-PID 60 votes/min burst cap and shard vote cap in VoteShard.castVote", async () => {
     const h = createDoHarness();
     const now = Date.UTC(2026, 11, 9, 10, 0, 0);
@@ -995,6 +1039,44 @@ describe("M-23, M-24, M-27, M-28, M-30, M-35, M-38, M-52, M-60", () => {
     const entry = adminList.conversations.find((c) => c.id === id);
     expect(entry?.delisted).toBe(true);
     expect(entry?.delistedReason).toBe("Code of Conduct violation");
+  });
+
+  it("L06-F1: conversation admin cannot re-open or mutate a taken-down poll; only a trusted open lifts the takedown", async () => {
+    const h = createDoHarness();
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { conv, token } = await h.initPoll("l06poll0001", { openData: true }, ["S1"], now);
+
+    expect((await conv.takedownConversation("Code of Conduct violation", now + 1000)).ok).toBe(true);
+
+    // Read-only admin access stays available while taken down.
+    expect("error" in (await conv.adminOverview(token))).toBe(false);
+
+    // The conversation admin token cannot re-open the poll or mutate it.
+    const reopen = await conv.updateSettings(
+      token,
+      { status: "open", allowSubmissions: true, openData: true },
+      false,
+      now + 2000,
+    );
+    expect(reopen).toMatchObject({ ok: false, error: "conversation taken down", status: 403 });
+    expect((await conv.publicInfo())?.status).toBe("closed");
+    expect(await conv.addSeedStatement(token, "Sneaky seed", now + 3000)).toMatchObject({
+      ok: false,
+      error: "conversation taken down",
+      status: 403,
+    });
+
+    // A trusted call that does not set status to "open" does not lift the takedown.
+    expect((await conv.updateSettings(token, { title: "Still taken down" }, true, now + 4000)).ok).toBe(true);
+    expect(
+      await conv.updateSettings(token, { status: "open" }, false, now + 5000),
+    ).toMatchObject({ ok: false, error: "conversation taken down", status: 403 });
+
+    // Only a trusted "open" lifts the takedown and clears it for the poll admin.
+    const lifted = await conv.updateSettings(token, { status: "open" }, true, now + 6000);
+    expect(lifted.ok).toBe(true);
+    expect((await conv.publicInfo())?.status).toBe("open");
+    expect((await conv.updateSettings(token, { title: "Reopened by admin" }, false, now + 7000)).ok).toBe(true);
   });
 
   it("M-52: verifyAdmin uses crypto.subtle.timingSafeEqual when available", async () => {

@@ -1261,14 +1261,16 @@ export class Conversation extends DurableObject<Env> {
         const existingAdmit = this.sql()
           .exec(`SELECT total FROM rate_limits WHERE bucket_key = ?`, admitPidKey)
           .toArray();
-        const existingParticipant =
-          existingAdmit.length > 0
-            ? existingAdmit
-            : this.sql().exec(`SELECT 1 FROM participants WHERE pid = ?`, pid).toArray();
-        const alreadyAdmitted = existingParticipant.length > 0;
+        // L04-F2: only an admit_pid row proves prior admission; a bare
+        // participants row (e.g. from submitStatement) must still consume a
+        // new-PID slot, but is already counted at the participant cap.
+        const alreadyAdmitted = existingAdmit.length > 0;
+        const hasParticipantRow =
+          alreadyAdmitted ||
+          this.sql().exec(`SELECT 1 FROM participants WHERE pid = ?`, pid).toArray().length > 0;
 
         if (!alreadyAdmitted) {
-          if (this.totalParticipantCount() >= MAX_CONVERSATION_PARTICIPANTS) {
+          if (!hasParticipantRow && this.totalParticipantCount() >= MAX_CONVERSATION_PARTICIPANTS) {
             return {
               ok: false,
               error: "participant limit reached",
@@ -3047,6 +3049,11 @@ export class Conversation extends DurableObject<Env> {
     return timingSafeBytesEqual(new Uint8Array(digest), expectedBytes);
   }
 
+  // L06-F1: a global-admin takedown freezes the poll against its own admin token.
+  private takedownBlocks(trusted: boolean): boolean {
+    return !trusted && !!this.getMeta("takenDownAt");
+  }
+
   /** 只讀 statements（計數欄反正規化，不掃 votes） */
   private listStatements(includeAll: boolean): StatementView[] {
     if (!this.isInitialized()) return [];
@@ -3778,6 +3785,7 @@ export class Conversation extends DurableObject<Env> {
   > {
     if (!this.isInitialized()) return { ok: false, error: "not found", status: 404 };
     if (!trusted && !(await this.verifyAdmin(token))) return { ok: false, error: "unauthorized", status: 401 };
+    if (this.takedownBlocks(trusted)) return { ok: false, error: "conversation taken down", status: 403 };
     const settings = this.settings();
     if (!settings) return { ok: false, error: "not found", status: 404 };
 
@@ -3918,6 +3926,7 @@ export class Conversation extends DurableObject<Env> {
   > {
     if (!this.isInitialized()) return { ok: false, error: "not found", status: 404 };
     if (!trusted && !(await this.verifyAdmin(token))) return { ok: false, error: "unauthorized", status: 401 };
+    if (this.takedownBlocks(trusted)) return { ok: false, error: "conversation taken down", status: 403 };
     const settings = this.settings();
     if (!settings) return { ok: false, error: "not found", status: 404 };
     if (!input || typeof input !== "object" || Array.isArray(input)) {
@@ -4245,10 +4254,11 @@ export class Conversation extends DurableObject<Env> {
         translatedPairs?: Array<{ sid: number; lang: string }>;
         synthesisRev?: number | null;
       }
-    | { ok: false; error: string }
+    | { ok: false; error: string; status?: number }
   > {
     if (!this.isInitialized()) return { ok: false, error: "not found" };
     if (!trusted && !(await this.verifyAdmin(token))) return { ok: false, error: "unauthorized" };
+    if (this.takedownBlocks(trusted)) return { ok: false, error: "conversation taken down", status: 403 };
     const settings = this.settings();
     if (!settings) return { ok: false, error: "not found" };
     const rows = this.sql().exec(`SELECT status, original_lang FROM statements WHERE sid = ?`, sid).toArray();
@@ -4331,10 +4341,11 @@ export class Conversation extends DurableObject<Env> {
         translatedPairs?: Array<{ sid: number; lang: string }>;
         synthesisRev?: number | null;
       }
-    | { ok: false; error: string }
+    | { ok: false; error: string; status?: number }
   > {
     if (!this.isInitialized()) return { ok: false, error: "not found" };
     if (!trusted && !(await this.verifyAdmin(token))) return { ok: false, error: "unauthorized" };
+    if (this.takedownBlocks(trusted)) return { ok: false, error: "conversation taken down", status: 403 };
     const settings = this.settings();
     if (!settings) return { ok: false, error: "not found" };
     if (!Array.isArray(actions)) return { ok: false, error: "actions array required" };
@@ -4450,9 +4461,10 @@ export class Conversation extends DurableObject<Env> {
     text: string,
     now: number,
     trusted = false,
-  ): Promise<{ ok: true; sid?: number; langs?: string[]; synthesisRev?: number | null } | { ok: false; error: string }> {
+  ): Promise<{ ok: true; sid?: number; langs?: string[]; synthesisRev?: number | null } | { ok: false; error: string; status?: number }> {
     if (!this.isInitialized()) return { ok: false, error: "not found" };
     if (!trusted && !(await this.verifyAdmin(token))) return { ok: false, error: "unauthorized" };
+    if (this.takedownBlocks(trusted)) return { ok: false, error: "conversation taken down", status: 403 };
     const settings = this.settings();
     if (!settings) return { ok: false, error: "not found" };
     const trimmed = sanitizeStatementInput(text);
@@ -4502,6 +4514,7 @@ export class Conversation extends DurableObject<Env> {
   > {
     if (!this.isInitialized()) return { ok: false, error: "not found", status: 404 };
     if (!trusted && !(await this.verifyAdmin(token))) return { ok: false, error: "unauthorized", status: 401 };
+    if (this.takedownBlocks(trusted)) return { ok: false, error: "conversation taken down", status: 403 };
     if (!this.settings()) return { ok: false, error: "not found", status: 404 };
 
     // M-12: Enforce per-poll 60-second cooldown on forced synthesis refresh.
@@ -4531,10 +4544,11 @@ export class Conversation extends DurableObject<Env> {
     now = Date.now(),
   ): Promise<
     | { ok: true; settings: ConversationSettings; synthesisRev?: number | null }
-    | { ok: false; error: string }
+    | { ok: false; error: string; status?: number }
   > {
     if (!this.isInitialized()) return { ok: false, error: "not found" };
     if (!trusted && !(await this.verifyAdmin(token))) return { ok: false, error: "unauthorized" };
+    if (this.takedownBlocks(trusted)) return { ok: false, error: "conversation taken down", status: 403 };
     const current = this.settings();
     if (!current) return { ok: false, error: "not found" };
     const next: ConversationSettings = {
@@ -4562,6 +4576,10 @@ export class Conversation extends DurableObject<Env> {
     let exportGenToPush: { gen: number; openData: boolean } | null = null;
 
     this.setMeta("settings", JSON.stringify(next));
+    // L06-F1: only a trusted "open" lifts a takedown.
+    if (trusted && patch.status === "open") {
+      this.setMeta("takenDownAt", "");
+    }
     // M-58: Increment settingsRevision on every settings update so mid-flight submissions detect policy drift.
     this.bumpSettingsRevision();
 
@@ -4678,9 +4696,10 @@ export class Conversation extends DurableObject<Env> {
     newTokenHash: string,
     now: number,
     trusted = false,
-  ): Promise<{ ok: true } | { ok: false; error: string }> {
+  ): Promise<{ ok: true } | { ok: false; error: string; status?: number }> {
     if (!this.isInitialized()) return { ok: false, error: "not found" };
     if (!trusted && !(await this.verifyAdmin(currentToken))) return { ok: false, error: "unauthorized" };
+    if (this.takedownBlocks(trusted)) return { ok: false, error: "conversation taken down", status: 403 };
     if (!this.settings()) return { ok: false, error: "not found" };
     if (typeof newTokenHash !== "string" || !/^[0-9a-f]{64}$/.test(newTokenHash)) {
       return { ok: false, error: "invalid new token hash" };
