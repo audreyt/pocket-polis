@@ -2227,7 +2227,8 @@ export async function translateSynthesisPayload(
       backupModel,
     );
 
-    for (const tier of workersTiers) {
+    for (let tierIdx = 0; tierIdx < workersTiers.length; tierIdx++) {
+      const tier = workersTiers[tierIdx]!;
       if (canContinue && !canContinue()) return null;
       const granted = await reserveTranslationAttempt(
         env,
@@ -2238,12 +2239,17 @@ export async function translateSynthesisPayload(
         input.conversationId,
       );
       if (!granted) return null;
+      const chunkTimeoutMs = !chunkLabel
+        ? SYNTHESIS_TRANSLATION_TIMEOUT_MS
+        : gatewayModels.length === 0 && tierIdx === 0
+          ? SYNTHESIS_GATEWAY_TRANSLATION_TIMEOUT_MS
+          : SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS;
       try {
         const raw = await withTimeout(
           workersGatewayOpts
             ? aiBinding.run(tier.model, tier.payload, workersGatewayOpts)
             : aiBinding.run(tier.model, tier.payload),
-          chunkLabel ? SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS : SYNTHESIS_TRANSLATION_TIMEOUT_MS,
+          chunkTimeoutMs,
           `synthesis-translation:${tier.model}`,
         );
         const rawText = extractGatewayResponseText(raw);

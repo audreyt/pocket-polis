@@ -3865,7 +3865,10 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       SYNTHESIS_TRANSLATION_TIMEOUT_MS,
     );
 
-    const h = createHarness({ PER_POLL_DAILY_NEURON_CEILING: "500000" });
+    const h = createHarness({
+      DAILY_NEURON_CEILING: "500000",
+      PER_POLL_DAILY_NEURON_CEILING: "500000",
+    });
     const padding =
       "Deliberation on public AI governance, institutional transparency, and democratic oversight across borders. ".repeat(
         5,
@@ -4058,7 +4061,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       });
 
       const taPromise = translateSynthesisPayload(
-        { AI: { run: aiStalledEmber }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR, AI_GATEWAY_ID: "default" },
+        { ...h.env, AI: { run: aiStalledEmber } },
         { synthesis: largeSynth, targetLang: "ta", conversationId: "mmjan4nhog" },
       );
       await vi.advanceTimersByTimeAsync(SYNTHESIS_GATEWAY_TRANSLATION_TIMEOUT_MS);
@@ -4073,9 +4076,47 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       expect(gatewayWarn).toBeDefined();
       expect(gatewayWarn).toContain("55000ms");
 
-      // Scenario 2: chunked Inkling stalls on tensions -> times out at 35s and completes via Gemma 4
+      // Scenario 2: after Ember fails fast on ta, stalled Inkling chunk times out at 35s and completes via Gemma 4
       warnSpy.mockClear();
-      const aiStalledInklingChunk = vi.fn(async (model: string, payload: any) => {
+      const aiTaStalledInklingChunk = vi.fn(async (model: string, payload: any) => {
+        if (model === DEFAULT_TRANSLATION_MODEL) {
+          throw new Error("ember transient failure");
+        }
+        const userObj = JSON.parse(payload.messages[1].content);
+        if (userObj.overview) return { response: taCore };
+        if (userObj.groupPortraits) return { response: taPortraits };
+        if (userObj.tensions) {
+          if (model === INKLING_TRANSLATION_MODEL) {
+            return new Promise(() => {});
+          }
+          expect(model).toBe(FALLBACK_TRANSLATION_MODEL);
+          return { response: taTensions };
+        }
+        throw new Error(`Unexpected chunk keys: ${Object.keys(userObj).join(",")}`);
+      });
+
+      const taChunkPromise = translateSynthesisPayload(
+        { ...h.env, AI: { run: aiTaStalledInklingChunk } },
+        { synthesis: largeSynth, targetLang: "ta", conversationId: "mmjan4nhog" },
+      );
+      await vi.advanceTimersByTimeAsync(SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS);
+      const taChunkRes = await taChunkPromise;
+      expect(taChunkRes?.source).toBe("ai-gemma");
+      expect(taChunkRes?.synthesis.translated).toBe(true);
+      expect(taChunkRes?.synthesis.tensions[0]?.bridgingQuestion).toBe(taTensions.tensions[0]!.bridgingQuestion);
+
+      const taWorkersWarn = warnSpy.mock.calls
+        .map((args) => String(args[0]))
+        .find((msg) => msg.includes("synthesis_translation.workers_ai_error"));
+      expect(taWorkersWarn).toBeDefined();
+      expect(taWorkersWarn).toContain("tensions");
+      expect(taWorkersWarn).toContain("35000ms");
+
+      // Scenario 3: am skips Ember (gatewayModels.length === 0) so primary Inkling chunk keeps 55s timeout (does not abort at 35s)
+      warnSpy.mockClear();
+      let gemmaCalledForAm = false;
+      const aiAmStalledInklingChunk = vi.fn(async (model: string, payload: any) => {
+        expect(model).not.toBe(DEFAULT_TRANSLATION_MODEL);
         const userObj = JSON.parse(payload.messages[1].content);
         if (userObj.overview) return { response: amCore };
         if (userObj.groupPortraits) return { response: amPortraits };
@@ -4083,6 +4124,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
           if (model === INKLING_TRANSLATION_MODEL) {
             return new Promise(() => {});
           }
+          gemmaCalledForAm = true;
           expect(model).toBe(FALLBACK_TRANSLATION_MODEL);
           return { response: amTensions };
         }
@@ -4090,21 +4132,27 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       });
 
       const amPromise = translateSynthesisPayload(
-        { AI: { run: aiStalledInklingChunk }, NEURON_COORDINATOR: h.env.NEURON_COORDINATOR, AI_GATEWAY_ID: "default" },
+        { ...h.env, AI: { run: aiAmStalledInklingChunk } },
         { synthesis: largeSynth, targetLang: "am", conversationId: "mmjan4nhog" },
       );
       await vi.advanceTimersByTimeAsync(SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS);
+      expect(gemmaCalledForAm).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(
+        SYNTHESIS_GATEWAY_TRANSLATION_TIMEOUT_MS - SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS,
+      );
       const amRes = await amPromise;
+      expect(gemmaCalledForAm).toBe(true);
       expect(amRes?.source).toBe("ai-gemma");
       expect(amRes?.synthesis.translated).toBe(true);
       expect(amRes?.synthesis.tensions[0]?.bridgingQuestion).toBe(amTensions.tensions[0]!.bridgingQuestion);
 
-      const workersWarn = warnSpy.mock.calls
+      const amWorkersWarn = warnSpy.mock.calls
         .map((args) => String(args[0]))
         .find((msg) => msg.includes("synthesis_translation.workers_ai_error"));
-      expect(workersWarn).toBeDefined();
-      expect(workersWarn).toContain("tensions");
-      expect(workersWarn).toContain("35000ms");
+      expect(amWorkersWarn).toBeDefined();
+      expect(amWorkersWarn).toContain("tensions");
+      expect(amWorkersWarn).toContain("55000ms");
     } finally {
       warnSpy.mockRestore();
       vi.useRealTimers();
