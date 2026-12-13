@@ -47,6 +47,7 @@ export const BATCH_TRANSLATION_TIMEOUT_MS = 90_000;
 export const SYNTHESIS_TRANSLATION_TIMEOUT_MS = 90_000;
 export const SYNTHESIS_GATEWAY_TRANSLATION_TIMEOUT_MS = 55_000;
 export const SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS = 35_000;
+const SYNTHESIS_WORKERS_RETRY_MIN_BUDGET_MS = 25_000;
 const MAX_STATEMENT_LENGTH = 280;
 
 export type AiModerationMode = "off" | "assist" | "auto";
@@ -2227,9 +2228,23 @@ export async function translateSynthesisPayload(
       backupModel,
     );
 
-    for (let tierIdx = 0; tierIdx < workersTiers.length; tierIdx++) {
-      const tier = workersTiers[tierIdx]!;
-      if (canContinue && !canContinue()) return null;
+    type TierAttemptResult =
+      | {
+          status: "ok";
+          value: {
+            parsed: Record<string, unknown>;
+            synthesis: SensemakingSynthesis;
+            source: TranslationProviderSource;
+          };
+        }
+      | { status: "abort" }
+      | { status: "failed"; timedOut: boolean };
+
+    const runTierAttempt = async (
+      tier: (typeof workersTiers)[number],
+      chunkTimeoutMs: number,
+    ): Promise<TierAttemptResult> => {
+      if (canContinue && !canContinue()) return { status: "abort" };
       const granted = await reserveTranslationAttempt(
         env,
         tier.model,
@@ -2238,12 +2253,7 @@ export async function translateSynthesisPayload(
         tier.maxOutputTokens,
         input.conversationId,
       );
-      if (!granted) return null;
-      const chunkTimeoutMs = !chunkLabel
-        ? SYNTHESIS_TRANSLATION_TIMEOUT_MS
-        : gatewayModels.length === 0 && tierIdx === 0
-          ? SYNTHESIS_GATEWAY_TRANSLATION_TIMEOUT_MS
-          : SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS;
+      if (!granted) return { status: "abort" };
       try {
         const raw = await withTimeout(
           workersGatewayOpts
@@ -2265,7 +2275,10 @@ export async function translateSynthesisPayload(
             sliceFilter,
           );
           if (overlay.synthesis) {
-            return { parsed, synthesis: overlay.synthesis, source: tier.source };
+            return {
+              status: "ok",
+              value: { parsed, synthesis: overlay.synthesis, source: tier.source },
+            };
           }
           overlayReject = {
             rejectField: overlay.rejectField,
@@ -2281,6 +2294,7 @@ export async function translateSynthesisPayload(
           ...(overlayReject ?? {}),
           outputChars: rawText.length,
         });
+        return { status: "failed", timedOut: false };
       } catch (err) {
         logEvent("warn", "synthesis_translation.workers_ai_error", {
           model: tier.model,
@@ -2289,6 +2303,45 @@ export async function translateSynthesisPayload(
           ...(chunkLabel ? { chunk: chunkLabel } : {}),
           error: err,
         });
+        const timedOut = err instanceof Error && err.message.includes("timed out after");
+        return { status: "failed", timedOut };
+      }
+    };
+
+    const chunkStartedAt = Date.now();
+    let primaryTimedOut = false;
+
+    for (let tierIdx = 0; tierIdx < workersTiers.length; tierIdx++) {
+      const tier = workersTiers[tierIdx]!;
+      let chunkTimeoutMs = SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS;
+      if (!chunkLabel) {
+        chunkTimeoutMs = SYNTHESIS_TRANSLATION_TIMEOUT_MS;
+      } else if (gatewayModels.length === 0) {
+        if (tierIdx === 0) {
+          chunkTimeoutMs = SYNTHESIS_GATEWAY_TRANSLATION_TIMEOUT_MS;
+        } else {
+          const remainingMs = Math.max(0, SYNTHESIS_TRANSLATION_TIMEOUT_MS - (Date.now() - chunkStartedAt));
+          chunkTimeoutMs = Math.max(
+            SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS,
+            Math.min(SYNTHESIS_GATEWAY_TRANSLATION_TIMEOUT_MS, remainingMs),
+          );
+        }
+      }
+
+      const attempt = await runTierAttempt(tier, chunkTimeoutMs);
+      if (attempt.status === "ok") return attempt.value;
+      if (attempt.status === "abort") return null;
+      if (tierIdx === 0 && attempt.timedOut) {
+        primaryTimedOut = true;
+      }
+    }
+
+    if (gatewayModels.length === 0 && chunkLabel && !primaryTimedOut && workersTiers.length > 0) {
+      const retryRemainingMs = SYNTHESIS_TRANSLATION_TIMEOUT_MS - (Date.now() - chunkStartedAt);
+      if (retryRemainingMs >= SYNTHESIS_WORKERS_RETRY_MIN_BUDGET_MS) {
+        const retryTimeoutMs = Math.min(SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS, retryRemainingMs);
+        const retryAttempt = await runTierAttempt(workersTiers[0]!, retryTimeoutMs);
+        if (retryAttempt.status === "ok") return retryAttempt.value;
       }
     }
 

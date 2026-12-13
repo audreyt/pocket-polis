@@ -4153,6 +4153,144 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       expect(amWorkersWarn).toBeDefined();
       expect(amWorkersWarn).toContain("tensions");
       expect(amWorkersWarn).toContain("55000ms");
+
+      // Scenario 4: am Inkling chunk fails fast (10s) -> Gemma gets up to 55s from remaining 90s budget and succeeds at 40s
+      warnSpy.mockClear();
+      const hBudget = createHarness({
+        DAILY_NEURON_CEILING: "500000",
+        PER_POLL_DAILY_NEURON_CEILING: "500000",
+      });
+      let gemmaResolved = false;
+      const aiAmFastFailThenSlowGemma = vi.fn(async (model: string, payload: any) => {
+        const userObj = JSON.parse(payload.messages[1].content);
+        if (userObj.overview) return { response: amCore };
+        if (userObj.groupPortraits) return { response: amPortraits };
+        if (userObj.tensions) {
+          if (model === INKLING_TRANSLATION_MODEL) {
+            return await new Promise((resolve) =>
+              setTimeout(() => resolve({ response: "not valid json" }), 10_000),
+            );
+          }
+          expect(model).toBe(FALLBACK_TRANSLATION_MODEL);
+          return await new Promise((resolve) =>
+            setTimeout(() => {
+              gemmaResolved = true;
+              resolve({ response: amTensions });
+            }, 40_000),
+          );
+        }
+        throw new Error(`Unexpected chunk keys: ${Object.keys(userObj).join(",")}`);
+      });
+
+      const amFastFailPromise = translateSynthesisPayload(
+        { ...hBudget.env, AI: { run: aiAmFastFailThenSlowGemma } },
+        { synthesis: largeSynth, targetLang: "am", conversationId: "mmjan4nhog" },
+      );
+      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(35_000);
+      expect(gemmaResolved).toBe(false);
+      await vi.advanceTimersByTimeAsync(5_000);
+      const amFastFailRes = await amFastFailPromise;
+      expect(gemmaResolved).toBe(true);
+      expect(amFastFailRes?.source).toBe("ai-gemma");
+      expect(amFastFailRes?.synthesis.translated).toBe(true);
+      expect(amFastFailRes?.synthesis.tensions[0]?.bridgingQuestion).toBe(
+        amTensions.tensions[0]!.bridgingQuestion,
+      );
+      const gemmaTimeoutWarn = warnSpy.mock.calls
+        .map((args) => String(args[0]))
+        .find(
+          (msg) =>
+            msg.includes("synthesis_translation.workers_ai_error") &&
+            msg.includes(FALLBACK_TRANSLATION_MODEL),
+        );
+      expect(gemmaTimeoutWarn).toBeUndefined();
+
+      // Scenario 5: am single chunk fails fast on both Inkling (12s, leak) and Gemma (15s, leak) -> single Inkling retry succeeds
+      warnSpy.mockClear();
+      const leakedTensions = {
+        tensions: [
+          {
+            ...amTensions.tensions[0]!,
+            bridgingQuestion: "Unconverted safeguards text in English",
+          },
+        ],
+      };
+      let coreCalls = 0;
+      let portraitCalls = 0;
+      const tensionsCalls: string[] = [];
+      const aiAmSingleRetry = vi.fn(async (model: string, payload: any) => {
+        const userObj = JSON.parse(payload.messages[1].content);
+        if (userObj.overview) {
+          coreCalls++;
+          return { response: amCore };
+        }
+        if (userObj.groupPortraits) {
+          portraitCalls++;
+          return { response: amPortraits };
+        }
+        if (userObj.tensions) {
+          tensionsCalls.push(model);
+          if (tensionsCalls.length === 1) {
+            return await new Promise((resolve) =>
+              setTimeout(() => resolve({ response: leakedTensions }), 12_000),
+            );
+          }
+          if (tensionsCalls.length === 2) {
+            return await new Promise((resolve) =>
+              setTimeout(() => resolve({ response: leakedTensions }), 15_000),
+            );
+          }
+          return { response: amTensions };
+        }
+        throw new Error(`Unexpected chunk keys: ${Object.keys(userObj).join(",")}`);
+      });
+
+      const amRetryPromise = translateSynthesisPayload(
+        { ...hBudget.env, AI: { run: aiAmSingleRetry } },
+        { synthesis: largeSynth, targetLang: "am", conversationId: "mmjan4nhog" },
+      );
+      await vi.advanceTimersByTimeAsync(12_000);
+      await vi.advanceTimersByTimeAsync(15_000);
+      const amRetryRes = await amRetryPromise;
+      expect(amRetryRes?.source).toBe("ai-inkling");
+      expect(amRetryRes?.synthesis.translated).toBe(true);
+      expect(coreCalls).toBe(1);
+      expect(portraitCalls).toBe(1);
+      expect(tensionsCalls).toEqual([
+        INKLING_TRANSLATION_MODEL,
+        FALLBACK_TRANSLATION_MODEL,
+        INKLING_TRANSLATION_MODEL,
+      ]);
+
+      // Scenario 6: am primary Inkling stalls to 55s timeout (primaryTimedOut=true) and Gemma throws -> no Inkling retry
+      warnSpy.mockClear();
+      const tensionsTimeoutSeq: string[] = [];
+      const aiAmNoRetryAfterTimeout = vi.fn(async (model: string, payload: any) => {
+        const userObj = JSON.parse(payload.messages[1].content);
+        if (userObj.overview) return { response: amCore };
+        if (userObj.groupPortraits) return { response: amPortraits };
+        if (userObj.tensions) {
+          tensionsTimeoutSeq.push(model);
+          if (model === INKLING_TRANSLATION_MODEL) {
+            return new Promise(() => {});
+          }
+          throw new Error("gemma transient failure");
+        }
+        throw new Error(`Unexpected chunk keys: ${Object.keys(userObj).join(",")}`);
+      });
+
+      const amNoRetryPromise = translateSynthesisPayload(
+        { ...hBudget.env, AI: { run: aiAmNoRetryAfterTimeout } },
+        { synthesis: largeSynth, targetLang: "am", conversationId: "mmjan4nhog" },
+      );
+      await vi.advanceTimersByTimeAsync(SYNTHESIS_GATEWAY_TRANSLATION_TIMEOUT_MS);
+      const amNoRetryRes = await amNoRetryPromise;
+      expect(amNoRetryRes).toBeNull();
+      expect(tensionsTimeoutSeq).toEqual([
+        INKLING_TRANSLATION_MODEL,
+        FALLBACK_TRANSLATION_MODEL,
+      ]);
     } finally {
       warnSpy.mockRestore();
       vi.useRealTimers();
