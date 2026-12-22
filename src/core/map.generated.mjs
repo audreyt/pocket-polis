@@ -181,460 +181,6 @@ function io_eff(k, run) {
 // Program
 // =======
 
-function $observe(_a_0, _b_0, _t_0) {
-  const _n_0 = _t_0["seen"];
-  const _x_0 = _t_0["left"];
-  const _y_0 = _t_0["right"];
-  const _xy_0 = _t_0["product"];
-  const _x_1 = nat_chk(_a_0 * _b_0);
-  return {$: "Counts", "seen": nat_chk(_n_0 + 1), "left": nat_chk(_a_0 + _x_0), "right": nat_chk(_b_0 + _y_0), "product": nat_chk(_x_1 + _xy_0)};
-}
-
-function $strips(_row_0) {
-  if (_row_0.$ === "Nil") {
-    return {$: "Nil"};
-  } else {
-    const _v_0 = _row_0["head"];
-    const _tail_0 = _row_0["tail"];
-    return {$: "Con", "head": {$: "Strip", "first": _v_0, "partners": {$: "Con", "head": _v_0, "tail": _tail_0}}, "tail": $$strips(_tail_0)};
-  }
-}
-
-function $record(_r_0, _at_0, _a_0, _b_0) {
-  const _table_0 = _r_0["fst"];
-  const _t_0 = _r_0["snd"];
-  const _x_0 = $$observe(_a_0, _b_0, _t_0);
-  return (_table_0[_at_0 & _table_0.length - 1] = _x_0, _table_0);
-}
-
-function $pairs($0, $1, $2, $3) {
-  for (;;) {
-    {
-      const _row_0 = $0;
-      const _base_0 = $1;
-      const _a_0 = $2;
-      const _table_0 = $3;
-      if (_row_0.$ === "Nil") {
-        return _table_0;
-      } else {
-        const _t_0 = _row_0["head"];
-        const _j_0 = _t_0["col"];
-        const _b_0 = _t_0["code"];
-        const _tail_0 = _row_0["tail"];
-        const _at_0 = ((_base_0 + _j_0) >>> 0);
-        $0 = _tail_0;
-        $1 = _base_0;
-        $2 = _a_0;
-        $3 = $$record(tup_new(_table_0, _table_0[_at_0 & _table_0.length - 1]), _at_0, _a_0, _b_0);
-        continue;
-      }
-    }
-  }
-}
-
-function $together($0, $1, $2) {
-  for (;;) {
-    {
-      const _xs_0 = $0;
-      const _width_0 = $1;
-      const _table_0 = $2;
-      if (_xs_0.$ === "Nil") {
-        return _table_0;
-      } else {
-        const _t_0 = _xs_0["head"];
-        const _t_1 = _t_0["first"];
-        const _i_0 = _t_1["col"];
-        const _a_0 = _t_1["code"];
-        const _row_0 = _t_0["partners"];
-        const _rest_0 = _xs_0["tail"];
-        $0 = _rest_0;
-        $1 = _width_0;
-        $2 = $$pairs(_row_0, (Math.imul(_i_0, _width_0) >>> 0), _a_0, _table_0);
-        continue;
-      }
-    }
-  }
-}
-
-function $everyone($0, $1, $2) {
-  for (;;) {
-    {
-      const _rows_0 = $0;
-      const _width_0 = $1;
-      const _table_0 = $2;
-      if (_rows_0.$ === "Nil") {
-        return _table_0;
-      } else {
-        const _row_0 = _rows_0["head"];
-        const _rest_0 = _rows_0["tail"];
-        $0 = _rest_0;
-        $1 = _width_0;
-        $2 = $$together($$strips(_row_0), _width_0, _table_0);
-        continue;
-      }
-    }
-  }
-}
-
-function $signed(_a_0, _b_0) {
-  const _x_0 = (_a_0 < _b_0 ? 0 : _a_0 - _b_0);
-  const _x_1 = (_b_0 < _a_0 ? 0 : _b_0 - _a_0);
-  const _x_2 = Math.fround(_x_0 );
-  const _x_3 = Math.fround(_x_1 );
-  return Math.fround(_x_2 - _x_3);
-}
-
-function $corrected(_x_0, _e_0) {
-  const _v_0 = Math.fround(_x_0 + _e_0);
-  const _x_1 = Math.fround(_v_0 - _x_0);
-  return {$: "Term", "value": _v_0, "error": Math.fround(_e_0 - _x_1)};
-}
-
-function $plus(_a_0, _b_0) {
-  const _x_0 = _a_0["value"];
-  const _ex_0 = _a_0["error"];
-  const _y_0 = _b_0["value"];
-  const _ey_0 = _b_0["error"];
-  const _s_0 = Math.fround(_x_0 + _y_0);
-  const _z_0 = Math.fround(_s_0 - _x_0);
-  const _x_1 = Math.fround(_s_0 - _z_0);
-  const _x_2 = Math.fround(_x_0 - _x_1);
-  const _x_3 = Math.fround(_y_0 - _z_0);
-  const _x_4 = Math.fround(_x_2 + _x_3);
-  const _x_5 = Math.fround(_ex_0 + _ey_0);
-  return $corrected(_s_0, Math.fround(_x_4 + _x_5));
-}
-
-function $minus(_a_0, _b_0) {
-  const _y_0 = _b_0["value"];
-  const _ey_0 = _b_0["error"];
-  return $plus(_a_0, {$: "Term", "value": (-_y_0), "error": (-_ey_0)});
-}
-
-function $high(_x_0) {
-  const _s_0 = Math.fround(_x_0 * 4097);
-  const _x_1 = Math.fround(_s_0 - _x_0);
-  return Math.fround(_s_0 - _x_1);
-}
-
-function $times(_a_0, _b_0) {
-  const _x_0 = _a_0["value"];
-  const _ex_0 = _a_0["error"];
-  const _y_0 = _b_0["value"];
-  const _ey_0 = _b_0["error"];
-  const _p_0 = Math.fround(_x_0 * _y_0);
-  const _u_0 = $$high(_x_0);
-  const _v_0 = $$high(_y_0);
-  const _dx_0 = Math.fround(_x_0 - _u_0);
-  const _dy_0 = Math.fround(_y_0 - _v_0);
-  const _x_1 = Math.fround(_u_0 * _v_0);
-  const _x_2 = Math.fround(_x_1 - _p_0);
-  const _x_3 = Math.fround(_u_0 * _dy_0);
-  const _x_4 = Math.fround(_x_2 + _x_3);
-  const _x_5 = Math.fround(_dx_0 * _v_0);
-  const _x_6 = Math.fround(_x_4 + _x_5);
-  const _x_7 = Math.fround(_dx_0 * _dy_0);
-  const _error_0 = Math.fround(_x_6 + _x_7);
-  const _x_8 = Math.fround(_x_0 * _ey_0);
-  const _x_9 = Math.fround(_error_0 + _x_8);
-  const _x_10 = Math.fround(_y_0 * _ex_0);
-  return $corrected(_p_0, Math.fround(_x_9 + _x_10));
-}
-
-function $leading(_t_0) {
-  const _x_0 = _t_0["value"];
-  return _x_0;
-}
-
-function $covariance(_t_0, _a_0, _b_0) {
-  const _n_0 = _t_0["seen"];
-  const _x_0 = _t_0["left"];
-  const _y_0 = _t_0["right"];
-  const _z_0 = _t_0["product"];
-  const _xy_0 = $$signed(nat_chk(_z_0 + _n_0), nat_chk(_x_0 + _y_0));
-  const _left_0 = $$minus({$: "Term", "value": _xy_0, "error": 0}, $$times(_a_0, {$: "Term", "value": $$signed(_y_0, _n_0), "error": 0}));
-  const _right_0 = $$minus({$: "Term", "value": $$signed(_x_0, _n_0), "error": 0}, $$times(_a_0, {$: "Term", "value": Math.fround(_n_0 ), "error": 0}));
-  return $minus(_left_0, $$times(_b_0, _right_0));
-}
-
-function $prepend(_r_0, _a_0, _b_0, _xs_0) {
-  const _t_0 = _r_0["fst"];
-  const _c_0 = _r_0["snd"];
-  return {$: "Line", "table": _t_0, "values": {$: "Con", "head": $$covariance(_c_0, _a_0, _b_0), "tail": _xs_0}};
-}
-
-function $line($0, $1, $2, $3, $4, $5) {
-  for (;;) {
-    {
-      const _means_0 = $0;
-      const _i_0 = $1;
-      const _j_0 = $2;
-      const _width_0 = $3;
-      const _a_0 = $4;
-      const _state_0 = $5;
-      if (_means_0.$ === "Nil") {
-        return _state_0;
-      } else {
-        const _b_0 = _means_0["head"];
-        const _rest_0 = _means_0["tail"];
-        const _t_0 = _state_0["table"];
-        const _xs_0 = _state_0["values"];
-        const _upper_0 = (_i_0 <= _j_0);
-        const _x_0 = (Math.imul(_i_0, _width_0) >>> 0);
-        const _x_1 = (Math.imul(_j_0, _width_0) >>> 0);
-        const _at_0 = $$Bool_pick(_upper_0, ((_x_0 + _j_0) >>> 0), ((_x_1 + _i_0) >>> 0));
-        $0 = _rest_0;
-        $1 = _i_0;
-        $2 = ((_j_0 - 1) >>> 0);
-        $3 = _width_0;
-        $4 = _a_0;
-        $5 = $$prepend(tup_new(_t_0, _t_0[_at_0 & _t_0.length - 1]), $$Bool_pick(_upper_0, _a_0, _b_0), $$Bool_pick(_upper_0, _b_0, _a_0), _xs_0);
-        continue;
-      }
-    }
-  }
-}
-
-function $insert_line(_state_0, _xs_0) {
-  const _t_0 = _state_0["table"];
-  const _row_0 = _state_0["values"];
-  return {$: "Square", "table": _t_0, "rows": {$: "Con", "head": _row_0, "tail": _xs_0}};
-}
-
-function $gram($0, $1, $2, $3, $4) {
-  for (;;) {
-    {
-      const _ms_0 = $0;
-      const _all_0 = $1;
-      const _i_0 = $2;
-      const _width_0 = $3;
-      const _state_0 = $4;
-      if (_ms_0.$ === "Nil") {
-        const _rows_0 = _state_0["rows"];
-        return _rows_0;
-      } else {
-        const _a_0 = _ms_0["head"];
-        const _rest_0 = _ms_0["tail"];
-        const _t_1 = _state_0["table"];
-        const _rows_1 = _state_0["rows"];
-        $0 = _rest_0;
-        $1 = _all_0;
-        $2 = ((_i_0 - 1) >>> 0);
-        $3 = _width_0;
-        $4 = $$insert_line($$line(_all_0, _i_0, ((_width_0 - 1) >>> 0), _width_0, _a_0, {$: "Line", "table": _t_1, "values": {$: "Nil"}}), _rows_1);
-        continue;
-      }
-    }
-  }
-}
-
-function $dot($0, $1, $2) {
-  for (;;) {
-    {
-      const _xs_0 = $0;
-      const _ys_0 = $1;
-      const _s_0 = $2;
-      if (_xs_0.$ === "Con") {
-        const _x_0 = _xs_0["head"];
-        const _xt_0 = _xs_0["tail"];
-        if (_ys_0.$ === "Con") {
-          const _y_0 = _ys_0["head"];
-          const _yt_0 = _ys_0["tail"];
-          $0 = _xt_0;
-          $1 = _yt_0;
-          $2 = $$plus(_s_0, $$times(_x_0, _y_0));
-          continue;
-        } else {
-          return _s_0;
-        }
-      } else {
-        return _s_0;
-      }
-    }
-  }
-}
-
-function $multiply($0, $1, $2) {
-  for (;;) {
-    {
-      const _rows_0 = $0;
-      const _v_0 = $1;
-      const _acc_0 = $2;
-      if (_rows_0.$ === "Nil") {
-        return $List_reverse(_acc_0);
-      } else {
-        const _row_0 = _rows_0["head"];
-        const _rest_0 = _rows_0["tail"];
-        $0 = _rest_0;
-        $1 = _v_0;
-        $2 = {$: "Con", "head": $$dot(_row_0, _v_0, {$: "Term", "value": 0, "error": 0}), "tail": _acc_0};
-        continue;
-      }
-    }
-  }
-}
-
-function $subtract(_xs_0, _ys_0, _scale_0) {
-  if (_xs_0.$ === "Con") {
-    const _x_0 = _xs_0["head"];
-    const _xt_0 = _xs_0["tail"];
-    if (_ys_0.$ === "Con") {
-      const _y_0 = _ys_0["head"];
-      const _yt_0 = _ys_0["tail"];
-      return {$: "Con", "head": $$minus(_x_0, $$times(_scale_0, _y_0)), "tail": $$subtract(_xt_0, _yt_0, _scale_0)};
-    } else {
-      return {$: "Con", "head": _x_0, "tail": _xt_0};
-    }
-  } else {
-    return _xs_0;
-  }
-}
-
-function $deflate(_v_0, _axis_0) {
-  return $subtract(_v_0, _axis_0, $$dot(_v_0, _axis_0, {$: "Term", "value": 0, "error": 0}));
-}
-
-function $unit(_xs_0, _norm_0) {
-  if (_xs_0.$ === "Nil") {
-    return {$: "Nil"};
-  } else {
-    const _x_0 = _xs_0["head"];
-    const _rest_0 = _xs_0["tail"];
-    return {$: "Con", "head": $$times(_x_0, _norm_0), "tail": $$unit(_rest_0, _norm_0)};
-  }
-}
-
-function $normalized(_tiny_0, _v_0, _square_0, _length_0) {
-  if (_tiny_0) {
-    return $List_replicate($$List_length(_v_0), {$: "Term", "value": 0, "error": 0});
-  } else {
-    const _inv_0 = Math.fround(1 / _length_0);
-    const _r_0 = {$: "Term", "value": _inv_0, "error": 0};
-    const _err_0 = $$leading($$minus({$: "Term", "value": 1, "error": 0}, $$times(_square_0, $$times(_r_0, _r_0))));
-    const _x_0 = Math.fround(0.5 * _inv_0);
-    return $unit(_v_0, $$corrected(_inv_0, Math.fround(_x_0 * _err_0)));
-  }
-}
-
-function $normalize(_v_0, _axis_0) {
-  const _u_0 = $$deflate(_v_0, _axis_0);
-  const _square_0 = $$dot(_u_0, _u_0, {$: "Term", "value": 0, "error": 0});
-  const _x_0 = $$leading(_square_0);
-  const _length_0 = Math.fround(Math.sqrt(_x_0));
-  return $normalized((_length_0 < 9.999999960041972e-13), _u_0, _square_0, _length_0);
-}
-
-function $change($0, $1, $2) {
-  for (;;) {
-    {
-      const _xs_0 = $0;
-      const _ys_0 = $1;
-      const _acc_0 = $2;
-      if (_xs_0.$ === "Con") {
-        const _x_0 = _xs_0["head"];
-        const _xt_0 = _xs_0["tail"];
-        if (_ys_0.$ === "Con") {
-          const _y_0 = _ys_0["head"];
-          const _yt_0 = _ys_0["tail"];
-          const _x_1 = $$leading($$minus(_x_0, _y_0));
-          const _x_2 = Math.fround(Math.abs(_x_1));
-          $0 = _xt_0;
-          $1 = _yt_0;
-          $2 = Math.fround(_acc_0 + _x_2);
-          continue;
-        } else {
-          return _acc_0;
-        }
-      } else {
-        return _acc_0;
-      }
-    }
-  }
-}
-
-function $strongest($0, $1) {
-  for (;;) {
-    {
-      const _xs_0 = $0;
-      const _best_0 = $1;
-      if (_xs_0.$ === "Nil") {
-        return _best_0;
-      } else {
-        const _t_0 = _xs_0["head"];
-        const _x_0 = _t_0["value"];
-        const _rest_0 = _xs_0["tail"];
-        const _x_1 = Math.fround(Math.abs(_x_0));
-        const _x_2 = Math.fround(Math.abs(_best_0));
-        $0 = _rest_0;
-        $1 = $$Bool_pick((_x_1 > _x_2), _x_0, _best_0);
-        continue;
-      }
-    }
-  }
-}
-
-function $power($0, $1, $2, $3, $4) {
-  for (;;) {
-    {
-      const _fuel_0 = $0;
-      const _done_0 = $1;
-      const _rows_0 = $2;
-      const _axis_0 = $3;
-      const _v_0 = $4;
-      if (_fuel_0 == 0) {
-        const _x_0 = $$strongest(_v_0, 0);
-        return $unit(_v_0, {$: "Term", "value": $$Bool_pick((_x_0 < 0), (-1), 1), "error": 0});
-      } else {
-        const _p_0 = (_fuel_0 - 1);
-        if (!_done_0) {
-          const _next_0 = $$normalize($$multiply(_rows_0, _v_0, {$: "Nil"}), _axis_0);
-          const _x_1 = $$change(_next_0, _v_0, 0);
-          $0 = _p_0;
-          $1 = (_x_1 < 9.999999717180685e-10);
-          $2 = _rows_0;
-          $3 = _axis_0;
-          $4 = _next_0;
-          continue;
-        } else {
-          const _x_2 = $$strongest(_v_0, 0);
-          return $unit(_v_0, {$: "Term", "value": $$Bool_pick((_x_2 < 0), (-1), 1), "error": 0});
-        }
-      }
-    }
-  }
-}
-
-function $initial(_draws_0) {
-  if (_draws_0.$ === "Nil") {
-    return {$: "Nil"};
-  } else {
-    const _x_0 = _draws_0["head"];
-    const _rest_0 = _draws_0["tail"];
-    return {$: "Con", "head": $$minus(_x_0, {$: "Term", "value": 0.5, "error": 0}), "tail": $$initial(_rest_0)};
-  }
-}
-
-function $values(_v_0) {
-  if (_v_0.$ === "Nil") {
-    return {$: "Nil"};
-  } else {
-    const _x_0 = _v_0["head"];
-    const _rest_0 = _v_0["tail"];
-    return {$: "Con", "head": $$leading(_x_0), "tail": $$values(_rest_0)};
-  }
-}
-
-function $blank(_depth_0) {
-  return array_new(_depth_0, {$: "Counts", "seen": 0, "left": 0, "right": 0, "product": 0}, 2);
-}
-
-function $axes(_table_0, _means_0, _width_0, _x_0, _y_0) {
-  const _ms_0 = $$List_reverse(_means_0);
-  const _g_0 = $$gram(_ms_0, _ms_0, ((_width_0 - 1) >>> 0), _width_0, {$: "Square", "table": _table_0, "rows": {$: "Nil"}});
-  const _a_0 = $$power((300 ), false, _g_0, {$: "Nil"}, $$normalize($$initial(_x_0), {$: "Nil"}));
-  return {$: "Axes", "x": $$values(_a_0), "y": $$values($$power((300 ), false, _g_0, _a_0, $$normalize($$initial(_y_0), _a_0)))};
-}
-
 function $origin() {
   return {$: "Point", "x": 0, "y": 0};
 }
@@ -2281,38 +1827,20 @@ function $choose(_xs_0, _choices_0, _prior_0) {
   return $settle(_xs_0, $$listed(_choices_0), _prior_0);
 }
 
+function $List_reverse(_xs_0) {
+  return $List_reverse_go(_xs_0, {$: "Nil"});
+}
+
+function $Nat_is_ge(_a_0, _b_0) {
+  return $Cmp_is_ge(cmp_new(_a_0, _b_0));
+}
+
 function $Bool_pick(_c_0, _a_0, _b_0) {
   if (!_c_0) {
     return _b_0;
   } else {
     return _a_0;
   }
-}
-
-function $List_reverse(_xs_0) {
-  return $List_reverse_go(_xs_0, {$: "Nil"});
-}
-
-function $List_replicate(_n_0, _x_0) {
-  if (_n_0 == 0) {
-    return {$: "Nil"};
-  } else {
-    const _p_0 = (_n_0 - 1);
-    return {$: "Con", "head": _x_0, "tail": $$List_replicate(_p_0, _x_0)};
-  }
-}
-
-function $List_length(_xs_0) {
-  if (_xs_0.$ === "Nil") {
-    return 0;
-  } else {
-    const _t_0 = _xs_0["tail"];
-    return nat_chk($$List_length(_t_0) + 1);
-  }
-}
-
-function $Nat_is_ge(_a_0, _b_0) {
-  return $Cmp_is_ge(cmp_new(_a_0, _b_0));
 }
 
 function $F32_min(_a_0, _b_0) {
@@ -2354,6 +1882,15 @@ function $Bool_not(_b_0) {
   }
 }
 
+function $List_length(_xs_0) {
+  if (_xs_0.$ === "Nil") {
+    return 0;
+  } else {
+    const _t_0 = _xs_0["tail"];
+    return nat_chk($$List_length(_t_0) + 1);
+  }
+}
+
 function $F32_max(_a_0, _b_0) {
   return $Bool_pick((_a_0 < _b_0), _b_0, _a_0);
 }
@@ -2376,6 +1913,15 @@ function $Nat_div(_a_0, _b_0) {
 
 function $Nat_is_gt(_a_0, _b_0) {
   return $Cmp_is_gt(cmp_new(_a_0, _b_0));
+}
+
+function $List_replicate(_n_0, _x_0) {
+  if (_n_0 == 0) {
+    return {$: "Nil"};
+  } else {
+    const _p_0 = (_n_0 - 1);
+    return {$: "Con", "head": _x_0, "tail": $$List_replicate(_p_0, _x_0)};
+  }
 }
 
 function $List_drop($0, $1) {
@@ -2485,42 +2031,13 @@ function $List_range_go($0, $1) {
   }
 }
 
-const $$strips = $strips;
-const $$observe = $observe;
-const $$record = $record;
-const $$pairs = $pairs;
-const $$together = $together;
-const $$high = $high;
-const $$signed = $signed;
-const $$times = $times;
-const $$minus = $minus;
-const $$covariance = $covariance;
-const $$Bool_pick = $Bool_pick;
-const $$prepend = $prepend;
-const $$line = $line;
-const $$insert_line = $insert_line;
-const $$plus = $plus;
-const $$dot = $dot;
-const $$subtract = $subtract;
-const $$unit = $unit;
-const $$List_length = $List_length;
-const $$leading = $leading;
-const $$corrected = $corrected;
-const $$deflate = $deflate;
-const $$strongest = $strongest;
-const $$multiply = $multiply;
-const $$normalize = $normalize;
-const $$change = $change;
-const $$initial = $initial;
-const $$values = $values;
-const $$List_reverse = $List_reverse;
-const $$gram = $gram;
-const $$power = $power;
 const $$add_scaled = $add_scaled;
 const $$origin = $origin;
 const $$contribute = $contribute;
 const $$project = $project;
 const $$distance = $distance;
+const $$Bool_pick = $Bool_pick;
+const $$List_reverse = $List_reverse;
 const $$F32_min = $F32_min;
 const $$draw = $draw;
 const $$update = $update;
@@ -2545,6 +2062,7 @@ const $$Bool_not = $Bool_not;
 const $$centers = $centers;
 const $$inertia = $inertia;
 const $$seed = $seed;
+const $$List_length = $List_length;
 const $$lloyd = $lloyd;
 const $$compete = $compete;
 const $$pool = $pool;
@@ -2603,38 +2121,6 @@ const $$valid = $valid;
 const $$united = $united;
 const $$listed = $listed;
 const $$select = $select;export default {
-  "observe": run_lib((a0,a1,a2) => run_loop($observe(nat_in(a0),nat_in(a1),a2)), 3),
-  "strips": run_lib((a0) => run_loop($strips(a0)), 1),
-  "record": run_lib((a0,a1,a2,a3) => run_loop($record(a0,a1 >>> 0,nat_in(a2),nat_in(a3))), 4),
-  "pairs": run_lib((a0,a1,a2,a3) => run_loop($pairs(a0,a1 >>> 0,nat_in(a2),a3)), 4),
-  "together": run_lib((a0,a1,a2) => run_loop($together(a0,a1 >>> 0,a2)), 3),
-  "everyone": run_lib((a0,a1,a2) => run_loop($everyone(a0,a1 >>> 0,a2)), 3),
-  "signed": run_lib((a0,a1) => run_loop($signed(nat_in(a0),nat_in(a1))), 2),
-  "corrected": run_lib((a0,a1) => run_loop($corrected(Math.fround(a0),Math.fround(a1))), 2),
-  "plus": run_lib((a0,a1) => run_loop($plus(a0,a1)), 2),
-  "minus": run_lib((a0,a1) => run_loop($minus(a0,a1)), 2),
-  "high": run_lib((a0) => run_loop($high(Math.fround(a0))), 1),
-  "times": run_lib((a0,a1) => run_loop($times(a0,a1)), 2),
-  "leading": run_lib((a0) => run_loop($leading(a0)), 1),
-  "covariance": run_lib((a0,a1,a2) => run_loop($covariance(a0,a1,a2)), 3),
-  "prepend": run_lib((a0,a1,a2,a3) => run_loop($prepend(a0,a1,a2,a3)), 4),
-  "line": run_lib((a0,a1,a2,a3,a4,a5) => run_loop($line(a0,a1 >>> 0,a2 >>> 0,a3 >>> 0,a4,a5)), 6),
-  "insert_line": run_lib((a0,a1) => run_loop($insert_line(a0,a1)), 2),
-  "gram": run_lib((a0,a1,a2,a3,a4) => run_loop($gram(a0,a1,a2 >>> 0,a3 >>> 0,a4)), 5),
-  "dot": run_lib((a0,a1,a2) => run_loop($dot(a0,a1,a2)), 3),
-  "multiply": run_lib((a0,a1,a2) => run_loop($multiply(a0,a1,a2)), 3),
-  "subtract": run_lib((a0,a1,a2) => run_loop($subtract(a0,a1,a2)), 3),
-  "deflate": run_lib((a0,a1) => run_loop($deflate(a0,a1)), 2),
-  "unit": run_lib((a0,a1) => run_loop($unit(a0,a1)), 2),
-  "normalized": run_lib((a0,a1,a2,a3) => run_loop($normalized(a0,a1,a2,Math.fround(a3))), 4),
-  "normalize": run_lib((a0,a1) => run_loop($normalize(a0,a1)), 2),
-  "change": run_lib((a0,a1,a2) => run_loop($change(a0,a1,Math.fround(a2))), 3),
-  "strongest": run_lib((a0,a1) => run_loop($strongest(a0,Math.fround(a1))), 2),
-  "power": run_lib((a0,a1,a2,a3,a4) => run_loop($power(nat_in(a0),a1,a2,a3,a4)), 5),
-  "initial": run_lib((a0) => run_loop($initial(a0)), 1),
-  "values": run_lib((a0) => run_loop($values(a0)), 1),
-  "blank": run_lib((a0) => run_loop($blank(nat_in(a0))), 1),
-  "axes": run_lib((a0,a1,a2,a3,a4) => run_loop($axes(a0,a1,a2 >>> 0,a3,a4)), 5),
   "origin": run_lib(() => run_loop($origin()), 0),
   "distance": run_lib((a0,a1) => run_loop($distance(a0,a1)), 2),
   "add_scaled": run_lib((a0,a1,a2) => run_loop($add_scaled(a0,a1,Math.fround(a2))), 3),

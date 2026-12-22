@@ -6,26 +6,6 @@ export interface Vote {
   readonly code: number;
 }
 
-export interface Term {
-  readonly $: "Term";
-  readonly value: number;
-  readonly error: number;
-}
-
-interface Counts {
-  readonly $: "Counts";
-  readonly seen: number;
-  readonly left: number;
-  readonly right: number;
-  readonly product: number;
-}
-
-interface Axes {
-  readonly $: "Axes";
-  readonly x: List<number>;
-  readonly y: List<number>;
-}
-
 export interface Position {
   readonly $: "Point";
   readonly x: number;
@@ -99,9 +79,6 @@ type Draws = List<List<number>>;
 
 /** JS boundary of core/map/kernel.bend. Arrays are padded to a power of two. */
 declare const kernel: {
-  readonly blank: (depth: number) => Counts[];
-  readonly everyone: (rows: List<List<Vote>>, width: number, table: Counts[]) => Counts[];
-  readonly axes: (table: Counts[], means: List<Term>, width: number, x: List<Term>, y: List<Term>) => Axes;
   readonly participants: (rows: List<List<Vote>>, columns: number, model: Loading[]) => List<Position>;
   readonly eligible: (votes: number, threshold: number) => boolean;
   readonly nearest: (centers: List<Position>, p: Position) => number;

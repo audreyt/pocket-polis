@@ -199,6 +199,33 @@ describe("10k+ scale benchmark & mathematical fidelity", () => {
     expect(res.publicResult.points.length).toBeLessThanOrEqual(MAX_DISPLAY_POINTS);
   });
 
+  it("2,500 participants x 500 statements, the most a conversation may have, computes in < 2000ms", () => {
+    const statementIds = Array.from({ length: 500 }, (_, j) => j + 1);
+    const rng = mulberry32(500);
+    const votes: VoteRow[] = [];
+    for (let i = 0; i < 2500; i++) {
+      const first = Math.floor(rng() * 500);
+      for (let n = 0; n < 100; n++) {
+        const j = (first + n) % 500;
+        const value: VoteValue = rng() < 0.1 ? 0 : (j + i) % 3 === 0 ? 1 : -1;
+        votes.push({ pid: `w${i}`, sid: j + 1, value });
+      }
+    }
+    const t0 = performance.now();
+    const { publicResult } = computeMath({
+      conversationId: "scale-500-statements",
+      votes,
+      statementIds,
+      computedAt: 0,
+      includePidPoints: false,
+    });
+    const elapsedMs = performance.now() - t0;
+    console.log(`[bench-500-statements] elapsed=${elapsedMs.toFixed(1)}ms, k=${publicResult.k}`);
+
+    expect(elapsedMs).toBeLessThan(2000);
+    expect(publicResult.statementStats).toHaveLength(500);
+  });
+
   it("3,000 participants in a continuous cloud (n > 2000 spatial-bin path) remains k=1", () => {
     const statementIds = Array.from({ length: 10 }, (_, j) => j + 1);
     const votes: VoteRow[] = [];

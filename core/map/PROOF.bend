@@ -25,50 +25,6 @@ def add_succ(a, b):
       %add_succ(p, b) : {1n+Nat.add(p, 1n+b) == 1n+_ : Nat}
       {==}
 
-law swap:
-  for +a: Nat
-  for +b: Nat
-  for +n: Nat
-  {Nat.add(a, Nat.add(b, n)) == Nat.add(b, Nat.add(a, n)) : Nat}
-def swap(a, b, n):
-  match a:
-    case 0n:
-      {==}
-    case 1n+p:
-      %Equal.sym(Nat, Nat.add(b, 1n+Nat.add(p, n)), 1n+Nat.add(b, Nat.add(p, n)), add_succ(b, Nat.add(p, n))) :
-        {1n+Nat.add(p, Nat.add(b, n)) == _ : Nat}
-      %swap(p, b, n) : {1n+Nat.add(p, Nat.add(b, n)) == 1n+_ : Nat}
-      {==}
-
-def L.each_answer_meets_its_own_suffix(v, rest):
-  {==}
-
-def L.every_pair_once(row):
-  match row:
-    case Nil{}:
-      {==}
-    case Con{v, rest}:
-      %L.every_pair_once(rest) :
-        {L.visits(K.strips(v <> rest)) == Nat.add(1n+List.length(&2, K.Vote, rest), _) : Nat}
-      {==}
-
-def L.joint_answer_has_unit_weight(a, b, n, x, y, z):
-  {==}
-
-def L.respondent_order_is_irrelevant(a, b, c, d, t):
-  match t:
-    case K.Counts{n, x, y, z}:
-      %swap(a, c, x) :
-        {K.observe(a, b, K.observe(c, d, K.Counts{n, x, y, z})) ==
-          K.Counts{2n+n, _, Nat.add(d, Nat.add(b, y)), Nat.add(Nat.mul(c, d), Nat.add(Nat.mul(a, b), z))} : K.Counts}
-      %swap(b, d, y) :
-        {K.observe(a, b, K.observe(c, d, K.Counts{n, x, y, z})) ==
-          K.Counts{2n+n, Nat.add(a, Nat.add(c, x)), _, Nat.add(Nat.mul(c, d), Nat.add(Nat.mul(a, b), z))} : K.Counts}
-      %swap(Nat.mul(a, b), Nat.mul(c, d), z) :
-        {K.observe(a, b, K.observe(c, d, K.Counts{n, x, y, z})) ==
-          K.Counts{2n+n, Nat.add(a, Nat.add(c, x)), Nat.add(b, Nat.add(d, y)), _} : K.Counts}
-      {==}
-
 def L.no_votes_no_point(threshold):
   match threshold:
     case 0n:

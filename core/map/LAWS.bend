@@ -1,54 +1,10 @@
 import Base
 import ./kernel.bend as K
 
-# The CSR boundary supplies sorted, unique answers, with codes 0,1,2
-# (disagree, pass, agree). The laws concern the actual work lists, integer
-# counters and decisions. They do not prove storage layout, floating-point
-# accuracy, convergence, optimality, the RNG or the external validator.
-
-def visits(xs: List<&2, K.Strip>) -> Nat:
-  match xs:
-    case Nil{}:
-      0n
-    case Con{K.Strip{v, partners}, rest}:
-      Nat.add(List.length(&2, K.Vote, partners), visits(rest))
-
-def triangle(+n: Nat) -> Nat:
-  match n:
-    case 0n:
-      0n
-    case 1n+p:
-      Nat.add(1n+p, triangle(p))
-
-# Each answer meets itself and all later answers, never a missing or earlier one.
-law each_answer_meets_its_own_suffix:
-  for +v: K.Vote
-  for +rest: List<&2, K.Vote>
-  {K.strips(v <> rest) == K.Strip{v, v <> rest} <> K.strips(rest) : List<&2, K.Strip>}
-
-# A row with n answers schedules exactly 1+...+n pairs, including diagonals.
-law every_pair_once:
-  for +row: List<&2, K.Vote>
-  {visits(K.strips(row)) == triangle(List.length(&2, K.Vote, row)) : Nat}
-
-# One joint answer adds exactly one observation, its two codes and their product.
-law joint_answer_has_unit_weight:
-  for +a: Nat
-  for +b: Nat
-  for +n: Nat
-  for +x: Nat
-  for +y: Nat
-  for +z: Nat
-  {K.observe(a, b, K.Counts{n, x, y, z}) == K.Counts{1n+n, Nat.add(a, x), Nat.add(b, y), Nat.add(Nat.mul(a, b), z)} : K.Counts}
-
-# At any pair of statements, exchanging two people preserves all four counters.
-law respondent_order_is_irrelevant:
-  for +a: Nat
-  for +b: Nat
-  for +c: Nat
-  for +d: Nat
-  for +t: K.Counts
-  {K.observe(a, b, K.observe(c, d, t)) == K.observe(c, d, K.observe(a, b, t)) : K.Counts}
+# These laws concern who gets a point, how people are put into bins and groups,
+# and which number of groups is published. They say nothing about the accuracy of
+# a coordinate, about how good a grouping is, or about the principal axes, which
+# the host computes.
 
 # Even a zero admission threshold cannot project someone who answered nothing.
 law no_votes_no_point:
