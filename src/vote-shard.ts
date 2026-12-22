@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { fnv1a, shardIndexForPid, voteShardName } from "./ai-budget";
 import { voteChange } from "./core/ballot";
+import { gate, install, nat, reserve, retry, revoked, voteGate } from "./core/gate";
 import { coarsenVoteTimestamp } from "./export";
 import { logEvent } from "./log";
 import type { VoteValue } from "./math/types";
@@ -25,9 +26,6 @@ export const SHARD_MAX_VOTES = 50_000;
 export const SHARD_MAX_PARTICIPANTS = 10_000;
 const TOUCH_CACHE_MAX_ENTRIES = 10_000;
 const PID_BURST_CACHE_MAX_ENTRIES = 10_000;
-const SHARD_ALARM_MAX_FAILURES = 5;
-const SHARD_ALARM_BACKOFF_BASE_MS = 5_000;
-const SHARD_ALARM_CIRCUIT_OPEN_MS = 10 * 60 * 1000;
 
 export interface ShardStatementTotal {
   sid: number;
@@ -199,21 +197,19 @@ export class VoteShard extends DurableObject<Env> {
 
   private checkAndRecordPidBurst(pid: string, now: number): boolean {
     const existing = this.pidBurstCache.get(pid);
-    if (existing && now - existing.windowStart < SHARD_PID_BURST_WINDOW_MS) {
-      if (existing.count >= SHARD_PID_BURST_MAX) return false;
-      existing.count += 1;
-      // Refresh LRU position
-      this.pidBurstCache.delete(pid);
-      this.pidBurstCache.set(pid, existing);
-      return true;
-    }
-    if (this.pidBurstCache.has(pid)) {
+    const charge = reserve(
+      { $: "Burst", width: SHARD_PID_BURST_WINDOW_MS, limit: SHARD_PID_BURST_MAX },
+      existing && { window_start: existing.windowStart, count: existing.count },
+      now,
+    );
+    if (!charge) return false;
+    if (existing) {
       this.pidBurstCache.delete(pid);
     } else if (this.pidBurstCache.size >= PID_BURST_CACHE_MAX_ENTRIES) {
       const oldest = this.pidBurstCache.keys().next().value;
       if (oldest !== undefined) this.pidBurstCache.delete(oldest);
     }
-    this.pidBurstCache.set(pid, { windowStart: now, count: 1 });
+    this.pidBurstCache.set(pid, charge);
     return true;
   }
 
@@ -239,7 +235,7 @@ export class VoteShard extends DurableObject<Env> {
     const rows = this.sql().exec(`SELECT last_seen FROM participants WHERE pid = ?`, pid).toArray();
     if (rows.length === 0) {
       const currentCount = this.participantCount();
-      if (currentCount >= SHARD_MAX_PARTICIPANTS) {
+      if (gate.full(false, nat(currentCount), SHARD_MAX_PARTICIPANTS)) {
         return { ok: false, error: "participant limit reached" };
       }
       const seq = currentCount + 1;
@@ -269,7 +265,7 @@ export class VoteShard extends DurableObject<Env> {
   async setCloseGeneration(gen: number, closed?: boolean): Promise<{ ok: true }> {
     if (!Number.isInteger(gen) || gen < 0) return { ok: true };
     const current = Number(this.getMeta("closeGeneration") ?? "0");
-    if (gen >= current) {
+    if (install(current, gen)) {
       this.setMeta("closeGeneration", String(gen));
       if (typeof closed === "boolean") {
         this.setMeta("closed", closed ? "1" : "0");
@@ -281,7 +277,7 @@ export class VoteShard extends DurableObject<Env> {
   async setExportPolicy(gen: number, openData: boolean): Promise<{ ok: true }> {
     if (!Number.isInteger(gen) || gen < 0) return { ok: true };
     const current = Number(this.getMeta("exportPolicyGen") ?? "0");
-    if (gen >= current) {
+    if (install(current, gen)) {
       this.setMeta("exportPolicyGen", String(gen));
       this.setMeta("openData", openData ? "1" : "0");
     }
@@ -292,30 +288,26 @@ export class VoteShard extends DurableObject<Env> {
     const { conversationId, shardId, pid, sid, value, now, expectedCloseGeneration } = input;
 
     // M-23: Reject late cross-isolate votes against closed or superseded closeGeneration.
-    if (this.isInitialized()) {
-      const shardCloseGen = Number(this.getMeta("closeGeneration") ?? "0");
-      const shardClosed = this.getMeta("closed") === "1";
-      if (typeof expectedCloseGeneration === "number" && Number.isInteger(expectedCloseGeneration)) {
-        if (expectedCloseGeneration < shardCloseGen) {
-          return shardClosed
-            ? { ok: false, error: "conversation closed", code: "conversation_closed", status: 400 }
-            : {
-                ok: false,
-                error: "conversation state changed, please refresh",
-                code: "stale_close_generation",
-                status: 409,
-              };
-        }
-        if (expectedCloseGeneration > shardCloseGen) {
-          // Newer generation from an open conversation (e.g. reopened poll): reconcile shard state.
-          this.setMeta("closeGeneration", String(expectedCloseGeneration));
-          this.setMeta("closed", "0");
-        } else if (shardClosed) {
-          return { ok: false, error: "conversation closed", code: "conversation_closed", status: 400 };
-        }
-      } else if (shardClosed) {
-        return { ok: false, error: "conversation closed", code: "conversation_closed", status: 400 };
-      }
+    const initialized = this.isInitialized();
+    const admission = voteGate(
+      initialized && this.getMeta("closed") === "1",
+      initialized ? Number(this.getMeta("closeGeneration") ?? "0") : 0,
+      initialized || (expectedCloseGeneration ?? -1) >= 0 ? expectedCloseGeneration : undefined,
+    );
+    if (admission === "Closed") {
+      return { ok: false, error: "conversation closed", code: "conversation_closed", status: 400 };
+    }
+    if (admission === "Stale") {
+      return {
+        ok: false,
+        error: "conversation state changed, please refresh",
+        code: "stale_close_generation",
+        status: 409,
+      };
+    }
+    if (admission === "Reopen") {
+      this.setMeta("closeGeneration", String(expectedCloseGeneration));
+      this.setMeta("closed", "0");
     }
 
     // M-01: Per-PID vote burst cap (max 60 votes/min per PID).
@@ -332,17 +324,6 @@ export class VoteShard extends DurableObject<Env> {
     // vote lands in the same storage turn, so no interleaved read sees half of it.
     this.setMetaIfAbsent("conversationId", conversationId);
     this.setMetaIfAbsent("shardId", String(shardId));
-    if (
-      typeof expectedCloseGeneration === "number" &&
-      Number.isInteger(expectedCloseGeneration) &&
-      expectedCloseGeneration >= 0
-    ) {
-      const currentGen = Number(this.getMeta("closeGeneration") ?? "0");
-      if (expectedCloseGeneration > currentGen) {
-        this.setMeta("closeGeneration", String(expectedCloseGeneration));
-        this.setMeta("closed", "0");
-      }
-    }
 
     const prevRows = this.sql()
       .exec(`SELECT value FROM votes WHERE pid = ? AND sid = ?`, pid, sid)
@@ -350,7 +331,7 @@ export class VoteShard extends DurableObject<Env> {
     const prev = prevRows.length > 0 ? (Number(prevRows[0]!.value) as VoteValue) : null;
 
     // M-08: Bound total stored votes per shard before admitting a new ballot.
-    if (prev === null && this.storedVoteCount() >= SHARD_MAX_VOTES) {
+    if (gate.full(prev !== null, prev === null ? nat(this.storedVoteCount()) : 0, SHARD_MAX_VOTES)) {
       return {
         ok: false,
         error: "vote limit reached",
@@ -425,16 +406,9 @@ export class VoteShard extends DurableObject<Env> {
 
     // C-F7 & M-59: Revoke in-flight public paginated exports if openData toggled off.
     if (options && !options.isAdmin) {
-      const shardOpen = this.getMeta("openData");
-      if (shardOpen === "0") {
-        return { votes: [], nextCursor: null, revoked: true };
-      }
       const shardGenRaw = this.getMeta("exportPolicyGen");
-      if (
-        typeof options.expectedExportPolicyGen === "number" &&
-        shardGenRaw !== null &&
-        Number(shardGenRaw) > options.expectedExportPolicyGen
-      ) {
+      const stored = shardGenRaw === null ? null : Number(shardGenRaw);
+      if (revoked({ open: this.getMeta("openData") !== "0", shard: true, stored }, options.expectedExportPolicyGen)) {
         return { votes: [], nextCursor: null, revoked: true };
       }
     }
@@ -549,7 +523,7 @@ export class VoteShard extends DurableObject<Env> {
     if (!this.isInitialized()) return;
     const now = Date.now();
     const circuitUntil = Number(this.getMeta("alarmCircuitOpenUntil") ?? "0");
-    if (circuitUntil > now) {
+    if (gate.circuit_open(nat(now), nat(circuitUntil))) {
       if (typeof this.ctx.storage?.setAlarm === "function") {
         this.alarmScheduled = true;
         await this.ctx.storage.setAlarm(circuitUntil).catch(() => {
@@ -572,12 +546,9 @@ export class VoteShard extends DurableObject<Env> {
       });
       const failures = Number(this.getMeta("alarmFailureCount") ?? "0") + 1;
       this.setMeta("alarmFailureCount", String(failures));
-      const delayMs =
-        failures >= SHARD_ALARM_MAX_FAILURES
-          ? SHARD_ALARM_CIRCUIT_OPEN_MS
-          : SHARD_ALARM_BACKOFF_BASE_MS * Math.pow(2, failures - 1);
-      if (failures >= SHARD_ALARM_MAX_FAILURES) {
-        this.setMeta("alarmCircuitOpenUntil", String(now + SHARD_ALARM_CIRCUIT_OPEN_MS));
+      const { delayMs, trip } = retry(failures);
+      if (trip) {
+        this.setMeta("alarmCircuitOpenUntil", String(now + delayMs));
       }
       if (typeof this.ctx.storage?.setAlarm === "function") {
         this.alarmScheduled = true;

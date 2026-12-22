@@ -1,4 +1,5 @@
 import type { HotConversationMeta } from "./conversation";
+import { rotation, weighted } from "./core/gate";
 
 const PUBLIC_CONVERSATION_CACHE_SUFFIXES = ["synthesis", "results", "statements-public"] as const;
 const HOT_META_TTL_MS = 1_500;
@@ -260,15 +261,15 @@ export function checkIsolateRateLimit(
   windowMs: number,
   now: number,
 ): { allowed: boolean; retryAfterSec: number; count: number } {
-  const safeLimit = Math.max(1, Math.floor(limit));
-  const safeWindow = Math.max(1_000, Math.floor(windowMs));
+  const safeLimit = Math.max(1, Math.floor(limit)) || Number.MAX_SAFE_INTEGER;
+  const width = Math.max(1_000, Math.floor(windowMs));
 
   let bucket = isolateRateLimits.get(key);
   if (!bucket) {
     if (isolateRateLimits.size >= ISOLATE_RATE_LIMIT_MAX_KEYS) {
       // Prune oldest expired buckets first; fall back to LRU eviction.
       for (const [k, b] of isolateRateLimits) {
-        if (now - b.windowStart >= safeWindow * 2) {
+        if (rotation(now - b.windowStart, width) === "Restart") {
           isolateRateLimits.delete(k);
         }
         if (isolateRateLimits.size < ISOLATE_RATE_LIMIT_MAX_KEYS) break;
@@ -281,37 +282,22 @@ export function checkIsolateRateLimit(
     bucket = { windowStart: now, count: 0, prevCount: 0 };
     isolateRateLimits.set(key, bucket);
   } else {
-    const elapsed = now - bucket.windowStart;
-    if (elapsed >= safeWindow * 2) {
+    const change = rotation(now - bucket.windowStart, width);
+    if (change === "Restart") {
       bucket.windowStart = now;
       bucket.prevCount = 0;
       bucket.count = 0;
-    } else if (elapsed >= safeWindow) {
-      bucket.windowStart += safeWindow;
+    } else if (change === "Slide") {
+      bucket.windowStart += width;
       bucket.prevCount = bucket.count;
       bucket.count = 0;
     }
   }
 
-  const elapsedInWindow = Math.max(0, Math.min(safeWindow, now - bucket.windowStart));
-  const prevWeight = (safeWindow - elapsedInWindow) / safeWindow;
-  const effectiveCount = bucket.count + bucket.prevCount * prevWeight;
-
-  if (effectiveCount >= safeLimit) {
-    const retryMs = Math.max(1_000, safeWindow - elapsedInWindow);
-    return {
-      allowed: false,
-      retryAfterSec: Math.ceil(retryMs / 1_000),
-      count: Math.ceil(effectiveCount),
-    };
-  }
-
-  bucket.count += 1;
-  return {
-    allowed: true,
-    retryAfterSec: 0,
-    count: Math.ceil(effectiveCount + 1),
-  };
+  const elapsed = Math.max(0, Math.min(width, now - bucket.windowStart));
+  const result = weighted({ ...bucket, limit: safeLimit }, width - elapsed, width);
+  if (result.allowed) bucket.count += 1;
+  return { allowed: result.allowed, retryAfterSec: result.retry, count: result.count };
 }
 
 export function resetIsolateRateLimits(): void {

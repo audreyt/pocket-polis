@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { computeMath, MIN_GROUP_STATS_SIZE, privacySafeMathResult } from "./math/pipeline";
 import { projectSingleParticipant } from "./math/pca";
 import { voteChange } from "./core/ballot";
+import { admissionLimit, cooling, decision, gate, mode, nat, reserve, retry, revoked, statusText, type Status } from "./core/gate";
 import { logEvent } from "./log";
 import {
   coarsenVoteTimestamp,
@@ -236,14 +237,15 @@ export interface NextStatement {
   progress: { voted: number; total: number };
 }
 
-const MAX_APPROVED_STATEMENTS = 500;
-const MAX_PENDING_STATEMENTS = 500;
-const MAX_REJECTED_STATEMENTS = 200;
+const MAX_APPROVED_STATEMENTS = gate.status_cap({ $: "Approved" });
+const MAX_REJECTED_STATEMENTS = gate.status_cap({ $: "Rejected" });
 const MAX_STATEMENT_LENGTH = 280;
-const RATE_WINDOW_MS = 5 * 60 * 1000;
-const PID_MAX_PER_WINDOW = 3;
-const PID_MAX_TOTAL = 10;
-const IP_MAX_PER_WINDOW = 5;
+type RateWrite = {
+  readonly key: string;
+  readonly count: number;
+  readonly windowStart: number;
+  readonly total: number;
+};
 const PID_RATE_LIMIT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_PID_RATE_LIMIT_ROWS = 10_000;
 const SHARD_DUMP_BATCH_SIZE = 5000;
@@ -252,9 +254,6 @@ const SHARD_COLLECT_CONCURRENCY = 4;
 // H1 / M-01 admission control constants
 const ADMISSION_TOKEN_VERSION = "v1";
 export const ADMISSION_TOKEN_TTL_SEC = 24 * 60 * 60;
-const ADMISSION_IP_WINDOW_MS = 10 * 60 * 1000;
-const ADMISSION_MAX_NEW_PIDS_NO_TURNSTILE = 12;
-const ADMISSION_MAX_NEW_PIDS_WITH_TURNSTILE = 120;
 const ADMIT_PID_RETENTION_MS = 48 * 60 * 60 * 1000;
 const PID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -262,9 +261,6 @@ const PID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 export const MAX_CONVERSATION_VOTES = 500_000;
 export const MAX_CONVERSATION_PARTICIPANTS = 50_000;
 export const RECOMPUTE_MAX_VOTES = 250_000;
-const ALARM_MAX_CONSECUTIVE_FAILURES = 5;
-const ALARM_BACKOFF_BASE_MS = 5_000;
-const ALARM_CIRCUIT_OPEN_MS = 10 * 60 * 1000;
 
 // M-10 / M-12 / M-16 / M-27 / M-56 hardening constants
 const MAX_UPSERT_TRANSLATION_ITEMS = 2_000;
@@ -275,20 +271,13 @@ export const TRANSLATION_FAILURE_BACKOFF_MS = 5 * 60 * 1000;
 const TRANSLATION_FAILURE_META_PREFIX = "translationFailure:";
 export const SYNTHESIS_FORCE_REFRESH_COOLDOWN_MS = 60_000;
 export const SYNTHESIS_PENDING_TIMEOUT_MS = 5 * 60 * 1000;
-const PUBLIC_REFRESH_MIN_VOTE_DELTA = 3;
-const PUBLIC_REFRESH_MIN_PARTICIPANT_DELTA = 3;
-const PUBLIC_REFRESH_MAX_DEFER_MS = 60_000;
+const PUBLIC_REFRESH_MAX_DEFER_MS = gate.max_defer();
 const TOUCH_CACHE_MAX_ENTRIES = 10_000;
 const REGISTRY_LIKE_MAX_UTF8_BYTES = 44;
 
 // ---- 免費額度友善的節流參數 ----
 // （Cloudflare 免費方案：每天 10 萬請求、SQLite 讀 500 萬列／寫 10 萬列。
 //   投票表的統計一律走 statements 上的反正規化計數欄，不掃 votes 表。）
-// 數學重算的最小間隔：隨票數放大（1 萬票 → 12 秒），上限 15 秒
-const mathMinIntervalMs = (nVotes: number) => Math.min(15000, Math.max(2000, 2000 + nVotes));
-// 協調器 DO alarm() 自適應重算延遲：小場 2s，高併發 10–30s
-const adaptiveMathAlarmDelayMs = (nVotes: number) =>
-  nVotes < 200 ? 2_000 : Math.min(30_000, Math.max(10_000, 10_000 + Math.floor(nVotes / 500) * 1_000));
 // 快取超過這個年紀就做一次便宜的新鮮度探測（比對計數欄總和）
 const MATH_PROBE_AGE_MS = 30000;
 // revision 至多每 5 秒落盤一次（DO 存活期間靠記憶體 dirty 旗標）
@@ -296,10 +285,6 @@ const REVISION_PERSIST_INTERVAL_MS = 5000;
 // 參與者 last_seen 至多每 5 分鐘寫一次
 const PARTICIPANT_TOUCH_INTERVAL_MS = 5 * 60 * 1000;
 
-const CREATE_PER_HOUR = 10;
-const CREATE_PER_DAY = 50;
-const CREATE_IP_PER_HOUR = 3;
-const CREATE_IP_PER_DAY = 8;
 const REGISTRY_OBJECT_NAME = "conversation-registry";
 const REGISTRY_VERSION = "1";
 // registry 快照的重新整理間隔：公開列表要顯示參與人數與票數，登錄一次就凍結會失真。
@@ -339,9 +324,10 @@ function parseAiClaim(raw: string | null): { claimedAt: number; jobId: string | 
 
 function aiClaimBlocksAttempt(raw: string | null, now: number, cooldownMs = AI_ATTEMPT_WINDOW_MS): boolean {
   const claim = parseAiClaim(raw);
-  if (claim === "malformed") return true;
-  if (claim === "absent") return false;
-  return now - claim.claimedAt < cooldownMs;
+  if (typeof claim === "string") {
+    return gate.blocks({ $: claim === "malformed" ? "Malformed" : "Absent" }, nat(cooldownMs));
+  }
+  return cooling(now, claim.claimedAt, cooldownMs);
 }
 
 function collectSynthesisCitedStatementIds(synthesis: SensemakingSynthesis): number[] {
@@ -848,7 +834,7 @@ export class Conversation extends DurableObject<Env> {
     const admitPidCount = Number(
       sql.exec(`SELECT COUNT(*) AS n FROM rate_limits WHERE bucket_key LIKE 'admit_pid:%'`).one().n ?? 0,
     );
-    if (admitPidCount > MAX_CONVERSATION_PARTICIPANTS) {
+    if (gate.overflow(nat(admitPidCount), MAX_CONVERSATION_PARTICIPANTS)) {
       sql.exec(
         `DELETE FROM rate_limits
          WHERE bucket_key LIKE 'admit_pid:%'
@@ -867,7 +853,7 @@ export class Conversation extends DurableObject<Env> {
     const pidCount = Number(
       sql.exec(`SELECT COUNT(*) AS n FROM rate_limits WHERE bucket_key LIKE 'pid:%'`).one().n ?? 0,
     );
-    if (pidCount > MAX_PID_RATE_LIMIT_ROWS) {
+    if (gate.overflow(nat(pidCount), MAX_PID_RATE_LIMIT_ROWS)) {
       sql.exec(
         `DELETE FROM rate_limits
          WHERE bucket_key LIKE 'pid:%'
@@ -950,16 +936,17 @@ export class Conversation extends DurableObject<Env> {
    */
   private canRefreshPublicMath(cache: MathCache | null, liveVotes: number, now: number): boolean {
     if (!cache) return true;
-    const cachedVotes = cache.publicResult.nVotes;
-    const cachedParticipants = cache.publicResult.nParticipantsTotal;
-    const liveParticipants = this.totalParticipantCount();
-    const liveStatements = this.countApprovedStatements();
-    if (liveStatements < cache.publicResult.nStatements) return true;
-    if (cachedParticipants < 3 && liveParticipants >= 3) return true;
-    if (Math.abs(liveVotes - cachedVotes) >= PUBLIC_REFRESH_MIN_VOTE_DELTA) return true;
-    if (Math.abs(liveParticipants - cachedParticipants) >= PUBLIC_REFRESH_MIN_PARTICIPANT_DELTA) return true;
-    if (now - cache.publicResult.computedAt >= PUBLIC_REFRESH_MAX_DEFER_MS) return true;
-    return false;
+    const { nVotes, nParticipantsTotal, nStatements, computedAt } = cache.publicResult;
+    return gate.refresh(
+      { $: "Stats", votes: nat(nVotes), participants: nat(nParticipantsTotal), statements: nat(nStatements) },
+      {
+        $: "Stats",
+        votes: nat(liveVotes),
+        participants: nat(this.totalParticipantCount()),
+        statements: nat(this.countApprovedStatements()),
+      },
+      nat(now - computedAt),
+    );
   }
 
   private async scheduleMathAlarmIfNeeded(now: number, urgent = false): Promise<void> {
@@ -970,14 +957,13 @@ export class Conversation extends DurableObject<Env> {
     if (!urgent && !canRefreshNow && this.alarmScheduled) return;
 
     const lastAt = Number(this.getMeta("mathComputedAt") ?? "0");
-    const minInterval = urgent ? 100 : adaptiveMathAlarmDelayMs(nVotes);
+    const minInterval = urgent ? 100 : gate.adaptive_delay(nat(nVotes));
     const baseTargetAt = Math.max(now + 50, lastAt + minInterval);
     const targetAt =
       !canRefreshNow && cache
         ? Math.max(baseTargetAt, cache.publicResult.computedAt + PUBLIC_REFRESH_MAX_DEFER_MS)
         : baseTargetAt;
 
-    if (!urgent && this.alarmScheduled && !canRefreshNow) return;
     this.alarmScheduled = true;
     try {
       const existing =
@@ -993,7 +979,7 @@ export class Conversation extends DurableObject<Env> {
 
   private async scheduleRegistryRetryAlarm(now: number): Promise<void> {
     if (typeof this.ctx.storage?.setAlarm !== "function") return;
-    const targetAt = now + ALARM_BACKOFF_BASE_MS;
+    const targetAt = now + retry(1).delayMs;
     try {
       const existing =
         typeof this.ctx.storage.getAlarm === "function" ? await this.ctx.storage.getAlarm() : null;
@@ -1032,7 +1018,7 @@ export class Conversation extends DurableObject<Env> {
 
     // M-08: Exponential backoff & circuit breaker for repeated math alarm failures.
     const circuitUntil = Number(this.getMeta("alarmCircuitOpenUntil") ?? "0");
-    if (circuitUntil > now) {
+    if (gate.circuit_open(nat(now), nat(circuitUntil))) {
       if (typeof this.ctx.storage?.setAlarm === "function") {
         this.alarmScheduled = true;
         await this.ctx.storage.setAlarm(circuitUntil).catch(() => {
@@ -1076,12 +1062,9 @@ export class Conversation extends DurableObject<Env> {
       logEvent("error", "conversation.math_alarm_error", { conversationId: id, error });
       const failures = Number(this.getMeta("alarmFailureCount") ?? "0") + 1;
       this.setMeta("alarmFailureCount", String(failures));
-      const delayMs =
-        failures >= ALARM_MAX_CONSECUTIVE_FAILURES
-          ? ALARM_CIRCUIT_OPEN_MS
-          : ALARM_BACKOFF_BASE_MS * Math.pow(2, failures - 1);
-      if (failures >= ALARM_MAX_CONSECUTIVE_FAILURES) {
-        this.setMeta("alarmCircuitOpenUntil", String(now + ALARM_CIRCUIT_OPEN_MS));
+      const { delayMs, trip } = retry(failures);
+      if (trip) {
+        this.setMeta("alarmCircuitOpenUntil", String(now + delayMs));
       }
       if (typeof this.ctx.storage?.setAlarm === "function") {
         this.alarmScheduled = true;
@@ -1250,14 +1233,8 @@ export class Conversation extends DurableObject<Env> {
 
     this.migrate();
 
-    const maxNewRaw =
-      typeof options?.maxNewPidsPerIpWindow === "number" &&
-      Number.isFinite(options.maxNewPidsPerIpWindow) &&
-      options.maxNewPidsPerIpWindow >= 1
-        ? Math.floor(options.maxNewPidsPerIpWindow)
-        : options?.turnstileVerified
-          ? ADMISSION_MAX_NEW_PIDS_WITH_TURNSTILE
-          : ADMISSION_MAX_NEW_PIDS_NO_TURNSTILE;
+    const override = options?.maxNewPidsPerIpWindow ?? 0;
+    const limit = admissionLimit(override, Boolean(options?.turnstileVerified));
 
     let admissionSecret = "";
     const txResult = this.ctx.storage.transactionSync(
@@ -1274,8 +1251,9 @@ export class Conversation extends DurableObject<Env> {
           alreadyAdmitted ||
           this.sql().exec(`SELECT 1 FROM participants WHERE pid = ?`, pid).toArray().length > 0;
 
-        if (!alreadyAdmitted) {
-          if (!hasParticipantRow && this.totalParticipantCount() >= MAX_CONVERSATION_PARTICIPANTS) {
+        const scope = gate.scope(alreadyAdmitted, Boolean(ipHash)).$;
+        if (scope !== "Exempt") {
+          if (this.participantLimitReached(hasParticipantRow)) {
             return {
               ok: false,
               error: "participant limit reached",
@@ -1283,15 +1261,13 @@ export class Conversation extends DurableObject<Env> {
               status: 400,
             };
           }
-          if (ipHash) {
+          if (scope === "WithNetwork") {
             const ipKey = `admit_ip:${ipHash}`;
             const row = this.sql()
               .exec(`SELECT count, window_start, total FROM rate_limits WHERE bucket_key = ?`, ipKey)
               .toArray()[0] as { count?: number; window_start?: number; total?: number } | undefined;
-            const ws = Number(row?.window_start ?? now);
-            const inWindow = row !== undefined && now - ws < ADMISSION_IP_WINDOW_MS;
-            const windowCount = inWindow ? Number(row?.count ?? 0) : 0;
-            if (windowCount >= maxNewRaw) {
+            const charge = reserve({ $: "Admission", limit }, row, now);
+            if (!charge) {
               return {
                 ok: false,
                 error: "too many new participants from this network, please wait",
@@ -1299,17 +1275,7 @@ export class Conversation extends DurableObject<Env> {
                 status: 429,
               };
             }
-            this.sql().exec(
-              `INSERT INTO rate_limits (bucket_key, count, window_start, total) VALUES (?, ?, ?, ?)
-               ON CONFLICT(bucket_key) DO UPDATE SET
-                 count = excluded.count,
-                 window_start = excluded.window_start,
-                 total = excluded.total`,
-              ipKey,
-              windowCount + 1,
-              inWindow ? ws : now,
-              Number(row?.total ?? 0) + 1,
-            );
+            this.recordRateLimit({ key: ipKey, ...charge, total: Number(row?.total ?? 0) + 1 });
           }
           this.sql().exec(
             `INSERT INTO rate_limits (bucket_key, count, window_start, total) VALUES (?, 1, ?, 1)
@@ -1381,7 +1347,7 @@ export class Conversation extends DurableObject<Env> {
     if (!force) {
       if (this.getMeta("registryVersion") !== REGISTRY_VERSION) {
         // 尚未登錄過：補登
-      } else if (now - Number(this.getMeta("registrySyncedAt") ?? "0") < REGISTRY_REFRESH_INTERVAL_MS) {
+      } else if (cooling(now, Number(this.getMeta("registrySyncedAt") ?? "0"), REGISTRY_REFRESH_INTERVAL_MS)) {
         return;
       }
     }
@@ -1672,6 +1638,10 @@ export class Conversation extends DurableObject<Env> {
     };
   }
 
+  private participantLimitReached(existing: boolean): boolean {
+    return gate.full(existing, existing ? 0 : nat(this.totalParticipantCount()), MAX_CONVERSATION_PARTICIPANTS);
+  }
+
   async castVote(
     pid: string,
     sid: number,
@@ -1697,12 +1667,12 @@ export class Conversation extends DurableObject<Env> {
       const prev = prevRows.length > 0 ? (Number(prevRows[0]!.value) as VoteValue) : null;
 
       // M-08: Bound total ballots & participants per conversation.
-      if (prev === null && this.countApprovedVotes() >= MAX_CONVERSATION_VOTES) {
+      if (gate.full(prev !== null, prev === null ? nat(this.countApprovedVotes()) : 0, MAX_CONVERSATION_VOTES)) {
         limitError = "vote limit reached";
         return;
       }
       const existingPart = this.sql().exec(`SELECT 1 FROM participants WHERE pid = ?`, pid).toArray();
-      if (existingPart.length === 0 && this.totalParticipantCount() >= MAX_CONVERSATION_PARTICIPANTS) {
+      if (this.participantLimitReached(existingPart.length > 0)) {
         limitError = "participant limit reached";
         return;
       }
@@ -1754,7 +1724,7 @@ export class Conversation extends DurableObject<Env> {
     const count = Number(
       this.sql().exec(`SELECT COUNT(*) AS n FROM statements WHERE status = 'rejected'`).one().n ?? 0,
     );
-    if (count <= MAX_REJECTED_STATEMENTS) return;
+    if (!gate.prune_rejected(nat(count))) return;
     this.sql().exec(
       `DELETE FROM statements
        WHERE status = 'rejected'
@@ -1774,22 +1744,13 @@ export class Conversation extends DurableObject<Env> {
     text: string,
     now: number,
     ipHash?: string | null,
-    targetStatusOverride?: "approved" | "pending" | "rejected",
-    options?: { skipRateLimitCheck?: boolean },
+    submission?: { readonly target: Status; readonly slotClaimed: boolean },
   ):
     | {
         ok: true;
         settings: ConversationSettings;
         trimmed: string;
-        utcDay: string;
-        pidKey: string;
-        pidTotal: number;
-        pidWindowCount: number;
-        pidInWindow: boolean;
-        pidWindowStart: number;
-        ipKey: string | null;
-        ipWindowCount: number;
-        ipWindowStart: number;
+        charges: readonly RateWrite[];
       }
     | { ok: false; error: string; code?: string; status?: number } {
     if (!this.isInitialized()) return { ok: false, error: "not found", code: "not_found", status: 404 };
@@ -1812,22 +1773,16 @@ export class Conversation extends DurableObject<Env> {
       this.pruneExpiredRateLimits(now, utcDay);
     }
 
-    const pidKey = `pid:${pid}`;
-    let pidTotal = 0;
-    let pidWindowCount = 0;
-    let pidInWindow = false;
-    let pidWindowStart = now;
-    const ipKey = ipHash ? `ip:${utcDay}:${ipHash}` : null;
-    let ipWindowCount = 0;
-    let ipWindowStart = now;
-
-    if (!options?.skipRateLimitCheck) {
+    const charges: RateWrite[] = [];
+    const scope = gate.scope(submission?.slotClaimed === true, Boolean(ipHash)).$;
+    if (scope !== "Exempt") {
       // 1. Per-pid rate limit: max 3 / 5min & max 10 total
+      const pidKey = `pid:${pid}`;
       const pidRow = this.sql()
         .exec(`SELECT count, window_start, total FROM rate_limits WHERE bucket_key = ?`, pidKey)
         .toArray()[0] as { count?: number; window_start?: number; total?: number } | undefined;
-      pidTotal = Number(pidRow?.total ?? 0);
-      if (pidTotal >= PID_MAX_TOTAL) {
+      const pidTotal = Number(pidRow?.total ?? 0);
+      if (gate.author_full(nat(pidTotal))) {
         return {
           ok: false,
           error: "submission limit reached for this participant",
@@ -1835,10 +1790,8 @@ export class Conversation extends DurableObject<Env> {
           status: 429,
         };
       }
-      pidWindowStart = Number(pidRow?.window_start ?? now);
-      pidInWindow = now - pidWindowStart < RATE_WINDOW_MS;
-      pidWindowCount = pidInWindow ? Number(pidRow?.count ?? 0) : 0;
-      if (pidWindowCount >= PID_MAX_PER_WINDOW) {
+      const author = reserve({ $: "Author" }, pidRow, now);
+      if (!author) {
         return {
           ok: false,
           error: "too many submissions, please wait a few minutes",
@@ -1847,19 +1800,16 @@ export class Conversation extends DurableObject<Env> {
         };
       }
 
+      charges.push({ key: pidKey, ...author, total: pidTotal + 1 });
+
       // 2. Salted daily-ephemeral hashed-IP rate limit: max 5 / 5min
-      if (ipKey) {
+      if (scope === "WithNetwork") {
+        const ipKey = `ip:${utcDay}:${ipHash}`;
         const ipRow = this.sql()
           .exec(`SELECT count, window_start FROM rate_limits WHERE bucket_key = ?`, ipKey)
           .toArray()[0] as { count?: number; window_start?: number } | undefined;
-        if (ipRow) {
-          const ws = Number(ipRow.window_start ?? now);
-          if (now - ws < RATE_WINDOW_MS) {
-            ipWindowCount = Number(ipRow.count ?? 0);
-            ipWindowStart = ws;
-          }
-        }
-        if (ipWindowCount >= IP_MAX_PER_WINDOW) {
+        const network = reserve({ $: "Network" }, ipRow, now);
+        if (!network) {
           return {
             ok: false,
             error: "too many submissions from this network, please wait",
@@ -1867,26 +1817,24 @@ export class Conversation extends DurableObject<Env> {
             status: 429,
           };
         }
+        charges.push({ key: ipKey, ...network, total: network.count });
       }
     }
 
     // 3. Separate caps for approved (500) and pending (500), never counting rejected
     const aiMod = normalizeAiModerationMode(settings.aiModeration) ?? "off";
-    const expectedStatus =
-      targetStatusOverride ?? (aiMod === "auto" ? "approved" : aiMod === "assist" ? "pending" : settings.autoApprove ? "approved" : "pending");
-    if (expectedStatus !== "rejected") {
-      const statusCap = expectedStatus === "approved" ? MAX_APPROVED_STATEMENTS : MAX_PENDING_STATEMENTS;
-      const statusCount = Number(
-        this.sql().exec(`SELECT COUNT(*) AS n FROM statements WHERE status = ?`, expectedStatus).one().n,
-      );
-      if (statusCount >= statusCap) {
-        return {
-          ok: false,
-          error: `${expectedStatus} statement limit reached`,
-          code: "statement_limit",
-          status: 400,
-        };
-      }
+    const expected = submission?.target ?? gate.expected(mode(aiMod, settings.autoApprove));
+    const expectedStatus = statusText[expected.$];
+    const count = expectedStatus === "rejected" ? 0 : Number(
+      this.sql().exec(`SELECT COUNT(*) AS n FROM statements WHERE status = ?`, expectedStatus).one().n,
+    );
+    if (gate.status_full(expected, nat(count))) {
+      return {
+        ok: false,
+        error: `${expectedStatus} statement limit reached`,
+        code: "statement_limit",
+        status: 400,
+      };
     }
 
     // 4. Duplicate normalized statement rejection (against approved + pending only)
@@ -1905,57 +1853,21 @@ export class Conversation extends DurableObject<Env> {
       }
     }
 
-    return {
-      ok: true,
-      settings,
-      trimmed,
-      utcDay,
-      pidKey,
-      pidTotal,
-      pidWindowCount,
-      pidInWindow,
-      pidWindowStart,
-      ipKey,
-      ipWindowCount,
-      ipWindowStart,
-    };
+    return { ok: true, settings, trimmed, charges };
   }
 
-  private recordSubmissionRateLimit(
-    pidKey: string,
-    pidTotal: number,
-    pidWindowCount: number,
-    pidInWindow: boolean,
-    pidWindowStart: number,
-    ipKey: string | null,
-    ipWindowCount: number,
-    ipWindowStart: number,
-    now: number,
-  ): void {
+  private recordRateLimit(row: RateWrite): void {
     this.sql().exec(
       `INSERT INTO rate_limits (bucket_key, count, window_start, total) VALUES (?, ?, ?, ?)
        ON CONFLICT(bucket_key) DO UPDATE SET
          count = excluded.count,
          window_start = excluded.window_start,
          total = excluded.total`,
-      pidKey,
-      pidWindowCount + 1,
-      pidInWindow ? pidWindowStart : now,
-      pidTotal + 1,
+      row.key,
+      row.count,
+      row.windowStart,
+      row.total,
     );
-    if (ipKey) {
-      this.sql().exec(
-        `INSERT INTO rate_limits (bucket_key, count, window_start, total) VALUES (?, ?, ?, ?)
-         ON CONFLICT(bucket_key) DO UPDATE SET
-           count = excluded.count,
-           window_start = excluded.window_start,
-           total = excluded.total`,
-        ipKey,
-        ipWindowCount + 1,
-        ipWindowStart,
-        ipWindowCount + 1,
-      );
-    }
   }
 
   /**
@@ -1986,17 +1898,7 @@ export class Conversation extends DurableObject<Env> {
       const check = this.checkSubmissionEligibility(pid, text, now, ipHash);
       if (!check.ok) return check;
       // M-02 / H2: Atomically claim the submission rate-limit slot BEFORE external AI moderation runs.
-      this.recordSubmissionRateLimit(
-        check.pidKey,
-        check.pidTotal,
-        check.pidWindowCount,
-        check.pidInWindow,
-        check.pidWindowStart,
-        check.ipKey,
-        check.ipWindowCount,
-        check.ipWindowStart,
-        now,
-      );
+      for (const row of check.charges) this.recordRateLimit(row);
       const aiModeration = normalizeAiModerationMode(check.settings.aiModeration) ?? "off";
       const approvedTexts =
         aiModeration === "off"
@@ -2055,42 +1957,12 @@ export class Conversation extends DurableObject<Env> {
           typeof options?.expectedSettingsRev === "number" &&
           options.expectedSettingsRev !== this.settingsRevision();
 
-        let targetStatus: "approved" | "pending" | "rejected";
-        if (settingsRevMismatch) {
-          // M-58: Moderation settings changed mid-flight; hold for human review.
-          targetStatus = "pending";
-        } else if (aiDecision) {
-          if (aiDecision.decision === "reject") {
-            targetStatus = "rejected";
-          } else if (aiDecision.decision === "approve" && aiMod !== "assist") {
-            targetStatus = "approved";
-          } else {
-            targetStatus = "pending";
-          }
-        } else if (aiMod !== "off") {
-          // M-34: Never fall back to autoApprove when AI moderation is enabled and aiDecision is absent.
-          targetStatus = "pending";
-        } else {
-          targetStatus = settingsPreview.autoApprove ? "approved" : "pending";
-        }
-
-        const check = this.checkSubmissionEligibility(pid, text, now, ipHash, targetStatus, {
-          skipRateLimitCheck: slotClaimed,
-        });
+        const target = gate.target(settingsRevMismatch, decision(aiDecision), mode(aiMod, settingsPreview.autoApprove));
+        const targetStatus = statusText[target.$];
+        const check = this.checkSubmissionEligibility(pid, text, now, ipHash, { target, slotClaimed });
         if (!check.ok) return check;
 
-        const {
-          settings,
-          trimmed,
-          pidKey,
-          pidTotal,
-          pidWindowCount,
-          pidInWindow,
-          pidWindowStart,
-          ipKey,
-          ipWindowCount,
-          ipWindowStart,
-        } = check;
+        const { settings, trimmed, charges } = check;
 
         const inferredLang =
           canonicalizeLocale(langHint) ??
@@ -2100,19 +1972,7 @@ export class Conversation extends DurableObject<Env> {
         const stmtLang: CanonicalLocale = aiDecision?.detectedLang ?? inferredLang;
         const moderationNote = aiDecision?.moderationNote ? aiDecision.moderationNote : null;
 
-        if (!slotClaimed) {
-          this.recordSubmissionRateLimit(
-            pidKey,
-            pidTotal,
-            pidWindowCount,
-            pidInWindow,
-            pidWindowStart,
-            ipKey,
-            ipWindowCount,
-            ipWindowStart,
-            now,
-          );
-        }
+        for (const row of charges) this.recordRateLimit(row);
         // C-F1: Do not create participant rows for rejected submissions.
         if (targetStatus !== "rejected") {
           this.touchParticipant(pid, now);
@@ -2234,8 +2094,8 @@ export class Conversation extends DurableObject<Env> {
         await this.scheduleMathAlarmIfNeeded(now);
       } else if (allowRefresh) {
         const lastAt = Number(this.getMeta("mathComputedAt") ?? "0");
-        const minInterval = mathMinIntervalMs(cache?.publicResult.nVotes ?? 0);
-        if (now - lastAt >= minInterval) {
+        const minInterval = gate.math_interval(nat(cache?.publicResult.nVotes ?? 0));
+        if (!cooling(now, lastAt, minInterval)) {
           fresh = await this.recomputeOnce(id, now);
         }
       }
@@ -2542,7 +2402,7 @@ export class Conversation extends DurableObject<Env> {
     const nGroups = math.result.groups.length;
     const nStatements = statements.length;
 
-    if (nParticipants < 4 || nGroups < 2 || nStatements < 3) {
+    if (!gate.can_synthesize(nat(nParticipants), nGroups, nStatements)) {
       return {
         response: {
           status: "insufficient",
@@ -2610,7 +2470,7 @@ export class Conversation extends DurableObject<Env> {
 
       // 資料有變動（或 deterministic 暫代快取等待冷卻期滿）：未滿冷卻時間前沿用已驗證快取
       const cooldownMs = resolveSynthesisCooldownMs(this.env?.SYNTHESIS_COOLDOWN_MS);
-      if (now - cached.generatedAt < cooldownMs) {
+      if (cooling(now, cached.generatedAt, cooldownMs)) {
         return { response: { ...cached, isStale: cached.mathRevision !== currentRevision } };
       }
 
@@ -2632,7 +2492,7 @@ export class Conversation extends DurableObject<Env> {
     if (rawFailure) {
       try {
         const failure = JSON.parse(rawFailure) as { failedAt: number; retryAfter: number; reason: string };
-        if (now < failure.retryAfter) {
+        if (gate.circuit_open(nat(now), nat(failure.retryAfter))) {
           if (cached && cached.status === "ready") {
             return { response: { ...cached, isStale: cached.mathRevision !== currentRevision } };
           }
@@ -2655,7 +2515,7 @@ export class Conversation extends DurableObject<Env> {
     if (rawPending) {
       try {
         const pending = JSON.parse(rawPending) as { jobId: string; sourceRevision: number; startedAt: number };
-        if (now - pending.startedAt < SYNTHESIS_PENDING_TIMEOUT_MS) {
+        if (cooling(now, pending.startedAt, SYNTHESIS_PENDING_TIMEOUT_MS)) {
           if (cached) {
             return { response: { ...cached, isStale: true, refreshPending: true } };
           }
@@ -2807,11 +2667,7 @@ export class Conversation extends DurableObject<Env> {
       return { ok: true };
     }
     const statements = stmtRes.statements;
-    if (
-      math.result.nParticipantsClustered < 4 ||
-      math.result.groups.length < 2 ||
-      statements.length < 3
-    ) {
+    if (!gate.can_synthesize(nat(math.result.nParticipantsClustered), math.result.groups.length, statements.length)) {
       this.setMeta("synthesis_pending", "");
       return { ok: true };
     }
@@ -3162,7 +3018,7 @@ export class Conversation extends DurableObject<Env> {
     const raw = this.getMeta(this.translationFailureMetaKey(kind, keyPart));
     if (!raw) return false;
     const failedAt = Number(raw);
-    return Number.isFinite(failedAt) && failedAt > 0 && now - failedAt < TRANSLATION_FAILURE_BACKOFF_MS;
+    return Number.isFinite(failedAt) && failedAt > 0 && cooling(now, failedAt, TRANSLATION_FAILURE_BACKOFF_MS);
   }
 
   private recordTranslationFailure(
@@ -3202,7 +3058,7 @@ export class Conversation extends DurableObject<Env> {
       // only ever delete expired marker keys, never an unrelated meta row.
       if (!key.startsWith(prefix)) continue;
       const failedAt = Number(row.value);
-      if (!Number.isFinite(failedAt) || now - failedAt >= TRANSLATION_FAILURE_BACKOFF_MS) {
+      if (!Number.isFinite(failedAt) || !cooling(now, failedAt, TRANSLATION_FAILURE_BACKOFF_MS)) {
         this.sql().exec(`DELETE FROM meta WHERE key = ?`, key);
       }
     }
@@ -3568,7 +3424,7 @@ export class Conversation extends DurableObject<Env> {
 
     // Unpinned callers (HTTP /synthesis/translate without expectedGeneratedAt) retry once
     // if a newer ready synthesis supersedes the prior revision mid-flight instead of failing with 404.
-    const maxAttempts = expectedGeneratedAt === undefined ? 2 : 1;
+    const maxAttempts = gate.translation_attempts(expectedGeneratedAt !== undefined);
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const ready = this.readReadySynthesis();
       if (!ready || !isSynthesisPrivacyCurrent(ready)) {
@@ -3593,7 +3449,7 @@ export class Conversation extends DurableObject<Env> {
       }
       // Keep /synthesis/translate consistent with /synthesis: never serve or cache a gutted
       // single-group translation while the conversation has insufficient groups/participants.
-      if (math && (math.result.nParticipantsClustered < 4 || math.result.groups.length < 2)) {
+      if (math && !gate.enough_groups(nat(math.result.nParticipantsClustered), math.result.groups.length)) {
         return { ok: false, error: "synthesis not ready", status: 404 };
       }
       const publicSynthesis = math ? dropUnreportableGroups(afterMathReady, math.result) : afterMathReady;
@@ -3663,7 +3519,7 @@ export class Conversation extends DurableObject<Env> {
         return { ok: false, error: "synthesis not ready", status: 404 };
       }
       if (latestReady.generatedAt !== afterMathReady.generatedAt) {
-        if (expectedGeneratedAt === undefined && attempt + 1 < maxAttempts) {
+        if (attempt + 1 < maxAttempts) {
           continue;
         }
         return { ok: false, error: "synthesis not ready", status: 404 };
@@ -3685,8 +3541,10 @@ export class Conversation extends DurableObject<Env> {
       const effectiveMath = latestMath ?? math;
       if (
         effectiveMath &&
-        (effectiveMath.result.nParticipantsClustered < 4 ||
-          (Array.isArray(effectiveMath.result.groups) && effectiveMath.result.groups.length < 2))
+        !gate.enough_groups(
+          nat(effectiveMath.result.nParticipantsClustered),
+          Array.isArray(effectiveMath.result.groups) ? effectiveMath.result.groups.length : nat(Infinity),
+        )
       ) {
         return { ok: false, error: "synthesis not ready", status: 404 };
       }
@@ -3812,7 +3670,7 @@ export class Conversation extends DurableObject<Env> {
       if (
         !Array.isArray(requestedSids) ||
         requestedSids.length === 0 ||
-        requestedSids.length > MAX_APPROVED_STATEMENTS ||
+        gate.overflow(requestedSids.length, MAX_APPROVED_STATEMENTS) ||
         !requestedSids.every((s) => typeof s === "number" && Number.isInteger(s) && s > 0)
       ) {
         return {
@@ -3826,7 +3684,7 @@ export class Conversation extends DurableObject<Env> {
 
     // M-12: Per-poll cooldown (60s) on admin translation refresh.
     const lastRefreshAt = Number(this.getMeta("lastTranslationRefreshAt") ?? "0");
-    if (lastRefreshAt > 0 && now - lastRefreshAt < TRANSLATION_REFRESH_COOLDOWN_MS) {
+    if (lastRefreshAt > 0 && cooling(now, lastRefreshAt, TRANSLATION_REFRESH_COOLDOWN_MS)) {
       return {
         ok: false,
         error: "translation refresh cooldown active, please wait",
@@ -3960,7 +3818,7 @@ export class Conversation extends DurableObject<Env> {
       }
       const entries = Object.entries(input.titleTranslations);
       rawItemCount += entries.length;
-      if (rawItemCount > MAX_UPSERT_TRANSLATION_ITEMS) {
+      if (gate.overflow(rawItemCount, MAX_UPSERT_TRANSLATION_ITEMS)) {
         return { ok: false, error: `too many translation items (max ${MAX_UPSERT_TRANSLATION_ITEMS})`, status: 400 };
       }
       for (const [k, v] of entries) {
@@ -3981,7 +3839,7 @@ export class Conversation extends DurableObject<Env> {
       }
       const entries = Object.entries(input.descriptionTranslations);
       rawItemCount += entries.length;
-      if (rawItemCount > MAX_UPSERT_TRANSLATION_ITEMS) {
+      if (gate.overflow(rawItemCount, MAX_UPSERT_TRANSLATION_ITEMS)) {
         return { ok: false, error: `too many translation items (max ${MAX_UPSERT_TRANSLATION_ITEMS})`, status: 400 };
       }
       for (const [k, v] of entries) {
@@ -4010,7 +3868,7 @@ export class Conversation extends DurableObject<Env> {
     if (input.statementTranslations !== undefined) {
       if (Array.isArray(input.statementTranslations)) {
         rawItemCount += input.statementTranslations.length;
-        if (rawItemCount > MAX_UPSERT_TRANSLATION_ITEMS) {
+        if (gate.overflow(rawItemCount, MAX_UPSERT_TRANSLATION_ITEMS)) {
           return { ok: false, error: `too many translation items (max ${MAX_UPSERT_TRANSLATION_ITEMS})`, status: 400 };
         }
         for (const item of input.statementTranslations) {
@@ -4032,7 +3890,7 @@ export class Conversation extends DurableObject<Env> {
           if (!sidMap || typeof sidMap !== "object" || Array.isArray(sidMap)) continue;
           const sidEntries = Object.entries(sidMap);
           rawItemCount += sidEntries.length;
-          if (rawItemCount > MAX_UPSERT_TRANSLATION_ITEMS) {
+          if (gate.overflow(rawItemCount, MAX_UPSERT_TRANSLATION_ITEMS)) {
             return { ok: false, error: `too many translation items (max ${MAX_UPSERT_TRANSLATION_ITEMS})`, status: 400 };
           }
           for (const [sidKey, txt] of sidEntries) {
@@ -4058,7 +3916,7 @@ export class Conversation extends DurableObject<Env> {
       for (const [langKey, arr] of Object.entries(input.seedTranslations)) {
         if (!Array.isArray(arr)) continue;
         rawItemCount += arr.length;
-        if (rawItemCount > MAX_UPSERT_TRANSLATION_ITEMS) {
+        if (gate.overflow(rawItemCount, MAX_UPSERT_TRANSLATION_ITEMS)) {
           return { ok: false, error: `too many translation items (max ${MAX_UPSERT_TRANSLATION_ITEMS})`, status: 400 };
         }
         for (let i = 0; i < Math.min(seedSids.length, arr.length); i++) {
@@ -4285,13 +4143,13 @@ export class Conversation extends DurableObject<Env> {
     const stmtOrigLang =
       canonicalizeLocale(typeof rows[0]!.original_lang === "string" ? rows[0]!.original_lang : null) ??
       this.getOriginalLang(settings);
-    const status = action === "approve" ? "approved" : "rejected";
+    const status = statusText[gate.human(action === "approve").$];
     if (prevStatus === status) return { ok: true };
     if (status === "approved") {
       const approvedCount = Number(
         this.sql().exec(`SELECT COUNT(*) AS n FROM statements WHERE status = 'approved'`).one().n,
       );
-      if (approvedCount >= MAX_APPROVED_STATEMENTS) {
+      if (gate.status_full({ $: "Approved" }, nat(approvedCount))) {
         return { ok: false, error: "approved statement limit reached" };
       }
     }
@@ -4413,10 +4271,10 @@ export class Conversation extends DurableObject<Env> {
         const stmtOrigLang =
           canonicalizeLocale(typeof rows[0]!.original_lang === "string" ? rows[0]!.original_lang : null) ??
           defaultOrigLang;
-        const nextStatus = item.action === "approve" ? "approved" : "rejected";
+        const nextStatus = statusText[gate.human(item.action === "approve").$];
         if (prevStatus === nextStatus) continue;
         if (nextStatus === "approved") {
-          if (approvedCount >= MAX_APPROVED_STATEMENTS) {
+          if (gate.status_full({ $: "Approved" }, nat(approvedCount))) {
             skipped++;
             continue;
           }
@@ -4492,7 +4350,7 @@ export class Conversation extends DurableObject<Env> {
     const approvedCount = Number(
       this.sql().exec(`SELECT COUNT(*) AS n FROM statements WHERE status = 'approved'`).one().n,
     );
-    if (approvedCount >= MAX_APPROVED_STATEMENTS) {
+    if (gate.status_full({ $: "Approved" }, nat(approvedCount))) {
       return { ok: false, error: "approved statement limit reached" };
     }
     this.migrate();
@@ -4537,7 +4395,7 @@ export class Conversation extends DurableObject<Env> {
 
     // M-12: Enforce per-poll 60-second cooldown on forced synthesis refresh.
     const lastRefreshAt = Number(this.getMeta("lastSynthesisForceRefreshAt") ?? "0");
-    if (lastRefreshAt > 0 && now - lastRefreshAt < SYNTHESIS_FORCE_REFRESH_COOLDOWN_MS) {
+    if (lastRefreshAt > 0 && cooling(now, lastRefreshAt, SYNTHESIS_FORCE_REFRESH_COOLDOWN_MS)) {
       return {
         ok: false,
         error: "synthesis refresh cooldown active, please wait",
@@ -4857,8 +4715,8 @@ export class Conversation extends DurableObject<Env> {
   async checkExportPolicyGen(expectedGen: number): Promise<boolean> {
     if (!this.isInitialized()) return false;
     const settings = this.settings();
-    if (!settings || !settings.openData) return false;
-    return this.exportPolicyGen() === expectedGen;
+    if (typeof expectedGen !== "number") return false;
+    return !revoked({ open: Boolean(settings?.openData), shard: false, stored: this.exportPolicyGen() }, expectedGen);
   }
 
   async dumpLocalVotesBatch(
@@ -4875,13 +4733,8 @@ export class Conversation extends DurableObject<Env> {
     // C-F7 & M-59: Defense-in-depth revocation & policy check when export policy options are supplied.
     if (options && !options.isAdmin) {
       const settings = this.settings();
-      if (!settings?.openData) {
-        return { votes: [], nextCursor: null, revoked: true };
-      }
-      if (
-        typeof options.expectedExportPolicyGen === "number" &&
-        this.exportPolicyGen() !== options.expectedExportPolicyGen
-      ) {
+      const policy = { open: Boolean(settings?.openData), shard: false, stored: this.exportPolicyGen() };
+      if (revoked(policy, options.expectedExportPolicyGen)) {
         return { votes: [], nextCursor: null, revoked: true };
       }
     }
@@ -5039,7 +4892,9 @@ export class Conversation extends DurableObject<Env> {
     options?: ReserveCreationOptions,
   ): Promise<{ ok: boolean; error?: string }> {
     // M-05: Trusted operators (e.g. MCP_ADMIN_TOKEN) bypass anonymous global/per-IP caps.
-    if (options?.trusted === true) {
+    const ipHash = typeof options?.ipHash === "string" ? options.ipHash.trim() : "";
+    const scope = gate.scope(options?.trusted === true, Boolean(ipHash)).$;
+    if (scope === "Exempt") {
       return { ok: true };
     }
     this.migrate();
@@ -5047,7 +4902,6 @@ export class Conversation extends DurableObject<Env> {
     const dayMs = 24 * hourMs;
     const hourAgo = now - hourMs;
     const dayAgo = now - dayMs;
-    const ipHash = typeof options?.ipHash === "string" && options.ipHash.trim() ? options.ipHash.trim() : null;
 
     return this.ctx.storage.transactionSync(() => {
       const sql = this.sql();
@@ -5056,72 +4910,39 @@ export class Conversation extends DurableObject<Env> {
       sql.exec(`DELETE FROM rate_limits WHERE bucket_key LIKE 'create_ip_d:%' AND window_start < ?`, dayAgo);
 
       // M-05: Enforce per-IP caps (3/hour, 8/day) BEFORE checking/consuming the global cap (10/hour, 50/day).
-      let ipHourKey: string | null = null;
-      let ipHourCount = 0;
-      let ipHourStart = now;
-      let ipDayKey: string | null = null;
-      let ipDayCount = 0;
-      let ipDayStart = now;
+      const charges: RateWrite[] = [];
 
-      if (ipHash) {
-        ipHourKey = `create_ip_h:${ipHash}`;
+      if (scope === "WithNetwork") {
+        const ipHourKey = `create_ip_h:${ipHash}`;
         const hRow = sql
           .exec(`SELECT count, window_start FROM rate_limits WHERE bucket_key = ?`, ipHourKey)
           .toArray()[0] as { count?: number; window_start?: number } | undefined;
-        if (hRow && now - Number(hRow.window_start ?? 0) < hourMs) {
-          ipHourCount = Number(hRow.count ?? 0);
-          ipHourStart = Number(hRow.window_start ?? now);
-        }
-        if (ipHourCount >= CREATE_IP_PER_HOUR) {
+        const hour = reserve({ $: "Hour" }, hRow, now);
+        if (!hour) {
           return { ok: false, error: "creation rate limit reached for this network, try again later" };
         }
 
-        ipDayKey = `create_ip_d:${ipHash}`;
+        const ipDayKey = `create_ip_d:${ipHash}`;
         const dRow = sql
           .exec(`SELECT count, window_start FROM rate_limits WHERE bucket_key = ?`, ipDayKey)
           .toArray()[0] as { count?: number; window_start?: number } | undefined;
-        if (dRow && now - Number(dRow.window_start ?? 0) < dayMs) {
-          ipDayCount = Number(dRow.count ?? 0);
-          ipDayStart = Number(dRow.window_start ?? now);
-        }
-        if (ipDayCount >= CREATE_IP_PER_DAY) {
+        const day = reserve({ $: "Day" }, dRow, now);
+        if (!day) {
           return { ok: false, error: "daily creation rate limit reached for this network, try again later" };
         }
+        charges.push({ key: ipHourKey, ...hour, total: hour.count }, { key: ipDayKey, ...day, total: day.count });
       }
 
       const lastHour = Number(
         sql.exec(`SELECT COUNT(*) AS n FROM creation_log WHERE ts >= ?`, hourAgo).one().n,
       );
       const lastDay = Number(sql.exec(`SELECT COUNT(*) AS n FROM creation_log`).one().n);
-      if (lastHour >= CREATE_PER_HOUR || lastDay >= CREATE_PER_DAY) {
+      if (gate.creation_full(nat(lastHour), nat(lastDay))) {
         return { ok: false, error: "creation rate limit reached, try again later" };
       }
 
       sql.exec(`INSERT INTO creation_log (ts) VALUES (?)`, now);
-      if (ipHourKey && ipDayKey) {
-        sql.exec(
-          `INSERT INTO rate_limits (bucket_key, count, window_start, total) VALUES (?, ?, ?, ?)
-           ON CONFLICT(bucket_key) DO UPDATE SET
-             count = excluded.count,
-             window_start = excluded.window_start,
-             total = excluded.total`,
-          ipHourKey,
-          ipHourCount + 1,
-          ipHourStart,
-          ipHourCount + 1,
-        );
-        sql.exec(
-          `INSERT INTO rate_limits (bucket_key, count, window_start, total) VALUES (?, ?, ?, ?)
-           ON CONFLICT(bucket_key) DO UPDATE SET
-             count = excluded.count,
-             window_start = excluded.window_start,
-             total = excluded.total`,
-          ipDayKey,
-          ipDayCount + 1,
-          ipDayStart,
-          ipDayCount + 1,
-        );
-      }
+      for (const row of charges) this.recordRateLimit(row);
       return { ok: true };
     });
   }
