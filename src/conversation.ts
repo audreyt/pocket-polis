@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { computeMath, MIN_GROUP_STATS_SIZE, privacySafeMathResult } from "./math/pipeline";
 import { projectSingleParticipant } from "./math/pca";
+import { voteChange } from "./core/ballot";
 import { logEvent } from "./log";
 import {
   coarsenVoteTimestamp,
@@ -1708,7 +1709,8 @@ export class Conversation extends DurableObject<Env> {
 
       this.touchParticipant(pid, now);
 
-      if (prev !== value) {
+      const delta = voteChange(prev, value);
+      if (delta) {
         this.sql().exec(
           `INSERT INTO votes (pid, sid, value, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
            ON CONFLICT(pid, sid) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
@@ -1718,11 +1720,7 @@ export class Conversation extends DurableObject<Env> {
           now,
           now,
         );
-        // 反正規化計數欄：新票 +1；改票則舊方向 -1、新方向 +1
-        const delta = { agrees: 0, disagrees: 0, passes: 0 };
-        const col = (v: VoteValue) => (v === 1 ? "agrees" : v === -1 ? "disagrees" : "passes");
-        delta[col(value)] += 1;
-        if (prev !== null) delta[col(prev)] -= 1;
+        // 反正規化計數欄：新票 +1；改票則舊方向 -1、新方向 +1（定律見 core/ballot）
         this.sql().exec(
           `UPDATE statements SET agrees = agrees + ?, disagrees = disagrees + ?, passes = passes + ? WHERE sid = ?`,
           delta.agrees,

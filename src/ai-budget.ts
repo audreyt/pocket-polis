@@ -15,6 +15,9 @@
  * Queues are a separate meter (operations), not neurons.
  */
 
+import { codeUnits } from "./core/host";
+import random from "./core/random.generated.mjs";
+
 export const NEURONS_PER_M_INPUT = 9091;
 export const NEURONS_PER_M_OUTPUT = 27273;
 export const FREE_NEURONS_PER_DAY = 10_000;
@@ -163,21 +166,13 @@ export function resolveVoteShardCount(raw?: string): number {
   return n >= 1 && n <= MAX_VOTE_SHARD_COUNT ? n : DEFAULT_VOTE_SHARD_COUNT;
 }
 
-const FNV_OFFSET_BASIS = 0x811c9dc5;
-const FNV_PRIME = 0x01000193;
-
-/** 32-bit FNV-1a over the UTF-16 code units of `input`. */
+/** 32-bit FNV-1a over the UTF-16 code units of `input` (core/random). */
 export function fnv1a(input: string): number {
-  let hash = FNV_OFFSET_BASIS;
-  for (let i = 0; i < input.length; i++) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, FNV_PRIME);
-  }
-  return hash >>> 0;
+  return random.hash(codeUnits(input));
 }
 
 export function shardIndexForPid(pid: string, shardCount = DEFAULT_VOTE_SHARD_COUNT): number {
-  return fnv1a(pid) % Math.max(1, Math.floor(shardCount));
+  return random.shard(codeUnits(pid), Math.max(0, Math.floor(shardCount)));
 }
 
 export function voteShardName(conversationId: string, shardId: number): string {

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { accessibleTextColor, el, formatNumber, formatTime, statementRowAttrs } from "../public/js/common.js";
 import { projectLocalParticipant } from "../public/js/opinion-map.js";
 import { encodeQrMatrix, qrSvgString } from "../public/js/qr.js";
+import { laneFiles, lanes } from "../scripts/core.mjs";
 import { resolveQueueName } from "../scripts/ensure-queue.mjs";
 import { STRINGS } from "../public/js/i18n.js";
 
@@ -743,6 +744,13 @@ describe("el() 選填子節點", () => {
     } finally {
       delete globalThis.document;
     }
+  });
+});
+
+describe("已驗證核心（core/）", () => {
+  it("產生的模組、核心、定律與證明都和 core.lock.json 一致；改了任何一個就得重新證明", () => {
+    const lock = JSON.parse(read("core/core.lock.json"));
+    expect(Object.assign({}, ...lanes().map(laneFiles))).toEqual(lock.files);
   });
 });
 

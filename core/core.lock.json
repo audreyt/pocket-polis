@@ -1,0 +1,13 @@
+{
+  "bend": "bend 2.0.41",
+  "files": {
+    "core/ballot/kernel.bend": "6dfebaf10c68638a27e709c2744744272e635011741481b34118e53711d8045d",
+    "core/ballot/LAWS.bend": "cb64bd8422d6cf0e75859a23fea591e575b96315d1254edff993368ac5551cb2",
+    "core/ballot/PROOF.bend": "ff50a9ab60be336a07a990f24cd6b7fc3470c93de9948d56257c56c660f75d56",
+    "src/core/ballot.generated.mjs": "f3df6ea9a677b46ddc66018590af355164fd0e85d913bda913c3b51ccec302fe",
+    "core/random/kernel.bend": "0203e9e1883a9019d47ea27f81b26a69291b756b7ccb761e179825f9aaa0f402",
+    "core/random/LAWS.bend": "d3438882d5da60a361cf2dd74ce5e5904d367154c813c5287834d26b17fe0878",
+    "core/random/PROOF.bend": "eec0cdb96b93f8e382ca6523811a08b4921a10dfd565ea5b4072f9a8e583488e",
+    "src/core/random.generated.mjs": "9e02591e272b7c0550e865fc897bcf977d72e2ca97694c2343434b63e30eec46"
+  }
+}

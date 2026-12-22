@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { fnv1a, shardIndexForPid, voteShardName } from "./ai-budget";
+import { voteChange } from "./core/ballot";
 import { coarsenVoteTimestamp } from "./export";
 import { logEvent } from "./log";
 import type { VoteValue } from "./math/types";
@@ -368,7 +369,7 @@ export class VoteShard extends DurableObject<Env> {
       };
     }
 
-    const changed = prev !== value;
+    const changed = voteChange(prev, value) !== null;
     if (changed) {
       this.sql().exec(
         `INSERT INTO votes (pid, sid, value, created_at, updated_at) VALUES (?, ?, ?, ?, ?)

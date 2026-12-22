@@ -1,0 +1,25 @@
+import Base
+import ./kernel.bend as K
+
+# Every participant has a shard that exists, even if the count says zero.
+law every_participant_has_a_shard:
+  for units: List<U32>
+  for +count: Nat
+  {Nat.is_lt(K.shard(units, count), K.width(count)) == True{} : Bool}
+
+# Stored votes were placed by exactly this hash. A text starts from the offset
+# basis, and each unit is mixed in before the multiplication, from left to right.
+# Any other constant or order would send a returning participant to a new shard.
+law an_empty_text_has_the_offset_basis:
+  {K.hash([]) == 2166136261 : U32}
+
+law a_unit_is_mixed_in_before_the_product:
+  for u: U32
+  for rest: List<U32>
+  for h: U32
+  {K.fold(u <> rest, h) == K.fold(rest, U32.mul(U32.xor(h, u), 16777619)) : U32}
+
+# The generator only counts. What it drew never feeds back into its state.
+law the_state_is_a_counter:
+  for s: U32
+  {K.state_of(K.step(s)) == U32.add(s, 1831565813) : U32}
