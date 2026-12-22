@@ -36,7 +36,7 @@ declare const kernel: {
   readonly consensus: (cells: Cells, agree: boolean, floor: number) => boolean;
   readonly across: (cells: Cells) => Rate;
   readonly candidate: (rep: boolean, rate: Rate) => boolean;
-  readonly strength: (cells: BendList<BendMaybe<Cell>>, floor: BendMaybe<number>, weakest: Rate, absent: boolean) => Rate;
+  readonly strength: (cells: BendList<BendMaybe<Cell>>, floor: BendMaybe<Rate>, weakest: Rate, absent: boolean) => Rate;
   readonly citations: () => number;
   readonly total: (xs: Entries) => Total;
   readonly count: (xs: Entries, who: BendMaybe<number>) => number;

@@ -123,8 +123,8 @@ export function rankConsensusSids(
   const { encode, decode } = identifiers(pool);
   const entries = pool.map((sid): Entry => {
     const p = consensusMinProbMap?.get(sid);
-    const floor: BendMaybe<number> = p === undefined ? { $: "None" }
-      : { $: "Some", value: nat(Math.min(1, p) * 1e12) };
+    const floor: BendMaybe<Rate> = p === undefined ? { $: "None" }
+      : { $: "Some", value: { $: "Rate", votes: nat(Math.min(1, p) * 1e12), total: 1e12 } };
     const cells = groups.map(({ id }): BendMaybe<Cell> => {
       const row = groupStatsMap.get(id);
       return row?.size ? { $: "Some", value: cell(row.get(sid)) } : { $: "None" };

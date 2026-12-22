@@ -359,10 +359,8 @@ function $missing(_floor_0, _weakest_0) {
   if (_floor_0.$ === "None") {
     return $lesser(_weakest_0, {$: "Rate", "votes": 1, "total": 2});
   } else {
-    const _p_0 = _floor_0["value"];
-    const _x_0 = (1000000 );
-    const _x_1 = (1000000 );
-    return {$: "Rate", "votes": _p_0, "total": nat_chk(_x_0 * _x_1)};
+    const _r_0 = _floor_0["value"];
+    return _r_0;
   }
 }
 

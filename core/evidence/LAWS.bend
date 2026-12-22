@@ -100,7 +100,7 @@ law sixty_counts:
 # A withheld row cannot demote every statement in the ranking.
 law empty_rows_do_not_rank:
   for rest: List<Maybe<K.Cell>>
-  for floor: Maybe<Nat>
+  for floor: Maybe<K.Rate>
   for weakest: K.Rate
   for missing: Bool
   {K.strength(None{} <> rest, floor, weakest, missing) == K.strength(rest, floor, weakest, missing) : K.Rate}

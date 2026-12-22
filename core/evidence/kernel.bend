@@ -125,14 +125,14 @@ def candidate(rep: Bool, +r: Rate) -> Bool:
 
 # Ranking skips empty rows, unlike consensus admission. A missing cell in
 # a nonempty row uses the pipeline floor or caps the strength at one half.
-def missing(floor: Maybe<Nat>, weakest: Rate) -> Rate:
+def missing(floor: Maybe<Rate>, weakest: Rate) -> Rate:
   match floor:
     case None{}:
       lesser(weakest, Rate{1n, 2n})
-    case Some{p}:
-      Rate{p, Nat.mul(1000000n, 1000000n)}
+    case Some{r}:
+      r
 
-def strength(cells: List<Maybe<Cell>>, floor: Maybe<Nat>, +weakest: Rate, absent: Bool) -> Rate:
+def strength(cells: List<Maybe<Cell>>, floor: Maybe<Rate>, +weakest: Rate, absent: Bool) -> Rate:
   match cells:
     case Nil{}:
       Bool.pick(Rate, absent, missing(floor, weakest), weakest)
