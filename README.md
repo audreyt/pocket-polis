@@ -27,6 +27,7 @@ Cloudflare Worker (routing, validation, security headers, Workers Cache, static 
 Durable Object "Conversation" (one per conversation)
    ├─ built-in SQLite: statements / votes / participants / synthesis cache
    ├─ math pipeline (src/math/*): recomputed on change, cached
+   ├─ verified core (core/*): proved decisions in Bend, emitted as JavaScript
    └─ AI queue consumer: Workers AI (@cf/google/gemma-4-26b-a4b-it) via Cloudflare Queues
 ```
 
@@ -65,6 +66,10 @@ npx --yes github:audreyt/pocket-polis install-skill
 ## Algorithm fidelity
 
 The mathematical Polis pipeline (PCA, k-means clustering, consensus detection, and representativeness) is a clean-room reimplementation from the published Polis literature ([compdemocracy.org/algorithms](https://compdemocracy.org/algorithms/), Small et al. 2021); no code from the AGPL upstream is used. The native sensemaking pipeline draws design concepts from [g0v/sensemaker-frontend](https://github.com/g0v/sensemaker-frontend/tree/6303d8), [bestian/sensemaker-backend](https://github.com/bestian/sensemaker-backend/tree/164a71), and [bestian/sensemaking-tools](https://github.com/bestian/sensemaking-tools/tree/b5fb897b13c3f25aaffb8fb0d453b4defde1962a), re-architected for serverless execution. Validated against the official Polis open datasets (CC BY 4.0) — see [docs/validation-opendata.md](docs/validation-opendata.md): on vTaiwan UberX, Brexit, and Bowling Green the group count matches the official runs exactly, with Adjusted Rand Index 0.78–0.86 and purity 0.94–0.96; the largest dataset (225k votes, 607 statements, 2,010 participants) computes in 236 ms. Known deviations: [docs/algorithm.md](docs/algorithm.md).
+
+## Verified core
+
+The decisions of the Worker are written in [Bend](https://github.com/bendlang/bend) and come with 494 laws that a proof checker verifies for every input: how votes are counted, who may vote and administer, what AI may spend and approve, which counts may be published, how people are grouped, and how exports are quoted. The Worker runs the JavaScript that Bend emits. SQL, HTTP, signatures and AI calls stay in TypeScript. [core/README.md](core/README.md) lists the kernels, how to change one, and what the laws do not cover.
 
 ## License and naming
 

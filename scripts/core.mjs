@@ -3,10 +3,9 @@
 //
 //   node scripts/core.mjs build       prove every lane, then emit src/core/<lane>.generated.mjs
 //   node scripts/core.mjs check       prove again and compare with the committed files
-//   node scripts/core.mjs roundtrip   compare each kernel with its Rattle translation, in Bend
-//   node scripts/core.mjs translate   write one Rattle crate per lane to OUT
+//   node scripts/core.mjs roundtrip   write one Rattle crate per lane to OUT and prove it equal
 //
-// roundtrip and translate need a bend2rattle checkout in BEND2RATTLE_ROOT.
+// roundtrip needs a bend2rattle checkout in BEND2RATTLE_ROOT.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -78,34 +77,27 @@ function check() {
   }
 }
 
-function bend2rattle(args) {
+/** Bend reads every crate back and proves that it means the same as the kernel. */
+function roundtrip(out) {
+  if (!out) throw new Error("usage: node scripts/core.mjs roundtrip OUT");
   const checkout = process.env.BEND2RATTLE_ROOT;
   if (!checkout) throw new Error("set BEND2RATTLE_ROOT to a bend2rattle checkout");
-  return run("bun", args, { cwd: checkout });
-}
-
-function roundtrip(depth = "16") {
-  const kernels = lanes().map((lane) => join(root, "core", lane, "kernel.bend"));
-  console.log(bend2rattle(["scripts/roundtrip.ts", "--depth", depth, ...kernels]).trim());
-}
-
-function translate(out) {
-  if (!out) throw new Error("usage: node scripts/core.mjs translate OUT");
   for (const lane of lanes()) {
     const at = (name) => join(root, "core", lane, name);
-    const args = ["--compiler-lock", "bend-compiler.lock.json", "--structural", "--laws-module"];
+    const args = ["--compiler-lock", "bend-compiler.lock.json", "--structural", "--read-back", "--laws-module"];
     args.push("--kernel", at("kernel.bend"), "--laws", at("LAWS.bend"), "--proof", at("PROOF.bend"));
-    console.log(bend2rattle(["src/cli.ts", ...args, "--crate-name", `polis_${lane}`, "--out", resolve(out, lane)]).trim());
+    args.push("--crate-name", `polis_${lane}`, "--out", resolve(out, lane));
+    console.log(run("bun", ["src/cli.ts", ...args], { cwd: checkout }).trim());
   }
 }
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
-  const commands = { build, check, roundtrip, translate };
+  const commands = { build, check, roundtrip };
   const [name, ...args] = process.argv.slice(2);
   const command = Object.hasOwn(commands, name ?? "") ? commands[name] : null;
   if (!command) {
-    console.error("usage: node scripts/core.mjs build | check | roundtrip [DEPTH] | translate OUT");
+    console.error("usage: node scripts/core.mjs build | check | roundtrip OUT");
     process.exit(2);
   }
   command(...args);
