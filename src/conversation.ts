@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { computeMath, MIN_GROUP_STATS_SIZE, privacySafeMathResult } from "./math/pipeline";
 import { projectSingleParticipant } from "./math/pca";
 import { voteChange } from "./core/ballot";
+import { pickNextStatementLocally } from "./core/door";
 import { settled } from "./core/privacy";
 import { admissionLimit, cooling, decision, gate, mode, nat, reserve, retry, revoked, statusText, type Status } from "./core/gate";
 import { logEvent } from "./log";
@@ -1609,34 +1610,11 @@ export class Conversation extends DurableObject<Env> {
          WHERE status = 'approved'`,
       )
       .toArray();
-    let votedApproved = 0;
-    const unvoted: Array<{ sid: number; text: string; vc: number }> = [];
-    for (const r of approvedRows) {
-      const sid = Number(r.sid);
-      if (votedSet.has(sid)) {
-        votedApproved++;
-      } else {
-        unvoted.push({ sid, text: String(r.text), vc: Number(r.vc) });
-      }
-    }
-    const progress = { voted: votedApproved, total: approvedRows.length };
-    if (unvoted.length === 0) return { statement: null, progress };
     // 票數較少的意見優先被抽到（加速冷啟動的資料蒐集），加權隨機
-    const weights = unvoted.map((r) => 1 / (1 + r.vc));
-    const total = weights.reduce((a, b) => a + b, 0);
-    let t = Math.random() * total;
-    let picked = unvoted[0]!;
-    for (let i = 0; i < unvoted.length; i++) {
-      t -= weights[i]!;
-      if (t <= 0) {
-        picked = unvoted[i]!;
-        break;
-      }
-    }
-    return {
-      statement: { sid: picked.sid, text: picked.text },
-      progress,
-    };
+    return pickNextStatementLocally(
+      approvedRows.map((r) => ({ sid: Number(r.sid), text: String(r.text), voteCount: Number(r.vc) })),
+      votedSet,
+    );
   }
 
   private participantLimitReached(existing: boolean): boolean {

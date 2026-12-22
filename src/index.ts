@@ -7,10 +7,19 @@ import {
   type AiModerationMode,
   type ModerationDecisionResult,
 } from "./ai-moderation-translate";
-import * as aiBudget from "./ai-budget";
+import {
+  cacheControl,
+  decimalUnits,
+  door,
+  parsePositiveIntEnv,
+  parseStrictPositiveInt,
+  pickNextStatementLocally,
+} from "./core/door";
+import { admissionLimit, nat } from "./core/gate";
 import {
   NEURON_COORDINATOR_INSTANCE,
   resolveDailyNeuronCeiling,
+  resolvePerPollDailyNeuronCeiling,
   resolveVoteShardCount,
 } from "./ai-budget";
 import {
@@ -35,7 +44,6 @@ import {
   setHotMetaCacheEntry,
   setNegativeMetaTranslationCacheEntry,
   setNegativeTranslationCacheEntry,
-  type CachedApprovedStatement,
   type CachedHotMetaEntry,
   type CanonicalLocale,
 } from "./cache";
@@ -65,7 +73,6 @@ export { clearHotMetaCache };
 
 const CONVERSATION_ID_PATTERN = /^[a-z0-9]{10}$/;
 const PID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const STRICT_POS_INT_PATTERN = /^[1-9]\d{0,9}$/;
 const ADMIN_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
 const DELIB_ORIGIN = "https://delib.mashbean.net";
 const TURNSTILE_SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
@@ -76,9 +83,9 @@ const MAX_ADMIN_BULK_BODY_BYTES = 64 * 1024;
 const MAX_CREATE_BODY_BYTES = 128 * 1024;
 const MAX_TRANSLATIONS_BODY_BYTES = 256 * 1024;
 const MAX_MCP_BODY_BYTES = 256 * 1024;
-const MAX_MCP_BATCH_SIZE = 10;
-const MAX_BULK_ACTIONS = 500;
-const MAX_TRANSLATION_ITEMS = 2_000;
+const MAX_MCP_BATCH_SIZE = door.cap({ $: "Batch" });
+const MAX_BULK_ACTIONS = door.cap({ $: "Actions" });
+const MAX_TRANSLATION_ITEMS = door.cap({ $: "Items" });
 const EXPORT_STREAM_PAGE_SIZE = 2_000;
 
 const DEFAULT_VOTE_BURST_LIMIT_PER_IP = 300;
@@ -98,8 +105,6 @@ const DEFAULT_PERSONAL_RESULTS_RATE_WINDOW_MS = 60_000;
 const DEFAULT_TURNSTILE_RATE_LIMIT_PER_IP = 30;
 const DEFAULT_TURNSTILE_RATE_WINDOW_MS = 60_000;
 const FALLBACK_ADMIT_WINDOW_MS = 10 * 60 * 1000;
-const FALLBACK_ADMIT_MAX_NEW_PIDS = 12;
-const FALLBACK_ADMIT_MAX_NEW_PIDS_TURNSTILE = 120;
 const FALLBACK_ADMITTED_PIDS_MAX = 5_000;
 
 const ALLOWED_TRANSLATION_SOURCES = new Set<string>([
@@ -749,7 +754,7 @@ async function handleFetchWithCache(
   const pidCandidate = request.headers.get("X-Participant-Id") ?? url.searchParams.get("pid");
   const pidPersonalizesRoute = /^\/api\/conversations\/[a-z0-9]{10}\/(results|next)$/.test(url.pathname);
   const hasPid = pidPersonalizesRoute && requirePid(pidCandidate) !== null;
-  const cacheKeyUrl = isGet && !hasAuth && !hasPid ? publicCacheKeyUrl(url) : null;
+  const cacheKeyUrl = door.lookup(hasPid, isGet, hasAuth) ? publicCacheKeyUrl(url) : null;
   const isCacheableCandidate = cacheKeyUrl !== null;
 
   const cache = typeof caches !== "undefined" && caches.default ? caches.default : null;
@@ -771,13 +776,13 @@ async function handleFetchWithCache(
   const response = await handleRequest(request, env, ctx, url);
 
   // 只快取 200 成功回應，且排除含 no-store、private、Set-Cookie 或 Vary:* 之回應
-  if (cacheKey && cache && response.status === 200) {
+  if (cacheKey && cache) {
     const rawCc = response.headers.get("Cache-Control") || "";
     const cc = rawCc.toLowerCase();
     const hasSetCookie = response.headers.has("Set-Cookie");
     const vary = (response.headers.get("Vary") || "").toLowerCase();
 
-    if (!cc.includes("no-store") && !cc.includes("private") && !hasSetCookie && vary !== "*") {
+    if (door.store(response.status === 200, cc.includes("no-store") || cc.includes("private"), hasSetCookie, vary === "*")) {
       const cloned = response.clone();
       const cacheHeaders = new Headers(cloned.headers);
       if (rawCc) {
@@ -955,7 +960,7 @@ async function handleMcpRoute(
     }
     mcpMessageCount = Array.isArray(parsed) ? parsed.length : 1;
     if (Array.isArray(parsed)) {
-      if (parsed.length === 0 || parsed.length > MAX_MCP_BATCH_SIZE) {
+      if (!door.nonempty({ $: "Batch" }, parsed.length)) {
         logEvent("warn", "security.mcp_batch_rejected", {
           batchSize: parsed.length,
           maxBatchSize: MAX_MCP_BATCH_SIZE,
@@ -1515,7 +1520,7 @@ async function handleConversationApi(
 
     const negCached = getNegativeMetaTranslationCacheEntry<unknown>(conversationId, requestedLang, now);
     if (negCached) {
-      return json(negCached, 200, { "Cache-Control": "public, max-age=30, s-maxage=30" });
+      return json(negCached, 200, { "Cache-Control": cacheControl(door.translation(true, true)) });
     }
 
     // L02-F4: throttle anonymous translation reads per IP before the DO call.
@@ -1539,10 +1544,7 @@ async function handleConversationApi(
         purgePages: true,
       });
     }
-    const cacheControl = res.fallback
-      ? "public, max-age=60, s-maxage=60"
-      : "public, max-age=300, s-maxage=300";
-    return json(res.result, 200, { "Cache-Control": cacheControl });
+    return json(res.result, 200, { "Cache-Control": cacheControl(door.translation(false, !!res.fallback)) });
   }
 
   if (subPath === "/translate") {
@@ -1555,7 +1557,7 @@ async function handleConversationApi(
     // M-26: Negative cache for recent failed AI translation fallbacks (30s isolate TTL).
     const negCached = getNegativeTranslationCacheEntry<unknown>(conversationId, sid, requestedLang, now);
     if (negCached) {
-      return json(negCached, 200, { "Cache-Control": "public, max-age=30, s-maxage=30" });
+      return json(negCached, 200, { "Cache-Control": cacheControl(door.translation(true, true)) });
     }
 
     // L02-F4: throttle anonymous translation reads per IP before the DO call.
@@ -1574,11 +1576,7 @@ async function handleConversationApi(
     if (res.fallback) {
       setNegativeTranslationCacheEntry(conversationId, sid, requestedLang, res.result, now);
     }
-    // M-09: Shorten s-maxage on revocable statement translations from 86400s to 300s.
-    const cacheControl = res.fallback
-      ? "public, max-age=60, s-maxage=60"
-      : "public, max-age=300, s-maxage=300";
-    return json(res.result, 200, { "Cache-Control": cacheControl });
+    return json(res.result, 200, { "Cache-Control": cacheControl(door.translation(false, !!res.fallback)) });
   }
 
   if (subPath === "/results") {
@@ -1617,10 +1615,7 @@ async function handleConversationApi(
     if (!results) return jsonError("not found", 404);
 
     // 有 pid（個人化坐標）一律 no-store；匿名統計瀏覽器不快取（max-age=0），由邊緣快取吸收 15s
-    const cacheControl = requestedPid
-      ? "no-store, no-cache, must-revalidate"
-      : "public, max-age=0, s-maxage=15";
-    return json(results, 200, { "Cache-Control": cacheControl });
+    return json(results, 200, { "Cache-Control": cacheControl(door.results(requestedPid !== null)) });
   }
 
   if (subPath === "/synthesis") {
@@ -1634,23 +1629,16 @@ async function handleConversationApi(
     }
 
     const response = await handleSynthesisEnqueue(env, stub, conversationId, now, checkResult, ctx);
-    let cacheControl = "no-store, no-cache, must-revalidate";
-
-    if (response.status === "ready") {
-      if (typeof response.generatedAt === "number") {
-        recordSynthesisRev(conversationId, response.generatedAt);
-      }
-      const isRefreshing = "refreshPending" in response && response.refreshPending === true;
-      cacheControl = isRefreshing
-        ? "public, max-age=0, s-maxage=3"
-        : "public, max-age=0, s-maxage=30";
-    } else if (response.status === "pending") {
-      cacheControl = "public, max-age=0, s-maxage=3";
-    } else if (response.status === "insufficient") {
-      cacheControl = "public, max-age=0, s-maxage=60";
+    if (response.status === "ready" && typeof response.generatedAt === "number") {
+      recordSynthesisRev(conversationId, response.generatedAt);
     }
-
-    return json(response, 200, { "Cache-Control": cacheControl });
+    const phase = {
+      ready: { $: "Published", refresh: "refreshPending" in response && response.refreshPending === true },
+      pending: { $: "Pending" },
+      insufficient: { $: "Insufficient" },
+      unavailable: { $: "Unavailable" },
+    } as const;
+    return json(response, 200, { "Cache-Control": cacheControl(door.synthesis(phase[response.status] ?? phase.unavailable)) });
   }
 
   if (subPath === "/synthesis/translate") {
@@ -1686,25 +1674,11 @@ async function handleConversationApi(
         }
       }
     }
-    const revParam = url.searchParams.get("rev") ?? "";
-    const currentRev = typeof res.result.generatedAt === "number" ? res.result.generatedAt : null;
-    const hasValidRev =
-      /^[1-9]\d{0,12}$/.test(revParam) && currentRev !== null && Number(revParam) === currentRev;
-    // L01-F1: a rev that is not the current synthesis revision must not be stored
-    // under an invented cache key.
-    const hasStaleRev = url.searchParams.has("rev") && !hasValidRev;
-    // M-09: Rev-pinned synthesis translations stay cacheable for 300s (60s on fallback);
-    // unpinned latest requests match /synthesis freshness so clients do not lag 5 minutes behind.
-    const cacheControl = hasStaleRev
-      ? "no-store"
-      : res.fallback
-        ? hasValidRev
-          ? "public, max-age=60, s-maxage=60"
-          : "public, max-age=0, s-maxage=15"
-        : hasValidRev
-          ? "public, max-age=300, s-maxage=300"
-          : "public, max-age=0, s-maxage=30";
-    return json(res.result, 200, { "Cache-Control": cacheControl });
+    const rev = url.searchParams.get("rev");
+    const current = res.result.generatedAt;
+    const policy = door.translated(rev !== null, door.revision(decimalUnits(rev)),
+      typeof current === "number" && Number.isInteger(current) ? nat(current) : 0, !!res.fallback);
+    return json(res.result, 200, { "Cache-Control": cacheControl(policy) });
   }
 
   // X02-F6: every export start is throttled per IP before any export DO call.
@@ -1783,7 +1757,7 @@ async function handleConversationApi(
     if (!isRecord(body) || !Array.isArray(body.actions) || body.actions.length === 0) {
       return jsonError("actions array required", 400);
     }
-    if (body.actions.length > MAX_BULK_ACTIONS) {
+    if (!door.fits({ $: "Actions" }, body.actions.length)) {
       return jsonError(`too many actions (max ${MAX_BULK_ACTIONS})`, 400);
     }
     const validatedActions: Array<{ sid: number; action: "approve" | "reject" }> = [];
@@ -1891,7 +1865,7 @@ async function handleConversationApi(
     const parsed = await readJsonBody(request, MAX_BODY_BYTES);
     if (!parsed.ok) return readJsonErrorResponse(parsed.reason);
     const body = parsed.value;
-    if (!isRecord(body) || typeof body.text !== "string" || body.text.trim().length === 0 || body.text.length > 2000) {
+    if (!isRecord(body) || typeof body.text !== "string" || !body.text.trim() || !door.fits({ $: "SeedText" }, body.text.length)) {
       return jsonError("text required", 400);
     }
 
@@ -2015,7 +1989,7 @@ async function handleConversationApi(
 
     let sids: number[] | undefined;
     if (body.sids !== undefined) {
-      if (!Array.isArray(body.sids) || body.sids.length === 0 || body.sids.length > MAX_BULK_ACTIONS) {
+      if (!Array.isArray(body.sids) || !door.nonempty({ $: "Actions" }, body.sids.length)) {
         return jsonError("sids must be a non-empty array of positive integers", 400);
       }
       const validSids: number[] = [];
@@ -2174,7 +2148,7 @@ async function handleAdmit(
   }
 
   if (turnstileRequired) {
-    if (!turnstileToken || turnstileToken.length > 4096) {
+    if (!door.nonempty({ $: "Token" }, turnstileToken.length)) {
       logEvent("warn", "security.admission_denied", {
         conversationId,
         reason: "turnstile_required",
@@ -2260,12 +2234,7 @@ async function handleAdmit(
   if (!hotMeta) return jsonError("conversation not found", 404);
   if (hotMeta.status !== "open") return jsonError("conversation closed", 400);
 
-  const admitCap =
-    maxNewPids > 0
-      ? maxNewPids
-      : turnstileRequired
-        ? FALLBACK_ADMIT_MAX_NEW_PIDS_TURNSTILE
-        : FALLBACK_ADMIT_MAX_NEW_PIDS;
+  const admitCap = admissionLimit(maxNewPids, turnstileRequired);
   const admittedKey = `${conversationId}:${pid}`;
   const alreadyAdmitted = fallbackAdmittedPids.has(admittedKey);
   if (!alreadyAdmitted) {
@@ -2639,7 +2608,7 @@ function createModerationBudget(
       try {
         const eEnv = asEdgeEnv(env);
         const globalCeiling = resolveDailyNeuronCeiling(env.DAILY_NEURON_CEILING);
-        const perPollCeiling = resolvePerPollDailyCeiling(
+        const perPollCeiling = resolvePerPollDailyNeuronCeiling(
           eEnv.PER_POLL_DAILY_NEURON_CEILING,
           globalCeiling,
         );
@@ -2652,21 +2621,6 @@ function createModerationBudget(
       }
     },
   };
-}
-
-function resolvePerPollDailyCeiling(raw: string | undefined, globalCeiling: number): number {
-  const key = "resolvePerPollDailyNeuronCeiling";
-  const exported = (aiBudget as Record<string, unknown>)[key];
-  if (typeof exported === "function") {
-    return (exported as (raw?: string, globalCeiling?: number) => number)(raw, globalCeiling);
-  }
-  const fallback = Math.max(1, Math.floor(globalCeiling * 0.2));
-  if (typeof raw !== "string" || !raw.trim()) return fallback;
-  const trimmed = raw.trim();
-  if (!/^[1-9]\d{0,9}$/.test(trimmed)) return fallback;
-  const parsed = Number(trimmed);
-  if (!Number.isSafeInteger(parsed) || parsed < 1) return fallback;
-  return Math.min(parsed, globalCeiling);
 }
 
 // ---- streaming export ----
@@ -2931,23 +2885,28 @@ async function signAdmissionToken(
   return `${payload}.${base64UrlEncode(sig)}`;
 }
 
+interface AdmissionParts {
+  readonly payload: string;
+  readonly sigBytes: Uint8Array;
+  readonly live: boolean;
+}
+
 function parseAdmissionTokenParts(
   token: string,
   expectedConvId: string,
   expectedPid: string,
   now: number,
-): { payload: string; sigBytes: Uint8Array } | null {
+): AdmissionParts | null {
   const parts = token.split(".");
   if (parts.length !== 5) return null;
   const [version, convId, pid, expStr, sigStr] = parts;
-  if (version !== "v1" || convId !== expectedConvId || pid !== expectedPid) return null;
-  if (!expStr || !/^[1-9]\d{0,11}$/.test(expStr)) return null;
-  const expSec = Number(expStr);
-  if (!Number.isSafeInteger(expSec) || expSec * 1000 <= now) return null;
-  if (!sigStr) return null;
+  if (version !== "v1") return null;
+  const expSec = door.expiry(decimalUnits(expStr));
+  const live = door.live(convId === expectedConvId, pid === expectedPid, expSec, nat(now / 1000));
+  if (!live || !sigStr) return null;
   const sigBytes = base64UrlDecode(sigStr);
   if (!sigBytes || sigBytes.byteLength !== 32) return null;
-  return { payload: `v1.${convId}.${pid}.${expStr}`, sigBytes };
+  return { payload: `v1.${convId}.${pid}.${expStr}`, sigBytes, live };
 }
 
 async function verifyAdmissionTokenLocal(
@@ -2960,7 +2919,10 @@ async function verifyAdmissionTokenLocal(
 ): Promise<boolean> {
   const parsed = parseAdmissionTokenParts(token, expectedConvId, expectedPid, now);
   if (!parsed) return false;
+  return door.admit(parsed.live, await verifySignature(parsed, secret, envSecret));
+}
 
+async function verifySignature(parsed: AdmissionParts, secret: string, envSecret: string): Promise<boolean> {
   const key = await crypto.subtle.importKey(
     "raw",
     utf8Encoder.encode(admissionHmacKeyMaterial(secret, envSecret)),
@@ -2969,35 +2931,6 @@ async function verifyAdmissionTokenLocal(
     ["verify"],
   );
   return await crypto.subtle.verify("HMAC", key, parsed.sigBytes, utf8Encoder.encode(parsed.payload));
-}
-
-async function verifyVoteAdmission(
-  token: string,
-  conversationId: string,
-  pid: string,
-  now: number,
-  hotMeta: CachedHotMetaEntry["meta"],
-  stub: ExtendedConvStub,
-  envSecret: string,
-): Promise<boolean> {
-  if (hotMeta?.admissionSecret) {
-    return await verifyAdmissionTokenLocal(
-      token,
-      conversationId,
-      pid,
-      hotMeta.admissionSecret,
-      envSecret,
-      now,
-    );
-  }
-  if (typeof stub.verifyAdmissionToken === "function") {
-    return await stub.verifyAdmissionToken(token, conversationId, pid, now);
-  }
-  if (hotMeta) {
-    const fallbackSecret = fallbackAdmissionSecret(conversationId, hotMeta.dailySalt);
-    return await verifyAdmissionTokenLocal(token, conversationId, pid, fallbackSecret, envSecret, now);
-  }
-  return false;
 }
 
 type AdmissionVerification =
@@ -3015,7 +2948,8 @@ async function verifyRequestAdmission(
 ): Promise<AdmissionVerification> {
   const headerToken = request.headers.get("X-Polis-Admission")?.trim() || "";
   const admissionToken = headerToken || bodyToken?.trim() || "";
-  if (!admissionToken || !parseAdmissionTokenParts(admissionToken, conversationId, pid, now)) {
+  const parsed = parseAdmissionTokenParts(admissionToken, conversationId, pid, now);
+  if (!parsed) {
     return { ok: false, reason: "missing_or_malformed_token" };
   }
 
@@ -3026,16 +2960,16 @@ async function verifyRequestAdmission(
     if (!hotMeta) return { ok: false, reason: "conversation_not_found" };
   }
 
-  const admissionValid = await verifyVoteAdmission(
-    admissionToken,
-    conversationId,
-    pid,
-    now,
-    hotMeta,
-    stub,
-    asEdgeEnv(env).ADMISSION_SECRET?.trim() || "",
-  );
-  if (!admissionValid) return { ok: false, reason: "invalid_signature" };
+  const envSecret = asEdgeEnv(env).ADMISSION_SECRET?.trim() || "";
+  let signed = false;
+  if (hotMeta?.admissionSecret) {
+    signed = await verifySignature(parsed, hotMeta.admissionSecret, envSecret);
+  } else if (typeof stub.verifyAdmissionToken === "function") {
+    signed = await stub.verifyAdmissionToken(admissionToken, conversationId, pid, now);
+  } else if (hotMeta) {
+    signed = await verifySignature(parsed, fallbackAdmissionSecret(conversationId, hotMeta.dailySalt), envSecret);
+  }
+  if (!door.admit(parsed.live, signed)) return { ok: false, reason: "invalid_signature" };
   return { ok: true, admissionToken, hotMeta };
 }
 
@@ -3081,38 +3015,6 @@ function admissionRequiredError(): Response {
 
 // ---- helpers ----
 
-function pickNextStatementLocally(
-  statements: CachedApprovedStatement[],
-  votedSet: Set<number>,
-): { statement: { sid: number; text: string } | null; progress: { voted: number; total: number } } {
-  let votedApproved = 0;
-  const unvoted: CachedApprovedStatement[] = [];
-  for (const s of statements) {
-    if (votedSet.has(s.sid)) {
-      votedApproved++;
-    } else {
-      unvoted.push(s);
-    }
-  }
-  const progress = { voted: votedApproved, total: statements.length };
-  if (unvoted.length === 0) return { statement: null, progress };
-  const weights = unvoted.map((s) => 1 / (1 + Math.max(0, s.voteCount)));
-  const total = weights.reduce((a, b) => a + b, 0);
-  let t = Math.random() * total;
-  let picked = unvoted[0]!;
-  for (let i = 0; i < unvoted.length; i++) {
-    t -= weights[i]!;
-    if (t <= 0) {
-      picked = unvoted[i]!;
-      break;
-    }
-  }
-  return {
-    statement: { sid: picked.sid, text: picked.text },
-    progress,
-  };
-}
-
 function parseSafeQueueOrigin(raw: unknown, canonicalHostname: string): string | null {
   if (typeof raw !== "string" || !raw.trim() || raw.length > 256) return null;
   try {
@@ -3126,24 +3028,10 @@ function parseSafeQueueOrigin(raw: unknown, canonicalHostname: string): string |
   }
 }
 
-function parseStrictPositiveInt(raw: string | null | undefined): number | null {
-  if (typeof raw !== "string" || !STRICT_POS_INT_PATTERN.test(raw)) return null;
-  const n = Number(raw);
-  return Number.isSafeInteger(n) && n > 0 ? n : null;
-}
-
 function retryAfterDeltaSeconds(retryAfter: number, now: number): number {
   return retryAfter > 1_000_000_000_000
     ? Math.max(1, Math.ceil((retryAfter - now) / 1000))
     : Math.max(1, Math.ceil(retryAfter));
-}
-
-function parsePositiveIntEnv(raw: string | undefined, fallback: number): number {
-  if (typeof raw !== "string" || !raw.trim()) return fallback;
-  const trimmed = raw.trim();
-  if (!/^[1-9]\d{0,9}$/.test(trimmed)) return fallback;
-  const parsed = Number(trimmed);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 function requirePid(value: unknown): string | null {
@@ -3169,27 +3057,15 @@ function checkBrowserWriteOrigin(request: Request, url: URL, allowDelib: boolean
   const origin = request.headers.get("Origin")?.trim() || "";
   const secFetchSite = (request.headers.get("Sec-Fetch-Site") || "").trim().toLowerCase();
 
-  if (origin) {
-    if (origin === url.origin) return null;
-    if (allowDelib && origin === DELIB_ORIGIN) return null;
-    logEvent("warn", "security.csrf_rejected", {
-      path: url.pathname,
-      reason: "origin_mismatch",
-      allowDelib,
-    });
-    return jsonError("cross-site request blocked", 403);
-  }
-
-  if (secFetchSite && secFetchSite !== "same-origin" && secFetchSite !== "none") {
-    logEvent("warn", "security.csrf_rejected", {
-      path: url.pathname,
-      reason: "sec_fetch_site",
-      secFetchSite,
-      allowDelib,
-    });
-    return jsonError("cross-site request blocked", 403);
-  }
-  return null;
+  const source = !origin ? "Absent" : origin === url.origin ? "Local" : origin === DELIB_ORIGIN ? "Embed" : "Other";
+  const site = !secFetchSite ? "Missing" : secFetchSite === "none" ? "Direct" : secFetchSite === "same-origin" ? "Same" : "Outside";
+  if (door.write({ $: source }, { $: site }, allowDelib)) return null;
+  logEvent("warn", "security.csrf_rejected", {
+    path: url.pathname,
+    ...(origin ? { reason: "origin_mismatch" } : { reason: "sec_fetch_site", secFetchSite }),
+    allowDelib,
+  });
+  return jsonError("cross-site request blocked", 403);
 }
 
 function isEmptyRequestBody(request: Request): boolean {
@@ -3307,10 +3183,10 @@ function validateSettingsPatch(raw: unknown): Partial<ConversationSettings> | nu
     if (!ALLOWED_SETTINGS_KEYS.has(key)) continue;
     hasKnownKey = true;
     if (key === "title") {
-      if (typeof val !== "string" || val.length > 500) return null;
+      if (typeof val !== "string" || !door.fits({ $: "ShortText" }, val.length)) return null;
       patch.title = val;
     } else if (key === "description") {
-      if (typeof val !== "string" || val.length > 4000) return null;
+      if (typeof val !== "string" || !door.fits({ $: "Description" }, val.length)) return null;
       patch.description = val;
     } else if (key === "autoApprove") {
       if (typeof val !== "boolean") return null;
@@ -3328,7 +3204,7 @@ function validateSettingsPatch(raw: unknown): Partial<ConversationSettings> | nu
       if (val !== "off" && val !== "assist" && val !== "auto") return null;
       patch.aiModeration = val;
     } else if (key === "altUrl") {
-      if (typeof val !== "string" || val.length > 500) return null;
+      if (typeof val !== "string" || !door.fits({ $: "ShortText" }, val.length)) return null;
       patch.altUrl = val;
     }
   }
@@ -3356,7 +3232,7 @@ function validateTranslationsPayload(body: Record<string, unknown>):
   if (body.titleTranslations !== undefined) {
     if (!isRecord(body.titleTranslations)) return { ok: false, error: "invalid titleTranslations" };
     const entries = Object.entries(body.titleTranslations);
-    if (entries.length > 60) return { ok: false, error: "too many titleTranslations" };
+    if (!door.fits({ $: "Locales" }, entries.length)) return { ok: false, error: "too many titleTranslations" };
     titleTranslations = {};
     for (const [k, v] of entries) {
       if (typeof v !== "string") return { ok: false, error: "invalid titleTranslations value" };
@@ -3371,7 +3247,7 @@ function validateTranslationsPayload(body: Record<string, unknown>):
       return { ok: false, error: "invalid descriptionTranslations" };
     }
     const entries = Object.entries(body.descriptionTranslations);
-    if (entries.length > 60) return { ok: false, error: "too many descriptionTranslations" };
+    if (!door.fits({ $: "Locales" }, entries.length)) return { ok: false, error: "too many descriptionTranslations" };
     descriptionTranslations = {};
     for (const [k, v] of entries) {
       if (typeof v !== "string") return { ok: false, error: "invalid descriptionTranslations value" };
@@ -3386,7 +3262,7 @@ function validateTranslationsPayload(body: Record<string, unknown>):
     | undefined;
   if (body.statementTranslations !== undefined) {
     if (Array.isArray(body.statementTranslations)) {
-      if (body.statementTranslations.length > MAX_TRANSLATION_ITEMS) {
+      if (!door.fits({ $: "Items" }, body.statementTranslations.length)) {
         return { ok: false, error: `too many translation items (max ${MAX_TRANSLATION_ITEMS})` };
       }
       const list: Array<{ sid: number; lang: string; text: string }> = [];
@@ -3419,7 +3295,7 @@ function validateTranslationsPayload(body: Record<string, unknown>):
           cleanSidMap[String(sid)] = txt;
           touchedSids.add(sid);
           itemCount++;
-          if (itemCount > MAX_TRANSLATION_ITEMS) {
+          if (!door.fits({ $: "Items" }, itemCount)) {
             return { ok: false, error: `too many translation items (max ${MAX_TRANSLATION_ITEMS})` };
           }
         }
@@ -3435,10 +3311,10 @@ function validateTranslationsPayload(body: Record<string, unknown>):
   if (body.seedTranslations !== undefined) {
     if (!isRecord(body.seedTranslations)) return { ok: false, error: "invalid seedTranslations" };
     const entries = Object.entries(body.seedTranslations);
-    if (entries.length > 60) return { ok: false, error: "too many seedTranslations locales" };
+    if (!door.fits({ $: "Locales" }, entries.length)) return { ok: false, error: "too many seedTranslations locales" };
     seedTranslations = {};
     for (const [langKey, arr] of entries) {
-      if (!Array.isArray(arr) || arr.length > 50) {
+      if (!Array.isArray(arr) || !door.fits({ $: "Seeds" }, arr.length)) {
         return { ok: false, error: "invalid seedTranslations array" };
       }
       const cleanArr: string[] = [];
@@ -3446,7 +3322,7 @@ function validateTranslationsPayload(body: Record<string, unknown>):
         if (typeof item !== "string") return { ok: false, error: "invalid seedTranslations item" };
         cleanArr.push(item);
         itemCount++;
-        if (itemCount > MAX_TRANSLATION_ITEMS) {
+        if (!door.fits({ $: "Items" }, itemCount)) {
           return { ok: false, error: `too many translation items (max ${MAX_TRANSLATION_ITEMS})` };
         }
       }
@@ -3552,7 +3428,7 @@ function publicCacheKeyUrl(url: URL): string | null {
     const rev = url.searchParams.get("rev") ?? "";
     // L01-F1: only a canonical rev (1-13 digits, no leading zero) may split the
     // cache key; any other rev value shares the unpinned key.
-    const revPart = /^[1-9]\d{0,12}$/.test(rev) ? `&rev=${rev}` : "";
+    const revPart = door.revision(decimalUnits(rev)) ? `&rev=${rev}` : "";
     return `${url.origin}${pathname}?lang=${encodeURIComponent(lang)}${revPart}`;
   }
   // M-26: 嚴格正規化 sid（拒絕 "03"、"3.0" 等非正整數形式），不合法直接不碰快取

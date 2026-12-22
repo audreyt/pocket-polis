@@ -752,6 +752,29 @@ describe("已驗證核心（core/）", () => {
     const lock = JSON.parse(read("core/core.lock.json"));
     expect(Object.assign({}, ...lanes().map(laneFiles))).toEqual(lock.files);
   });
+
+  // 型別宣告是手寫的。名稱對不上時 Bend 的 match 不會報錯，而是落到最後一個分支。
+  it("型別宣告裡的建構子、欄位與函式都存在於核心", () => {
+    for (const lane of lanes()) {
+      const kernel = read(`core/${lane}/kernel.bend`);
+      const declared = read(`src/core/${lane}.generated.d.mts`);
+      const fields = new Map(
+        [...kernel.matchAll(/^  ([A-Z]\w*)\{((?:\w+: [^{}]*)?)\}$/gm)].map(([, name, list]) => [
+          name,
+          [...list.matchAll(/(\w+): /g)].map(([, field]) => field),
+        ]),
+      );
+      const tags = [...new Set([...declared.matchAll(/"([A-Z]\w*)"/g)].map(([, tag]) => tag))];
+      const functions = [...declared.matchAll(/^  readonly (\w+): \(/gm)].map(([, name]) => name);
+      expect(tags.filter((tag) => !fields.has(tag)), `${lane}: constructors`).toEqual([]);
+      expect(
+        tags.flatMap((tag) => fields.get(tag)).filter((field) => !declared.includes(`readonly ${field}: `)),
+        `${lane}: fields`,
+      ).toEqual([]);
+      expect(functions.filter((name) => !kernel.includes(`\ndef ${name}(`)), `${lane}: functions`).toEqual([]);
+      expect(functions, `${lane}: declares nothing`).not.toEqual([]);
+    }
+  });
 });
 
 describe("ensure-queue 環境隔離", () => {

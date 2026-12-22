@@ -1,4 +1,5 @@
-import { normalizeAiModerationMode } from "./ai-moderation-translate";
+import { decimalUnits, door, optionalFlag, publicEntry } from "./core/door";
+import { nat } from "./core/gate";
 import {
   canonicalizeLocale,
   clampUtf16Clean,
@@ -15,13 +16,11 @@ import type {
   InitTranslationsInput,
 } from "./conversation";
 
-const MAX_SEED_STATEMENTS = 50;
-const MAX_STATEMENT_LENGTH = 280;
+const MAX_SEED_STATEMENTS = door.cap({ $: "Seeds" });
+const MAX_STATEMENT_LENGTH = door.seed_length();
 export const REGISTRY_OBJECT_NAME = "conversation-registry";
 /** 官方示範場次建站時早於 registry，第一次列舉時補登。 */
 export const KNOWN_CONVERSATION_IDS = ["o56v53wbwv", "hc4jr84mya"];
-const DIRECTORY_DEFAULT_LIMIT = 24;
-const DIRECTORY_MAX_LIMIT = 50;
 
 export interface CreatedConversation {
   conversationId: string;
@@ -106,15 +105,20 @@ export async function createConversationFromInput(
   }
   const originalLang = canonicalizeLocale(typeof input.originalLang === "string" ? input.originalLang : null);
 
-  const aiModeration = normalizeAiModerationMode(input.aiModeration) ?? "off";
+  const creation = door.create(
+    optionalFlag(input.autoApprove),
+    optionalFlag(input.allowSubmissions),
+    optionalFlag(input.openData),
+    typeof input.aiModeration === "string" ? input.aiModeration.slice(0, 7) : "",
+  );
   const settings: ConversationSettings = {
     title,
     description,
-    autoApprove: input.autoApprove !== false,
-    allowSubmissions: input.allowSubmissions !== false,
-    openData: input.openData === true,
-    status: "open",
-    aiModeration,
+    autoApprove: creation.approval,
+    allowSubmissions: creation.submissions,
+    openData: creation.public_data,
+    status: creation.status,
+    aiModeration: creation.mode,
   };
 
   const now = Date.now();
@@ -167,15 +171,13 @@ export interface DirectoryQuery {
  * 這個端點會被人手貼網址，不該因為一個 typo 就 400。
  */
 export function parseDirectoryQuery(params: URLSearchParams): DirectoryQuery {
-  const rawStatus = params.get("status");
-  const status = rawStatus === "open" || rawStatus === "closed" ? rawStatus : "all";
-  const query = (params.get("q") ?? "").trim().slice(0, 120);
+  const status = door.status((params.get("status") ?? "").slice(0, 7));
+  const text = (params.get("q") ?? "").trim();
+  const query = text.slice(0, door.query_size(text.length));
   const rawLimit = Number(params.get("limit"));
-  const limit = Number.isFinite(rawLimit) && rawLimit >= 1
-    ? Math.min(DIRECTORY_MAX_LIMIT, Math.floor(rawLimit))
-    : DIRECTORY_DEFAULT_LIMIT;
+  const limit = door.page(Number.isFinite(rawLimit) ? nat(rawLimit) : 0);
   const rawCursor = params.get("cursor") ?? "";
-  const cursor = /^\d{1,9}$/.test(rawCursor) ? rawCursor : undefined;
+  const cursor = door.cursor(decimalUnits(rawCursor)) ? rawCursor : undefined;
   return { status, query, limit, cursor };
 }
 
@@ -200,10 +202,14 @@ export async function listPublicConversations(
 ): Promise<ConversationRegistryPage> {
   const registry = registryStub(env);
   await registry.bootstrapKnownConversations(KNOWN_CONVERSATION_IDS);
+  const view = door.listing(false, false);
+  const scope: { readonly includePrivate: false; readonly includeDelisted: false } = {
+    includePrivate: view.private_polls,
+    includeDelisted: view.delisted,
+  };
   const page = await registry.listRegisteredConversations({
     status: query.status === "all" ? undefined : query.status,
-    includePrivate: false,
-    includeDelisted: false,
+    ...scope,
     query: query.query || undefined,
     limit: query.limit,
     cursor: query.cursor,
@@ -213,7 +219,7 @@ export async function listPublicConversations(
 
 /** 列表只需要展示欄位；下架理由與管理旗標不外流。 */
 function toDirectoryEntry(entry: ConversationRegistryEntry) {
-  const { delisted, delistedReason, indexedAt, autoApprove, ...rest } = entry;
+  const { indexedAt, ...rest } = publicEntry(entry);
   return { ...rest, indexedAt } as ConversationRegistryEntry;
 }
 
