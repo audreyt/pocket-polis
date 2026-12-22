@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { computeMath, MIN_GROUP_STATS_SIZE, privacySafeMathResult } from "./math/pipeline";
 import { projectSingleParticipant } from "./math/pca";
 import { voteChange } from "./core/ballot";
+import { settled } from "./core/privacy";
 import { admissionLimit, cooling, decision, gate, mode, nat, reserve, retry, revoked, statusText, type Status } from "./core/gate";
 import { logEvent } from "./log";
 import {
@@ -2067,14 +2068,12 @@ export class Conversation extends DurableObject<Env> {
     );
     const hasUnsafeDiverseStance = Boolean(
       cache?.publicResult.diverseTensions?.stances?.some((s) => {
-        const tot = cache.publicResult.statementStats.find((st) => st.sid === s.sid);
-        if (!tot) return true;
+        const total = cache.publicResult.statementStats.find((st) => st.sid === s.sid);
         let cSeen = 0;
         for (const g of cache.publicResult.groups) {
           cSeen += g.statementStats?.find((st) => st.sid === s.sid)?.seen ?? 0;
         }
-        const residual = tot.seen - cSeen;
-        return residual !== 0 && residual < MIN_GROUP_STATS_SIZE;
+        return !settled(MIN_GROUP_STATS_SIZE, total?.seen, cSeen);
       }),
     );
     if (!fresh || missingDiverseTensions || missingConsensusMinGroupProb || hasUnsafeDiverseStance) {
