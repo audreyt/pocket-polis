@@ -18,7 +18,7 @@ import { CANONICAL_LOCALES, LTR_LOCALES, RTL_LOCALES, canonicalizeLocale, isRtlL
 import { Conversation, projectParticipantPoint, type PcaModelShape } from "../src/conversation";
 import { NeuronCoordinator } from "../src/neuron-coordinator";
 import { VoteShard, shardIndexForPid, voteShardName } from "../src/vote-shard";
-import { SYNTHESIS_AI_CLAIM_KEY } from "../src/ai-budget";
+import { SYNTHESIS_AI_CLAIM_KEY, fnv1a } from "../src/ai-budget";
 
 class NodeSqliteAdapter {
   private db = new DatabaseSync(":memory:");
@@ -980,6 +980,56 @@ describe("Multilingual APIs, rate limiting, caps, duplicate rejection, and admin
     }
     const mathCacheReads = getMetaSpy.mock.calls.filter(([k]) => k === "mathCache");
     expect(mathCacheReads).toHaveLength(0);
+  });
+
+  it("collects ballots in shard order, whichever shard answers first", async () => {
+    const h = createHarness({ VOTE_SHARD_COUNT: "4" } as Partial<Env>);
+    const createRes = await worker.fetch(
+      new Request("https://example.test/api/conversations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Shard order", seedStatements: ["S1", "S2"], autoApprove: true }),
+      }),
+      h.env,
+      h.execCtx,
+    );
+    const { conversationId: cid } = (await createRes.json()) as { conversationId: string };
+    const conv = h.convInstances.get(`conv:${cid}`) as any;
+    for (let p = 0; p < 40; p++) {
+      const pid = `${String(p).padStart(8, "0")}-0000-4000-8000-000000000000`;
+      const shardId = shardIndexForPid(pid, 4);
+      const shard = h.env.VOTE_SHARD.getByName(voteShardName(cid, shardId)) as unknown as VoteShard;
+      const ballot = { conversationId: cid, shardId, pid, sid: 1 + (p % 2), value: 1 as const, now: Date.now(), skipNext: true };
+      expect((await shard.castVote(ballot)).ok).toBe(true);
+    }
+    await h.flushAllShards();
+    const shards = [0, 1, 2, 3].map((i) => h.shardInstances.get(voteShardName(cid, i))!);
+    const inOrder = (await Promise.all(shards.map((s) => s.dumpVotesBatch(0)))).flatMap((batch, i) =>
+      batch.votes.map((v) => ({ pid: `s${i}:${v.participantSeq}`, sid: v.sid, value: v.value })),
+    );
+    expect(inOrder).toHaveLength(40);
+
+    const dumps = shards.map((shard) => shard.dumpVotesBatch.bind(shard));
+    const collectInReverse = (maxVotes?: number) => {
+      // Each shard answers only after the next one has.
+      let next: Promise<unknown> = Promise.resolve();
+      for (const i of [3, 2, 1, 0]) {
+        const after = next;
+        let answered = () => {};
+        next = new Promise<void>((resolve) => (answered = resolve));
+        vi.spyOn(shards[i]!, "dumpVotesBatch").mockImplementation(async (...args) => {
+          await after;
+          const batch = await dumps[i]!(...args);
+          answered();
+          return batch;
+        });
+      }
+      return conv.collectAllApprovedVotes(cid, new Set([1, 2]), maxVotes);
+    };
+    expect(await collectInReverse()).toEqual(inOrder);
+    // Over the cap, 20 of 40 ballots keep the participants whose hash is below 500.
+    const sampled = inOrder.filter((v) => fnv1a(v.pid) % 1000 < 500);
+    expect(await collectInReverse(20)).toEqual(sampled.slice(0, 20));
   });
 
   it("Live Vote-Only transition: POST /admin/settings(allowSubmissions:false) purges all 30-locale caches and returns structured codes", async () => {

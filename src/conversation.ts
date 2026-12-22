@@ -2215,13 +2215,13 @@ export class Conversation extends DurableObject<Env> {
     if (shardIds.length === 0) return localVotes;
 
     const hasLocalVotes = rawLocalRows.length > 0;
-    const out: VoteRow[] = [];
-    const merged = hasLocalVotes ? new Map<string, VoteRow>() : null;
-    if (merged) {
-      for (const v of localVotes) merged.set(`${v.pid}\0${v.sid}`, v);
-    }
+    // 分片回覆的先後不定，而地圖結果取決於票的順序：每個分片各收一格，最後依分片編號接起。
+    const slots: VoteRow[][] = shardIds.map(() => []);
+    // 各格只增不減：前面各格加上自己已達上限時，再收的票必定會被最後的截斷丟掉。
+    const reachedCap = (idx: number): boolean =>
+      slots.slice(0, idx + 1).reduce((rows, slot) => rows + slot.length, localVotes.length) >= maxVotes;
 
-    // 限制併發數為 4 並直接串流進單一陣列／Map，避免同時展開 16 份分片與 .flat() 造成 2 倍記憶體峰值。
+    // 限制併發數為 4，避免同時展開 16 份分片造成記憶體峰值。
     // 當純走分片（hasLocalVotes=false）且 includePidPoints=false 時，以 `s${shardId}:${participantSeq}`
     // 駐留短字串，避免 36-byte UUID 在每位參與者 30 票中重複佔用堆疊。
     // M-08: 超過 maxVotes 時按參與者確定性抽樣並施加硬上限，避免 128 MB isolate OOM。
@@ -2229,50 +2229,36 @@ export class Conversation extends DurableObject<Env> {
     const workerCount = Math.min(SHARD_COLLECT_CONCURRENCY, shardIds.length);
     const workers = Array.from({ length: workerCount }, async () => {
       for (;;) {
-        if ((merged ? merged.size : out.length) >= maxVotes) return;
         const idx = nextIdx++;
-        if (idx >= shardIds.length) return;
+        if (idx >= shardIds.length || reachedCap(idx)) return;
         const shardId = shardIds[idx]!;
+        const slot = slots[idx]!;
         const stub = shardNs.getByName(voteShardName(id, shardId));
         const pidCache = hasLocalVotes ? null : new Map<number, string>();
         let cursor = 0;
         for (;;) {
-          if ((merged ? merged.size : out.length) >= maxVotes) break;
           const batch = await stub.dumpVotesBatch(cursor, SHARD_DUMP_BATCH_SIZE);
           for (const item of batch.votes) {
-            if ((merged ? merged.size : out.length) >= maxVotes) break;
             if (!approvedSet.has(item.sid)) continue;
-            if (merged) {
-              if (!includeParticipant(item.pid)) continue;
-              merged.set(`${item.pid}\0${item.sid}`, {
-                pid: item.pid,
-                sid: item.sid,
-                value: item.value,
-              });
-            } else {
-              let pidKey: string;
-              if (pidCache && item.participantSeq > 0) {
-                let cached = pidCache.get(item.participantSeq);
-                if (cached === undefined) {
-                  cached = `s${shardId}:${item.participantSeq}`;
-                  pidCache.set(item.participantSeq, cached);
-                }
-                pidKey = cached;
-              } else {
-                pidKey = item.pid;
-              }
-              if (!includeParticipant(pidKey)) continue;
-              out.push({ pid: pidKey, sid: item.sid, value: item.value });
+            let pidKey = item.pid;
+            if (pidCache && item.participantSeq > 0) {
+              pidKey = pidCache.get(item.participantSeq) ?? `s${shardId}:${item.participantSeq}`;
+              pidCache.set(item.participantSeq, pidKey);
             }
+            if (!includeParticipant(pidKey)) continue;
+            slot.push({ pid: pidKey, sid: item.sid, value: item.value });
           }
-          if (batch.nextCursor === null) break;
+          if (batch.nextCursor === null || reachedCap(idx)) break;
           cursor = batch.nextCursor;
         }
       }
     });
     await Promise.all(workers);
 
-    return merged ? [...merged.values()] : out;
+    const rows = localVotes.concat(...slots);
+    if (rows.length > maxVotes) rows.length = maxVotes;
+    if (!hasLocalVotes) return rows;
+    return [...new Map(rows.map((v) => [`${v.pid}\0${v.sid}`, v])).values()];
   }
 
   private async recompute(id: string, now: number): Promise<MathCache> {
