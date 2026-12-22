@@ -213,3 +213,40 @@ type Limits is Data:
 
 def limits() -> Limits:
   Caps{280n, 200n, 500n, 60n, 140n, 120n, 2000n, 1400n, 700n, 240n, 800n, 400n, 900n, 1000n}
+
+# Milliseconds a translated report may take. A report in parts has this long for
+# every part, with all attempts at it together.
+type Waits is Data:
+  Waits{part: Nat, long: Nat, short: Nat}
+
+def part_wait() -> Nat:
+  90000n
+
+def long_wait() -> Nat:
+  55000n
+
+def short_wait() -> Nat:
+  35000n
+
+def waits() -> Waits:
+  Waits{part_wait(), long_wait(), short_wait()}
+
+# A language that skips the gateway has more time for its first open model, and
+# whatever is left for the next.
+def wait(whole: Bool, skipped: Bool, opening: Bool, spent: Nat) -> Nat:
+  match whole skipped opening:
+    case True{} _ _:
+      part_wait()
+    case False{} False{} _:
+      short_wait()
+    case False{} True{} True{}:
+      long_wait()
+    case False{} True{} False{}:
+      Nat.max(short_wait(), Nat.min(long_wait(), Nat.sub(part_wait(), spent)))
+
+# Without a gateway the first model gets a second try, unless it fell silent or
+# less than 25 seconds are left.
+def again(whole: Bool, skipped: Bool, silent: Bool, spent: Nat) -> Maybe<Nat>:
+  +left = Nat.sub(part_wait(), spent)
+  +worth = Bool.not(silent) && (skipped && (Bool.not(whole) && Nat.is_le(25000n, left)))
+  Bool.pick(Maybe<Nat>, worth, Some{Nat.min(short_wait(), left)}, None{})

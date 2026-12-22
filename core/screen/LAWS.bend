@@ -359,3 +359,67 @@ law truncation:
 # The rest are the most a translated report may put into each field.
 law text_limits:
   {K.limits() == K.Caps{280n, 200n, 500n, 60n, 140n, 120n, 2000n, 1400n, 700n, 240n, 800n, 400n, 900n, 1000n} : K.Limits}
+
+# The gateway and one open model fit into the time for a part.
+law a_gateway_leaves_time_for_an_open_model:
+  for opening: Bool
+  for spent: Nat
+  {Nat.is_le(Nat.add(K.long_wait(), K.wait(False{}, False{}, opening, spent)), K.part_wait()) == True{} : Bool}
+
+# So do both open models, however long the first one took.
+law both_open_models_fit:
+  for +spent: Nat
+  for +kept: {Nat.is_le(spent, K.wait(False{}, True{}, True{}, 0n)) == True{} : Bool}
+  {Nat.is_le(Nat.add(spent, K.wait(False{}, True{}, False{}, spent)), K.part_wait()) == True{} : Bool}
+
+# Nobody is cut off before 35 seconds.
+law everyone_gets_35_seconds:
+  for whole: Bool
+  for skipped: Bool
+  for opening: Bool
+  for +spent: Nat
+  {Nat.is_le(35000n, K.wait(whole, skipped, opening, spent)) == True{} : Bool}
+
+def allowed(more: Maybe<Nat>) -> Nat:
+  match more:
+    case None{}:
+      0n
+    case Some{n}:
+      n
+
+# A second try never outlasts the time that is left.
+law a_second_try_fits:
+  for whole: Bool
+  for skipped: Bool
+  for silent: Bool
+  for +spent: Nat
+  {Nat.is_le(allowed(K.again(whole, skipped, silent, spent)), Nat.sub(K.part_wait(), spent)) == True{} : Bool}
+
+# A model that fell silent is not asked again.
+law silence_ends_it:
+  for whole: Bool
+  for skipped: Bool
+  for spent: Nat
+  {K.again(whole, skipped, True{}, spent) == None{} : Maybe<Nat>}
+
+# Where a gateway was asked first, no open model gets a second try.
+law a_gateway_replaces_the_second_try:
+  for whole: Bool
+  for silent: Bool
+  for spent: Nat
+  {K.again(whole, False{}, silent, spent) == None{} : Maybe<Nat>}
+
+# With at least 25 seconds left a second try takes them, up to 35.
+law twenty_five_seconds_suffice:
+  for +spent: Nat
+  for enough: {Nat.is_le(25000n, Nat.sub(K.part_wait(), spent)) == True{} : Bool}
+  {K.again(False{}, True{}, False{}, spent) == Some{Nat.min(35000n, Nat.sub(K.part_wait(), spent))} : Maybe<Nat>}
+
+# With less there is none.
+law less_is_not_worth_a_try:
+  for whole: Bool
+  for skipped: Bool
+  for silent: Bool
+  for +spent: Nat
+  for short: {Nat.is_le(25000n, Nat.sub(K.part_wait(), spent)) == False{} : Bool}
+  {K.again(whole, skipped, silent, spent) == None{} : Maybe<Nat>}

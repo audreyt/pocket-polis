@@ -44,6 +44,12 @@ type Limits = {
   readonly portrait: number;
   readonly tension: number;
 };
+type Waits = {
+  readonly $: "Waits";
+  readonly part: number;
+  readonly long: number;
+  readonly short: number;
+};
 
 /** Runtime interface of core/screen/kernel.bend. */
 declare const kernel: {
@@ -68,5 +74,8 @@ declare const kernel: {
   readonly split_core: (bytes: number, summary: boolean, points: number) => boolean;
   readonly split_at: (bytes: number, count: number) => number;
   readonly limits: () => Limits;
+  readonly waits: () => Waits;
+  readonly wait: (whole: boolean, skipped: boolean, opening: boolean, spent: number) => number;
+  readonly again: (whole: boolean, skipped: boolean, silent: boolean, spent: number) => BendMaybe<number>;
 };
 export default kernel;

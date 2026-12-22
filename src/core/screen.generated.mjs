@@ -432,6 +432,51 @@ function $limits() {
   return {$: "Caps", "statement": (280 ), "topic": 200, "description": (500 ), "recent": 60, "context": 140, "title": 120, "meta": (2000 ), "overview": (1400 ), "detail": (700 ), "heading": 240, "common": (800 ), "point": (400 ), "portrait": (900 ), "tension": (1000 )};
 }
 
+function $part_wait() {
+  return (90000 );
+}
+
+function $long_wait() {
+  return (55000 );
+}
+
+function $short_wait() {
+  return (35000 );
+}
+
+function $waits() {
+  return {$: "Waits", "part": $$part_wait(), "long": $$long_wait(), "short": $$short_wait()};
+}
+
+function $wait(_whole_0, _skipped_0, _opening_0, _spent_0) {
+  if (_whole_0) {
+    return $part_wait();
+  } else {
+    if (!_skipped_0) {
+      return $short_wait();
+    } else {
+      if (_opening_0) {
+        return $long_wait();
+      } else {
+        const _x_0 = $$part_wait();
+        const _x_1 = $$long_wait();
+        const _x_2 = (_x_0 < _spent_0 ? 0 : _x_0 - _spent_0);
+        const _x_3 = $$short_wait();
+        const _x_4 = (_x_1 < _x_2 ? _x_1 : _x_2);
+        return (_x_3 > _x_4 ? _x_3 : _x_4);
+      }
+    }
+  }
+}
+
+function $again(_whole_0, _skipped_0, _silent_0, _spent_0) {
+  const _x_0 = $$part_wait();
+  const _left_0 = (_x_0 < _spent_0 ? 0 : _x_0 - _spent_0);
+  const _worth_0 = $$Bool_and($$Bool_not(_silent_0), $$Bool_and(_skipped_0, $$Bool_and($$Bool_not(_whole_0), $$Nat_is_le((25000 ), _left_0))));
+  const _x_1 = $$short_wait();
+  return $Bool_pick(_worth_0, {$: "Some", "value": (_x_1 < _left_0 ? _x_1 : _left_0)}, {$: "None"});
+}
+
 function $Nat_is_le(_a_0, _b_0) {
   return $Cmp_is_le(cmp_new(_a_0, _b_0));
 }
@@ -498,6 +543,9 @@ const $$first = $first;
 const $$Nat_div = $Nat_div;
 const $$chunk_limit = $chunk_limit;
 const $$section_limit = $section_limit;
+const $$part_wait = $part_wait;
+const $$long_wait = $long_wait;
+const $$short_wait = $short_wait;
 const $$List_append = $List_append;export default {
   "collect": run_lib((a0,a1,a2,a3,a4) => run_loop($collect(a0,a1,a2,a3,a4)), 5),
   "complete": run_lib((a0) => run_loop($complete(a0)), 1),
@@ -524,4 +572,10 @@ const $$List_append = $List_append;export default {
   "split_core": run_lib((a0,a1,a2) => run_loop($split_core(nat_in(a0),a1,nat_in(a2))), 3),
   "split_at": run_lib((a0,a1) => run_loop($split_at(nat_in(a0),nat_in(a1))), 2),
   "limits": run_lib(() => run_loop($limits()), 0),
+  "part_wait": run_lib(() => run_loop($part_wait()), 0),
+  "long_wait": run_lib(() => run_loop($long_wait()), 0),
+  "short_wait": run_lib(() => run_loop($short_wait()), 0),
+  "waits": run_lib(() => run_loop($waits()), 0),
+  "wait": run_lib((a0,a1,a2,a3) => run_loop($wait(a0,a1,a2,nat_in(a3))), 4),
+  "again": run_lib((a0,a1,a2,a3) => run_loop($again(a0,a1,a2,nat_in(a3))), 4),
 };

@@ -303,3 +303,226 @@ def L.truncation():
 
 def L.text_limits():
   {==}
+
+# ---- Time.
+
+law le_next:
+  for +a: Nat
+  for +b: Nat
+  for h: {Nat.is_le(a, b) == True{} : Bool}
+  {Nat.is_le(a, 1n+b) == True{} : Bool}
+def le_next(a, b, h):
+  match a b:
+    case 0n _:
+      {==}
+    case 1n+p 0n:
+      clash({Nat.is_le(1n+p, 1n) == True{} : Bool}, h)
+    case 1n+p 1n+q:
+      le_next(p, q, h)
+
+law min_is_within:
+  for +b: Nat
+  for +y: Nat
+  {Nat.is_le(Nat.min(b, y), y) == True{} : Bool}
+def min_is_within(b, y):
+  match b y:
+    case 0n +y:
+      zero_le(y)
+    case 1n+c 0n:
+      {==}
+    case 1n+c 1n+z:
+      min_is_within(c, z)
+
+law le_same:
+  for +a: Nat
+  {Nat.is_le(a, a) == True{} : Bool}
+def le_same(a):
+  match a:
+    case 0n:
+      {==}
+    case 1n+p:
+      le_same(p)
+
+law max_reaches:
+  for +a: Nat
+  for +x: Nat
+  {Nat.is_le(a, Nat.max(a, x)) == True{} : Bool}
+def max_reaches(a, x):
+  match a x:
+    case 0n +x:
+      zero_le(x)
+    case 1n+p 0n:
+      le_same(p)
+    case 1n+p 1n+q:
+      max_reaches(p, q)
+
+law max_is_within:
+  for +a: Nat
+  for +x: Nat
+  for +t: Nat
+  for ha: {Nat.is_le(a, t) == True{} : Bool}
+  for hx: {Nat.is_le(x, t) == True{} : Bool}
+  {Nat.is_le(Nat.max(a, x), t) == True{} : Bool}
+def max_is_within(a, x, t, ha, hx):
+  match a x t:
+    case 0n _ _:
+      hx
+    case 1n+p 0n _:
+      ha
+    case 1n+p 1n+q 0n:
+      ha
+    case 1n+p 1n+q 1n+u:
+      max_is_within(p, q, u, ha, hx)
+
+law part_is_within:
+  for +b: Nat
+  for +a: Nat
+  for +t: Nat
+  for h: {Nat.is_le(Nat.add(b, a), t) == True{} : Bool}
+  {Nat.is_le(a, t) == True{} : Bool}
+def part_is_within(b, a, t, h):
+  match b t:
+    case 0n _:
+      h
+    case 1n+c 0n:
+      clash({Nat.is_le(a, 0n) == True{} : Bool}, h)
+    case 1n+c 1n+u:
+      le_next(a, u, part_is_within(c, a, u, h))
+
+# Less time spent leaves at least as much.
+law sooner_is_within:
+  for +s: Nat
+  for +b: Nat
+  for +a: Nat
+  for +t: Nat
+  for hs: {Nat.is_le(s, b) == True{} : Bool}
+  for h: {Nat.is_le(Nat.add(b, a), t) == True{} : Bool}
+  {Nat.is_le(Nat.add(s, a), t) == True{} : Bool}
+def sooner_is_within(s, b, a, t, hs, h):
+  match s b t:
+    case 0n b t:
+      part_is_within(b, a, t, h)
+    case 1n+p 0n t:
+      clash({Nat.is_le(1n+Nat.add(p, a), t) == True{} : Bool}, hs)
+    case 1n+p 1n+c 0n:
+      h
+    case 1n+p 1n+c 1n+u:
+      sooner_is_within(p, c, a, u, hs, h)
+
+law spent_is_within:
+  for +s: Nat
+  for +a: Nat
+  for +t: Nat
+  for h: {Nat.is_le(Nat.add(s, a), t) == True{} : Bool}
+  {Nat.is_le(s, t) == True{} : Bool}
+def spent_is_within(s, a, t, h):
+  match s t:
+    case 0n t:
+      zero_le(t)
+    case 1n+p 0n:
+      h
+    case 1n+p 1n+u:
+      spent_is_within(p, a, u, h)
+
+law the_rest_is_within:
+  for +s: Nat
+  for +b: Nat
+  for +t: Nat
+  for h: {Nat.is_le(s, t) == True{} : Bool}
+  {Nat.is_le(Nat.add(s, Nat.min(b, Nat.sub(t, s))), t) == True{} : Bool}
+def the_rest_is_within(s, b, t, h):
+  match s t:
+    case 0n 0n:
+      min_is_within(b, 0n)
+    case 0n 1n+u:
+      min_is_within(b, 1n+u)
+    case 1n+p 0n:
+      h
+    case 1n+p 1n+u:
+      the_rest_is_within(p, b, u, h)
+
+law the_larger_is_within:
+  for +s: Nat
+  for +a: Nat
+  for +x: Nat
+  for +t: Nat
+  for ha: {Nat.is_le(Nat.add(s, a), t) == True{} : Bool}
+  for hx: {Nat.is_le(Nat.add(s, x), t) == True{} : Bool}
+  {Nat.is_le(Nat.add(s, Nat.max(a, x)), t) == True{} : Bool}
+def the_larger_is_within(s, a, x, t, ha, hx):
+  match s t:
+    case 0n t:
+      max_is_within(a, x, t, ha, hx)
+    case 1n+p 0n:
+      ha
+    case 1n+p 1n+u:
+      the_larger_is_within(p, a, x, u, ha, hx)
+
+law both_fit:
+  for +s: Nat
+  for +a: Nat
+  for +b: Nat
+  for +t: Nat
+  for +hs: {Nat.is_le(s, b) == True{} : Bool}
+  for +h: {Nat.is_le(Nat.add(b, a), t) == True{} : Bool}
+  {Nat.is_le(Nat.add(s, Nat.max(a, Nat.min(b, Nat.sub(t, s)))), t) == True{} : Bool}
+def both_fit(s, a, b, t, hs, h):
+  +first = sooner_is_within(s, b, a, t, hs, h)
+  the_larger_is_within(s, a, Nat.min(b, Nat.sub(t, s)), t, first, the_rest_is_within(s, b, t, spent_is_within(s, a, t, first)))
+
+def L.a_gateway_leaves_time_for_an_open_model(opening, spent):
+  {==}
+
+def L.both_open_models_fit(spent, kept):
+  both_fit(spent, 35000n, 55000n, 90000n, kept, {==})
+
+def L.everyone_gets_35_seconds(whole, skipped, opening, spent):
+  match whole skipped opening:
+    case True{} _ _:
+      {==}
+    case False{} False{} _:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      max_reaches(35000n, Nat.min(55000n, Nat.sub(90000n, spent)))
+
+law a_try_fits:
+  for worth: Bool
+  for +left: Nat
+  {Nat.is_le(L.allowed(Bool.pick(Maybe<Nat>, worth, Some{Nat.min(35000n, left)}, None{})), left) == True{} : Bool}
+def a_try_fits(worth, left):
+  match worth:
+    case True{}:
+      min_is_within(35000n, left)
+    case False{}:
+      zero_le(left)
+
+def L.a_second_try_fits(whole, skipped, silent, spent):
+  a_try_fits(Bool.not(silent) && (skipped && (Bool.not(whole) && Nat.is_le(25000n, Nat.sub(90000n, spent)))), Nat.sub(90000n, spent))
+
+def L.silence_ends_it(whole, skipped, spent):
+  {==}
+
+def L.a_gateway_replaces_the_second_try(whole, silent, spent):
+  match silent:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def L.twenty_five_seconds_suffice(spent, enough):
+  %Equal.sym(Bool, Nat.is_le(25000n, Nat.sub(K.part_wait(), spent)), True{}, enough) : {Bool.pick(Maybe<Nat>, _, Some{Nat.min(35000n, Nat.sub(K.part_wait(), spent))}, None{}) == Some{Nat.min(35000n, Nat.sub(K.part_wait(), spent))} : Maybe<Nat>}
+  {==}
+
+def L.less_is_not_worth_a_try(whole, skipped, silent, spent, short):
+  match whole skipped silent:
+    case _ _ True{}:
+      {==}
+    case _ False{} False{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case False{} True{} False{}:
+      %Equal.sym(Bool, Nat.is_le(25000n, Nat.sub(K.part_wait(), spent)), False{}, short) : {Bool.pick(Maybe<Nat>, _, Some{Nat.min(35000n, Nat.sub(K.part_wait(), spent))}, None{}) == None{} : Maybe<Nat>}
+      {==}

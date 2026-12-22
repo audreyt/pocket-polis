@@ -15,6 +15,7 @@ import {
   sanitizeStatementInput,
   type CanonicalLocale,
 } from "./cache";
+import { nat } from "./core/host";
 import { gatewayModels, order, outcome, readScores, readSpans, readUnitScore } from "./core/screen";
 import screen from "./core/screen.generated.mjs";
 import { logEvent } from "./log";
@@ -46,10 +47,10 @@ export const AI_DECISION_TIER_TIMEOUT_MS = 8_000;
 export const AI_TIMEOUT_MS = 12_000;
 export const TRANSLATION_TIMEOUT_MS = 30_000;
 export const BATCH_TRANSLATION_TIMEOUT_MS = 90_000;
-export const SYNTHESIS_TRANSLATION_TIMEOUT_MS = 90_000;
-export const SYNTHESIS_GATEWAY_TRANSLATION_TIMEOUT_MS = 55_000;
-export const SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS = 35_000;
-const SYNTHESIS_WORKERS_RETRY_MIN_BUDGET_MS = 25_000;
+const waits = screen.waits();
+export const SYNTHESIS_TRANSLATION_TIMEOUT_MS = waits.part;
+export const SYNTHESIS_GATEWAY_TRANSLATION_TIMEOUT_MS = waits.long;
+export const SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS = waits.short;
 const limits = screen.limits();
 const MAX_STATEMENT_LENGTH = limits.statement;
 
@@ -2090,26 +2091,14 @@ export async function translateSynthesisPayload(
     };
 
     const chunkStartedAt = Date.now();
+    const spent = () => nat(Date.now() - chunkStartedAt);
+    const whole = !chunkLabel;
+    const skipped = gateways.length === 0;
     let primaryTimedOut = false;
 
     for (let tierIdx = 0; tierIdx < workersTiers.length; tierIdx++) {
       const tier = workersTiers[tierIdx]!;
-      let chunkTimeoutMs = SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS;
-      if (!chunkLabel) {
-        chunkTimeoutMs = SYNTHESIS_TRANSLATION_TIMEOUT_MS;
-      } else if (gateways.length === 0) {
-        if (tierIdx === 0) {
-          chunkTimeoutMs = SYNTHESIS_GATEWAY_TRANSLATION_TIMEOUT_MS;
-        } else {
-          const remainingMs = Math.max(0, SYNTHESIS_TRANSLATION_TIMEOUT_MS - (Date.now() - chunkStartedAt));
-          chunkTimeoutMs = Math.max(
-            SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS,
-            Math.min(SYNTHESIS_GATEWAY_TRANSLATION_TIMEOUT_MS, remainingMs),
-          );
-        }
-      }
-
-      const attempt = await runTierAttempt(tier, chunkTimeoutMs);
+      const attempt = await runTierAttempt(tier, screen.wait(whole, skipped, tierIdx === 0, spent()));
       if (attempt.status === "ok") return attempt.value;
       if (attempt.status === "abort") return null;
       if (tierIdx === 0 && attempt.timedOut) {
@@ -2117,13 +2106,10 @@ export async function translateSynthesisPayload(
       }
     }
 
-    if (gateways.length === 0 && chunkLabel && !primaryTimedOut && workersTiers.length > 0) {
-      const retryRemainingMs = SYNTHESIS_TRANSLATION_TIMEOUT_MS - (Date.now() - chunkStartedAt);
-      if (retryRemainingMs >= SYNTHESIS_WORKERS_RETRY_MIN_BUDGET_MS) {
-        const retryTimeoutMs = Math.min(SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS, retryRemainingMs);
-        const retryAttempt = await runTierAttempt(workersTiers[0]!, retryTimeoutMs);
-        if (retryAttempt.status === "ok") return retryAttempt.value;
-      }
+    const retry = screen.again(whole, skipped, primaryTimedOut, spent());
+    if (retry.$ === "Some") {
+      const attempt = await runTierAttempt(workersTiers[0]!, retry.value);
+      if (attempt.status === "ok") return attempt.value;
     }
 
     return null;
