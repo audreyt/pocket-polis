@@ -2,19 +2,10 @@ import { MIN_GROUP_STATS_SIZE } from "../math/pipeline";
 import type { GroupResult, MathResult, StatementStat } from "../math/types";
 import type { EvidenceBuckets } from "../sensemaking";
 import K, { type Cell, type Entry, type Rate } from "./evidence.generated.mjs";
-import type { BendList, BendMaybe } from "./host";
+import { type BendList, type BendMaybe, itemsOf, listOf, nat } from "./host";
 
 type Rows = Map<number, Map<number, StatementStat>>;
 const unit: Rate = { $: "Rate", votes: 1, total: 1 };
-const largest = 2 ** 48 - 1;
-
-export function natural(n: number): number {
-  return n > 0 ? Math.min(largest, Math.floor(n)) : 0;
-}
-
-function list<T>(values: readonly T[]): BendList<T> {
-  return values.reduceRight<BendList<T>>((tail, head) => ({ $: "Con", head, tail }), { $: "Nil" });
-}
 
 // Keep 100 * seenA * seenB inside one Nat. An invalid published cell is
 // neither an observation nor a hidden cell that a certified floor can cover.
@@ -28,16 +19,16 @@ function cell(s: StatementStat | undefined): Cell {
 }
 
 function column(rows: Rows, groups: readonly { readonly id: number }[], sid: number): BendList<Cell> {
-  return list(groups.map(({ id }) => cell(rows.get(id)?.get(sid))));
+  return listOf(groups.map(({ id }) => cell(rows.get(id)?.get(sid))));
 }
 
 function side(rows: Rows, sid: number, g: GroupResult) {
-  return K.side(MIN_GROUP_STATS_SIZE, natural(g.size), cell(rows.get(g.id)?.get(sid)),
+  return K.side(MIN_GROUP_STATS_SIZE, nat(g.size), cell(rows.get(g.id)?.get(sid)),
     Array.isArray(g.representative) && g.representative.some((r) => r.sid === sid));
 }
 
 function reports(g: GroupResult): boolean {
-  return K.reports(MIN_GROUP_STATS_SIZE, natural(g.size));
+  return K.reports(MIN_GROUP_STATS_SIZE, nat(g.size));
 }
 
 export function reportableGroups(mathResult: MathResult): MathResult["groups"] {
@@ -62,7 +53,7 @@ export function distinguishesPair(
   a: MathResult["groups"][number],
   b: MathResult["groups"][number],
 ): boolean {
-  return K.distinguishes(natural(reportableCount), side(groupStatsMap, sid, a), side(groupStatsMap, sid, b));
+  return K.distinguishes(nat(reportableCount), side(groupStatsMap, sid, a), side(groupStatsMap, sid, b));
 }
 
 export function evidenceRows(groups: readonly GroupResult[]): Rows {
@@ -89,7 +80,7 @@ export function computeEvidenceBuckets(mathResult: MathResult, statementIds: num
       const pool = agree ? consensusAgreeSids : consensusDisagreeSids;
       for (const { sid, minGroupProb: p } of mathResult.consensus[direction]) {
         if (typeof p === "number") consensusMinProbMap.set(sid, p);
-        const floor = typeof p === "number" ? natural(p * 100) : 0;
+        const floor = typeof p === "number" ? nat(p * 100) : 0;
         // Bound the generated non-tail recursion even for imported snapshots.
         const accepts = (batch: readonly GroupResult[]) => K.consensus(column(groupStatsMap, batch, sid), agree, floor);
         let accepted = true;
@@ -116,16 +107,10 @@ export function computeEvidenceBuckets(mathResult: MathResult, statementIds: num
 // SQLite IDs normally fit directly. Encode unusual IDs as order-preserving
 // ordinals rather than clamping two distinct IDs onto the same statement.
 function identifiers(sids: readonly number[]) {
-  if (sids.every((sid) => natural(sid) === sid)) return { encode: (s: number) => s, decode: (s: number) => s };
+  if (sids.every((sid) => nat(sid) === sid)) return { encode: (s: number) => s, decode: (s: number) => s };
   const ordered = [...new Set(sids)].sort((a, b) => a - b);
   const index = new Map(ordered.map((sid, i) => [sid, i]));
   return { encode: (s: number) => index.get(s) ?? s, decode: (s: number) => ordered[s] ?? s };
-}
-
-function ids(entries: BendList<Entry>, decode: (s: number) => number): number[] {
-  const result: number[] = [];
-  for (let xs = entries; xs.$ === "Con"; xs = xs.tail) result.push(decode(xs.head.sid));
-  return result;
 }
 
 export function rankConsensusSids(
@@ -139,12 +124,12 @@ export function rankConsensusSids(
   const entries = pool.map((sid): Entry => {
     const p = consensusMinProbMap?.get(sid);
     const floor: BendMaybe<number> = p === undefined ? { $: "None" }
-      : { $: "Some", value: natural(Math.min(1, p) * 1e12) };
+      : { $: "Some", value: nat(Math.min(1, p) * 1e12) };
     const cells = groups.map(({ id }): BendMaybe<Cell> => {
       const row = groupStatsMap.get(id);
       return row?.size ? { $: "Some", value: cell(row.get(sid)) } : { $: "None" };
     });
-    const score = K.strength(list(cells), floor, unit, false);
+    const score = K.strength(listOf(cells), floor, unit, false);
     return { $: "Item", sid: encode(sid), score };
   });
   // The pipeline sends two top-five lists. Keep arbitrary iterables off
@@ -152,7 +137,7 @@ export function rankConsensusSids(
   if (entries.length > 128) {
     return entries.sort((a, b) => a.sid === b.sid ? 0 : K.first(true, a, b) ? -1 : 1).map((x) => decode(x.sid));
   }
-  return ids(K.rank(list(entries)), decode);
+  return itemsOf(K.rank(listOf(entries))).map((entry) => decode(entry.sid));
 }
 
 export function pickDeterministicTensionPair(
@@ -175,7 +160,7 @@ export function pickDeterministicTensionPair(
       }
       if (K.better(next, best)) {
         best = next;
-        pair = { gA, gB, cites: ids(best, decode) };
+        pair = { gA, gB, cites: itemsOf(best).map((entry) => decode(entry.sid)) };
       }
     }
   }
@@ -189,14 +174,14 @@ export function promptOrder(buckets: EvidenceBuckets, groups: readonly GroupResu
   }
   const scores = [...buckets.eligibleTensionSids].map((sid) => ({
     sid, gap: K.across(column(buckets.groupStatsMap, groups, sid)),
-    rep: reps.has(sid), weight: natural((reps.get(sid) ?? 0) * 1e9),
+    rep: reps.has(sid), weight: nat((reps.get(sid) ?? 0) * 1e9),
   }));
   return scores.sort((a, b) => K.prompt_first(a.gap, b.gap, a.rep, b.rep, a.weight, b.weight, a.sid < b.sid)
     ? -1 : 1).map((x) => x.sid);
 }
 
 export function fabricated(value: number, sources: ReadonlySet<number>): boolean {
-  const mention = natural(Math.ceil(value));
-  const offsets = [...sources].filter(Number.isFinite).map((g) => natural(Math.ceil(Math.abs(value - g))));
-  return K.fabricated(mention, list(offsets));
+  const mention = nat(Math.ceil(value));
+  const offsets = [...sources].filter(Number.isFinite).map((g) => nat(Math.ceil(Math.abs(value - g))));
+  return K.fabricated(mention, listOf(offsets));
 }

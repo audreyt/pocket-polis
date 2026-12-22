@@ -1,7 +1,7 @@
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { door, publicEntry } from "./core/door";
-import { nat } from "./core/gate";
+import { nat } from "./core/host";
 import {
   NEURON_COORDINATOR_INSTANCE,
   resolveDailyNeuronCeiling,

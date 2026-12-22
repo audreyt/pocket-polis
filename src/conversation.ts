@@ -4,7 +4,8 @@ import { projectSingleParticipant } from "./math/pca";
 import { voteChange } from "./core/ballot";
 import { pickNextStatementLocally } from "./core/door";
 import { settled } from "./core/privacy";
-import { admissionLimit, cooling, decision, gate, mode, nat, reserve, retry, revoked, statusText, type Status } from "./core/gate";
+import { admissionLimit, cooling, decision, gate, mode, reserve, retry, revoked, statusText, type Status } from "./core/gate";
+import { nat } from "./core/host";
 import { logEvent } from "./log";
 import {
   coarsenVoteTimestamp,

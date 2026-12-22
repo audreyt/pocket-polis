@@ -15,8 +15,8 @@
  * Queues are a separate meter (operations), not neurons.
  */
 
-import { type BendMaybe, codeUnits } from "./core/host";
-import { count, listOf, MICROS_PER_NEURON, microsDown, microsUp, NONE } from "./core/ledger";
+import { type BendMaybe, codeUnits, listOf } from "./core/host";
+import { count, MICROS_PER_NEURON, microsDown, microsUp, NONE } from "./core/ledger";
 import ledger from "./core/ledger.generated.mjs";
 import random from "./core/random.generated.mjs";
 

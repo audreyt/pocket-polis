@@ -1,5 +1,5 @@
 import type { DiverseTensionStance, StatementStat } from "../math/types";
-import type { BendList, BendMaybe } from "./host";
+import { type BendList, type BendMaybe, itemsOf, listOf, nat } from "./host";
 import kernel, { type Ballot, type Cell, type Tally, type Tensions } from "./privacy.generated.mjs";
 
 /** The smallest number of people a published figure may stand for, unless a caller names another. */
@@ -9,24 +9,12 @@ export const USUAL_K = kernel.minimum();
 const MAX_COUNT = 2 ** 32 - 1;
 
 function count(value: number): number {
-  return Math.max(0, Math.min(MAX_COUNT, Math.floor(value))) || 0;
+  return nat(value, MAX_COUNT);
 }
 
 // Counts are whole, so "at least 2.5" means "at least 3". No count reaches a k that is not a number.
 function threshold(k: number): number {
   return Number.isNaN(k) ? MAX_COUNT + 1 : Math.max(0, Math.min(MAX_COUNT + 1, Math.ceil(k)));
-}
-
-function list<T>(items: readonly T[]): BendList<T> {
-  let out: BendList<T> = { $: "Nil" };
-  for (let i = items.length - 1; i >= 0; i--) out = { $: "Con", head: items[i]!, tail: out };
-  return out;
-}
-
-function array<T>(items: BendList<T>): T[] {
-  const out: T[] = [];
-  for (let at = items; at.$ === "Con"; at = at.tail) out.push(at.head);
-  return out;
 }
 
 const AGREE: Ballot = { $: "Agree" };
@@ -112,7 +100,7 @@ export function reports(k: number, size: number): boolean {
 
 /** Whether at least two reported groups each saw a statement k times. */
 export function corroborated(k: number, sizes: ArrayLike<number>, viewers: readonly number[]): boolean {
-  return kernel.corroborated(threshold(k), list(viewers.map((seen, g) => cell(sizes[g]!, true, seen))));
+  return kernel.corroborated(threshold(k), listOf(viewers.map((seen, g) => cell(sizes[g]!, true, seen))));
 }
 
 /** Whether `part` of the clustered people may stand beside a public total. Without a total it may not. */
@@ -122,7 +110,7 @@ export function settled(k: number, total: number | undefined, part: number): boo
 
 /** How many of each group's points are displayed under a budget. */
 export function quotas(counts: readonly number[], budget: number): number[] {
-  return array(kernel.allocate(list(counts.map(count)), count(budget)));
+  return itemsOf(kernel.allocate(listOf(counts.map(count)), count(budget)));
 }
 
 export interface GroupCounts {
@@ -158,7 +146,7 @@ export class Publication {
     const groupsOnly = this.row(() => 0);
     this.suppressed = kernel.suppresses(this.k, groupsOnly);
     this.reporting = kernel.reporting(this.k, groupsOnly);
-    this.reported = array(groupsOnly).map((c) => kernel.reports(this.k, c));
+    this.reported = itemsOf(groupsOnly).map((c) => kernel.reports(this.k, c));
   }
 
   reaches(n: number): boolean {
@@ -222,7 +210,7 @@ export class Publication {
       this.k,
       count(people),
       count(participants),
-      list(
+      listOf(
         stances.map((s) => ({
           $: "Stance" as const,
           seen: count(s.seen),
@@ -244,7 +232,7 @@ export class Publication {
   }
 
   private row(seenIn: (stats: ReadonlyMap<number, StatementStat>) => number): BendList<Cell> {
-    return list(
+    return listOf(
       this.cells.map((stats, g) => cell(this.sizes[g]!, stats !== null, stats === null ? 0 : seenIn(stats))),
     );
   }

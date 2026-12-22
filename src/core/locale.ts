@@ -1,13 +1,11 @@
-import { cooling, gate, nat } from "./gate";
-import type { BendList } from "./host";
+import { cooling, gate } from "./gate";
+import { type BendList, itemsOf, nat } from "./host";
 import kernel, { type Cache, type Left, type Locale, type Right } from "./locale.generated.mjs";
 
 function codes(list: ReturnType<typeof kernel.left>): Left;
 function codes(list: ReturnType<typeof kernel.right>): Right;
 function codes(list: BendList<Locale>): readonly string[] {
-  const result: string[] = [];
-  for (let node = list; node.$ === "Con"; node = node.tail) result.push(kernel.code(node.head));
-  return result;
+  return itemsOf(list).map((loc) => kernel.code(loc));
 }
 
 export const LTR_LOCALES = codes(kernel.left());
@@ -132,9 +130,5 @@ export function recordSynthesisRev(conversationId: string, rev: number | string 
 }
 
 export function getCachedSynthesisRevs(conversationId: string): string[] {
-  const labels: string[] = [];
-  for (let node = revisions.entries.get(conversationId); node?.$ === "Con"; node = node.tail) {
-    labels.push(node.head);
-  }
-  return labels;
+  return itemsOf(revisions.entries.get(conversationId) ?? { $: "Nil" });
 }

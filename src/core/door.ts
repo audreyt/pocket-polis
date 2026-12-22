@@ -1,8 +1,7 @@
 import type { CachedApprovedStatement } from "../cache";
 import type { ConversationRegistryEntry } from "../conversation";
 import door, { type Policy, type Row } from "./door.generated.mjs";
-import { nat } from "./gate";
-import { codeUnits, type BendList, type BendMaybe } from "./host";
+import { type BendList, type BendMaybe, codeUnits, MAX_NAT, nat } from "./host";
 
 export { door };
 
@@ -47,7 +46,7 @@ export function pickNextStatementLocally(
   const rows = statements.reduceRight<BendList<Row>>((tail, row, index) => {
     const head: Row = votedSet.has(row.sid)
       ? { $: "Answered" }
-      : { $: "Left", index, votes: nat(row.voteCount, 2 ** 48 - 2) };
+      : { $: "Left", index, votes: nat(row.voteCount, MAX_NAT - 1) };
     return { $: "Con", head, tail };
   }, { $: "Nil" });
   const pool = door.pool(rows);

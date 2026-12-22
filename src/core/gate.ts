@@ -1,13 +1,8 @@
 import type { AiModerationMode, ModerationDecisionResult } from "../ai-moderation-translate";
+import { MAX_NAT, nat } from "./host";
 import gate, { type Decision, type Mode, type Quota, type Status } from "./gate.generated.mjs";
 
 export { gate };
-
-const MAX_NAT = 2 ** 48 - 1;
-
-export function nat(value: number, max = MAX_NAT): number {
-  return Math.max(0, Math.min(max, Math.floor(value))) || 0;
-}
 
 // For comparisons only: translate both by a common origin before narrowing
 // so adjacent large versions or fractional times don't collapse to one Nat.

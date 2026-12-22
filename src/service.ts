@@ -1,5 +1,5 @@
 import { decimalUnits, door, optionalFlag, publicEntry } from "./core/door";
-import { nat } from "./core/gate";
+import { nat } from "./core/host";
 import {
   canonicalizeLocale,
   clampUtf16Clean,

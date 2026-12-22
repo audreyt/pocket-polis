@@ -1,7 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { fnv1a, shardIndexForPid, voteShardName } from "./ai-budget";
 import { voteChange } from "./core/ballot";
-import { gate, install, nat, reserve, retry, revoked, voteGate } from "./core/gate";
+import { gate, install, reserve, retry, revoked, voteGate } from "./core/gate";
+import { nat } from "./core/host";
 import { coarsenVoteTimestamp } from "./export";
 import { logEvent } from "./log";
 import type { VoteValue } from "./math/types";

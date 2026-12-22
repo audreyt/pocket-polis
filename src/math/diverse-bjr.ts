@@ -1,5 +1,5 @@
 import kernel, { type Column, type Entry, type Share } from "../core/diverse.generated.mjs";
-import type { BendList } from "../core/host";
+import { itemsOf, listOf } from "../core/host";
 import type { VoteMatrix } from "./matrix";
 import type { DiverseTensionStance, DiverseTensionsResult } from "./types";
 
@@ -38,7 +38,6 @@ export interface DiverseBjrOptions {
 const LARGEST_COUNT = 2 ** 23;
 const LARGEST_OPTION = 2 ** 32;
 
-
 /** Math.max(1, Math.floor(value)) as a whole number, or null where that is NaN. */
 function wholeOption(value: number): number | null {
   const whole = Math.floor(value);
@@ -70,20 +69,6 @@ function leastShare(holds: (top: number, bottom: number) => boolean, limit: numb
     }
   }
   return { $: "Share", top, bottom };
-}
-
-function listOf<T>(items: ArrayLike<T>): BendList<T> {
-  let list: BendList<T> = { $: "Nil" };
-  for (let i = items.length - 1; i >= 0; i--) {
-    list = { $: "Con", head: items[i]!, tail: list };
-  }
-  return list;
-}
-
-function itemsOf<T>(list: BendList<T>): T[] {
-  const items: T[] = [];
-  for (let at = list; at.$ === "Con"; at = at.tail) items.push(at.head);
-  return items;
 }
 
 function round4(x: number): number {

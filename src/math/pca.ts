@@ -1,5 +1,5 @@
-import type { BendList } from "../core/host";
-import { array, list, point, position } from "../core/map";
+import { type BendList, itemsOf, listOf } from "../core/host";
+import { point, position } from "../core/map";
 import kernel, { type Loading, type Term, type Vote } from "../core/map.generated.mjs";
 import type { VoteMatrix } from "./matrix";
 import type { OpinionPoint, PcaModel, VoteValue } from "./types";
@@ -40,11 +40,11 @@ export function powerPCA(
     for (let i = 0; i < 2 * n; i++) rng();
     return [new Float64Array(n), new Float64Array(n)];
   }
-  const seed = () => list(Array.from({ length: n }, () => term(rng())));
+  const seed = () => listOf(Array.from({ length: n }, () => term(rng())));
   let table = kernel.blank(Math.ceil(Math.log2(Math.max(1, n * n))));
   for (const block of blocks(matrix)) table = kernel.everyone(block, n, table);
-  const axes = kernel.axes(table, list(Array.from(matrix.colMeans, term)), n, seed(), seed());
-  return [Float64Array.from(array(axes.x)), Float64Array.from(array(axes.y))];
+  const axes = kernel.axes(table, listOf(Array.from(matrix.colMeans, term)), n, seed(), seed());
+  return [Float64Array.from(itemsOf(axes.x)), Float64Array.from(itemsOf(axes.y))];
 }
 
 function loadings(means: ArrayLike<number>, x: ArrayLike<number>, y: ArrayLike<number>): Loading[] {
@@ -85,11 +85,11 @@ export function projectSingleParticipant(
   const threshold = Math.min(n + 1, Math.max(0, Math.ceil(inclusionThreshold || 0)));
   if (!kernel.eligible(row.length, threshold)) return null;
   const basis = loadings(model.colMeans, model.comp1, model.comp2);
-  const projected = kernel.participants(list([list(row)]), n, basis);
+  const projected = kernel.participants(listOf([listOf(row)]), n, basis);
   if (projected.$ === "Nil") return null;
   // Match the decimal representation used by computeMath for the stored point.
   const x = Math.round(projected.head.x * 10000) / 10000;
   const y = Math.round(projected.head.y * 10000) / 10000;
-  const centers = list(model.groupCenters.map(([u, v]) => position(u, v)));
+  const centers = listOf(model.groupCenters.map(([u, v]) => position(u, v)));
   return { x, y, group: kernel.nearest(centers, position(x, y)) };
 }

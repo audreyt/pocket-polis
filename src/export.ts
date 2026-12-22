@@ -6,6 +6,7 @@
 // Quoting, the formula guard, the moderation mark, vote times and the row layouts are decided in
 // core/text/kernel.bend. This file turns rows into the kernel's values and keeps what needs Unicode tables.
 
+import { nat } from "./core/host";
 import kernel, { type Moderation } from "./core/text.generated.mjs";
 
 export interface CommentRow {
@@ -24,12 +25,9 @@ export interface CommentRow {
 export const POLIS_COMMENTS_HEADER =
   "timestamp,datetime,comment-id,author-id,agrees,disagrees,moderated,comment-body";
 
-const LARGEST_NAT = 2 ** 48 - 1;
-
 /** A count or a time as the kernel takes it: whole, from 0 to 2^48 - 1. Anything that is not a number counts as 0. */
 function natural(value: number): number {
-  if (!Number.isFinite(value) || value <= 0) return 0;
-  return Math.min(Math.floor(value), LARGEST_NAT);
+  return Number.isFinite(value) ? nat(value) : 0;
 }
 
 /**

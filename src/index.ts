@@ -15,7 +15,8 @@ import {
   parseStrictPositiveInt,
   pickNextStatementLocally,
 } from "./core/door";
-import { admissionLimit, nat } from "./core/gate";
+import { admissionLimit } from "./core/gate";
+import { nat } from "./core/host";
 import {
   NEURON_COORDINATOR_INSTANCE,
   resolveDailyNeuronCeiling,

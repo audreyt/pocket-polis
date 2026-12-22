@@ -1,5 +1,5 @@
 import type { ModerationScores } from "../ai-moderation-translate";
-import type { BendList, BendMaybe } from "./host";
+import { type BendList, type BendMaybe, itemsOf } from "./host";
 import kernel, { type Evidence, type Span } from "./screen.generated.mjs";
 
 type Answers = Record<string, unknown> | null;
@@ -95,9 +95,7 @@ export function outcome(
 }
 
 export function order<T extends string>(plan: BendList<{ readonly $: T }>): T[] {
-  const labels: T[] = [];
-  for (let node = plan; node.$ === "Con"; node = node.tail) labels.push(node.head.$);
-  return labels;
+  return itemsOf(plan).map((tier) => tier.$);
 }
 
 export function gatewayModels(primary: string, backup: string, synthesisLang?: string): string[] {

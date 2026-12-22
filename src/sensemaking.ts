@@ -1,9 +1,10 @@
 import type { MathResult, StatementStat } from "./math/types";
 import K from "./core/evidence.generated.mjs";
 import {
-  computeEvidenceBuckets, distinguishesPair, evidenceRows, fabricated, natural, pairAgreeRateGap,
+  computeEvidenceBuckets, distinguishesPair, evidenceRows, fabricated, pairAgreeRateGap,
   pickDeterministicTensionPair, promptOrder, rankConsensusSids, reportableGroups,
 } from "./core/evidence";
+import { nat } from "./core/host";
 import { logEvent } from "./log";
 import {
   CATEGORIZE_BATCH_SIZE,
@@ -335,7 +336,7 @@ export async function generateSensemaking(
   const { ai, lang, title, description, mathResult, statements, mathRevision, now } = input;
   const reserveGlobal: GlobalNeuronReserve = input.reserveGlobal ?? (async () => false);
 
-  if (!K.sufficient(natural(mathResult.nParticipantsClustered), natural(mathResult.k), statements.length)) {
+  if (!K.sufficient(nat(mathResult.nParticipantsClustered), nat(mathResult.k), statements.length)) {
     return {
       status: "insufficient",
       reason:

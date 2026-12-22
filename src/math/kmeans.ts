@@ -1,5 +1,5 @@
-import type { BendMaybe } from "../core/host";
-import { array, draws, list, point, position } from "../core/map";
+import { type BendMaybe, itemsOf, listOf } from "../core/host";
+import { draws, point, position } from "../core/map";
 import kernel, { type Choice, type Sample, type Score } from "../core/map.generated.mjs";
 
 export interface Point {
@@ -21,13 +21,13 @@ export interface GroupingResult {
 }
 
 function samples(points: readonly Point[], weights?: readonly number[]) {
-  return list(points.map(({ x, y }, i): Sample => ({
+  return listOf(points.map(({ x, y }, i): Sample => ({
     $: "Sample", p: position(x, y), w: Math.fround(weights?.[i] ?? 1),
   })));
 }
 
 function rounds(k: number, count: number, rng: () => number) {
-  return list(Array.from({ length: Math.ceil(count) }, () => draws(k, rng)));
+  return listOf(Array.from({ length: Math.ceil(count) }, () => draws(k, rng)));
 }
 
 export function kmeans(
@@ -48,7 +48,7 @@ export function kmeans(
   const runs = rounds(k, restarts, rng);
   if (runs.$ === "Nil") return null;
   const { fit, loss } = kernel.kmeans(samples(points, weights), runs);
-  return { assignments: array(fit.ids), centers: array(fit.centers).map(point), inertia: loss };
+  return { assignments: itemsOf(fit.ids), centers: itemsOf(fit.centers).map(point), inertia: loss };
 }
 
 export function silhouette(
@@ -65,7 +65,7 @@ export function silhouette(
     labels.set(id, index);
     return index;
   });
-  return kernel.silhouette(samples(points, weights), list(ids), Math.min(labels.size, Math.max(0, Math.floor(k) || 0)));
+  return kernel.silhouette(samples(points, weights), listOf(ids), Math.min(labels.size, Math.max(0, Math.floor(k) || 0)));
 }
 
 export const K_SMOOTHING_BUFFER = kernel.buffer_hundredths() / 100;
@@ -80,7 +80,7 @@ export function selectK(
   scores: { k: number; sil: number }[],
   previousK: number | null,
 ): number {
-  return kernel.select(list(scores.map(({ k, sil }): Score => ({
+  return kernel.select(listOf(scores.map(({ k, sil }): Score => ({
     $: "Score", k, sil: Math.fround(sil),
   }))), previous(previousK));
 }
@@ -95,17 +95,17 @@ export function chooseGroups(
   const plan = kernel.plan(xs);
   const base = kernel.base(plan, rounds(plan.k, kernel.attempts(true), rng));
   const accepted: Choice[] = [];
-  for (const k of array(kernel.candidates(plan.limit, base))) {
+  for (const k of itemsOf(kernel.candidates(plan.limit, base))) {
     const candidate = kernel.candidate(xs, base, k, rounds(k, kernel.attempts(false), rng));
-    if (candidate.$ === "Split" && (!validateCandidate || validateCandidate(array(candidate.ids), k))) {
+    if (candidate.$ === "Split" && (!validateCandidate || validateCandidate(itemsOf(candidate.ids), k))) {
       accepted.push(candidate);
     }
   }
-  const result = kernel.choose(xs, list(accepted), previous(previousK));
+  const result = kernel.choose(xs, listOf(accepted), previous(previousK));
   return {
     k: result.k,
-    assignments: array(result.ids),
-    centers: array(result.centers).map(point),
+    assignments: itemsOf(result.ids),
+    centers: itemsOf(result.centers).map(point),
     silhouette: result.sil.$ === "Some" ? result.sil.value : null,
   };
 }
