@@ -16,6 +16,10 @@
     "core/random/kernel.bend": "0203e9e1883a9019d47ea27f81b26a69291b756b7ccb761e179825f9aaa0f402",
     "core/random/LAWS.bend": "3781963d74845958d1c40ab3a571c9f4eb2ec279b18fb0e6f373ed3455ad380c",
     "core/random/PROOF.bend": "01eb78c4153169afea18c63a8363388a0afb2955f7e4fcb85ba8c7288ab9a677",
-    "src/core/random.generated.mjs": "9e02591e272b7c0550e865fc897bcf977d72e2ca97694c2343434b63e30eec46"
+    "src/core/random.generated.mjs": "9e02591e272b7c0550e865fc897bcf977d72e2ca97694c2343434b63e30eec46",
+    "core/text/kernel.bend": "203b966bcf41a77d1d1ec01b37a4579692adb3b42afcfa7c71741db56e7e293c",
+    "core/text/LAWS.bend": "5d98a4d48562bc697b6750deceb7f7fa65e93979009ffd642e39a303354da32e",
+    "core/text/PROOF.bend": "7ee1205c6859bac57d249f82023f54f7f8a098721683dd162fbe714ec17f65a0",
+    "src/core/text.generated.mjs": "3738dce7cd5faa0bb5fb0c3609782d2401f57ea194c6fea1889496337fe4bffe"
   }
 }
