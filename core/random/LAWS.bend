@@ -19,6 +19,13 @@ law a_unit_is_mixed_in_before_the_product:
   for h: U32
   {K.fold(u <> rest, h) == K.fold(rest, U32.mul(U32.xor(h, u), 16777619)) : U32}
 
+# Reading a text in two parts gives the hash of the whole text.
+law a_hash_can_be_read_in_parts:
+  for a: List<U32>
+  for b: List<U32>
+  for h: U32
+  {K.fold(List.append(&1, U32, a, b), h) == K.fold(b, K.fold(a, h)) : U32}
+
 # The generator only counts. What it drew never feeds back into its state.
 law the_state_is_a_counter:
   for s: U32

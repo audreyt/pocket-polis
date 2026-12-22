@@ -10,8 +10,8 @@
     "core/gate/PROOF.bend": "cef7776595f6b43f11a95bbdeb9ffc2beaf8073d8d25e3984a2fd397a6e83228",
     "src/core/gate.generated.mjs": "cdf2b95126fe72b7c418283033af76e90f664816024d5ec8ac00b1243dc753ec",
     "core/random/kernel.bend": "0203e9e1883a9019d47ea27f81b26a69291b756b7ccb761e179825f9aaa0f402",
-    "core/random/LAWS.bend": "d3438882d5da60a361cf2dd74ce5e5904d367154c813c5287834d26b17fe0878",
-    "core/random/PROOF.bend": "eec0cdb96b93f8e382ca6523811a08b4921a10dfd565ea5b4072f9a8e583488e",
+    "core/random/LAWS.bend": "3781963d74845958d1c40ab3a571c9f4eb2ec279b18fb0e6f373ed3455ad380c",
+    "core/random/PROOF.bend": "01eb78c4153169afea18c63a8363388a0afb2955f7e4fcb85ba8c7288ab9a677",
     "src/core/random.generated.mjs": "9e02591e272b7c0550e865fc897bcf977d72e2ca97694c2343434b63e30eec46"
   }
 }
