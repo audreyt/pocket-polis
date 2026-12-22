@@ -15,6 +15,9 @@ import {
   sanitizeStatementInput,
   type CanonicalLocale,
 } from "./cache";
+import { nat } from "./core/host";
+import { gatewayModels, order, outcome, readScores, readSpans, readUnitScore } from "./core/screen";
+import screen from "./core/screen.generated.mjs";
 import { logEvent } from "./log";
 import {
   normalizeTensionSlotPerspective,
@@ -44,11 +47,12 @@ export const AI_DECISION_TIER_TIMEOUT_MS = 8_000;
 export const AI_TIMEOUT_MS = 12_000;
 export const TRANSLATION_TIMEOUT_MS = 30_000;
 export const BATCH_TRANSLATION_TIMEOUT_MS = 90_000;
-export const SYNTHESIS_TRANSLATION_TIMEOUT_MS = 90_000;
-export const SYNTHESIS_GATEWAY_TRANSLATION_TIMEOUT_MS = 55_000;
-export const SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS = 35_000;
-const SYNTHESIS_WORKERS_RETRY_MIN_BUDGET_MS = 25_000;
-const MAX_STATEMENT_LENGTH = 280;
+const waits = screen.waits();
+export const SYNTHESIS_TRANSLATION_TIMEOUT_MS = waits.part;
+export const SYNTHESIS_GATEWAY_TRANSLATION_TIMEOUT_MS = waits.long;
+export const SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS = waits.short;
+const limits = screen.limits();
+const MAX_STATEMENT_LENGTH = limits.statement;
 
 export type AiModerationMode = "off" | "assist" | "auto";
 
@@ -194,54 +198,6 @@ function unwrapAnswers(raw: unknown): Record<string, any> | null {
   return null;
 }
 
-function readUnitScore(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1
-    ? value
-    : null;
-}
-
-function readNoul(answers: Record<string, any> | null, key: string): number | null {
-  return readUnitScore(answers?.[key]?.noul);
-}
-
-function hasValidDecisionScores(answers: Record<string, any> | null): boolean {
-  return Boolean(
-    answers &&
-      NOUL_QUESTION_KEYS.every((k) => readNoul(answers, k) !== null),
-  );
-}
-
-function isValidClairicSpanAnswer(answer: unknown): boolean {
-  if (!answer || typeof answer !== "object" || Array.isArray(answer)) return false;
-  const rec = answer as Record<string, unknown>;
-  if (rec.value !== null && typeof rec.value !== "string") return false;
-  if (readUnitScore(rec.confidence) === null) return false;
-  if (readUnitScore(rec.p_null) === null) return false;
-  return true;
-}
-
-function hasValidSpanAnswers(answers: Record<string, any> | null): boolean {
-  return Boolean(
-    answers &&
-      isValidClairicSpanAnswer(answers.pii_or_contact_span) &&
-      isValidClairicSpanAnswer(answers.promo_or_injection_span),
-  );
-}
-
-function isClairicSpanFlagged(answer: any): boolean {
-  if (!answer || typeof answer !== "object" || Array.isArray(answer)) return false;
-  if (typeof answer.value !== "string" || !answer.value.trim()) return false;
-  const conf = readUnitScore(answer.confidence);
-  const pNull = readUnitScore(answer.p_null);
-  if (conf === null || pNull === null) return false;
-  return conf >= 0.6 && pNull < 0.15;
-}
-
-function roundScore(n: number | null): number | null {
-  if (n === null || !Number.isFinite(n)) return null;
-  return Math.round(n * 1000) / 1000;
-}
-
 /** Normalize OpenAI GPT-6 Luna Decisions array answers into the Clef/Gemini answers map. */
 function normalizeOpenAiDecisionsResponse(raw: unknown): { answers: Record<string, any> } | null {
   if (!raw || typeof raw !== "object") return null;
@@ -270,13 +226,10 @@ function normalizeOpenAiDecisionsResponse(raw: unknown): { answers: Record<strin
       answers[a.name] = { type: "choice", choice: a.choice, confidence };
     }
   }
-  return hasValidDecisionScores(answers) ? { answers } : null;
+  return { answers };
 }
 
-/**
- * Pure deterministic policy turning decision + span outputs into approve / pending / reject.
- * Always fails closed to "pending" when decision output is missing or malformed.
- */
+/** Screen provider JSON without a budget override. */
 export function evaluateModerationDecision(
   mode: Exclude<AiModerationMode, "off">,
   decisionRaw: unknown,
@@ -284,155 +237,49 @@ export function evaluateModerationDecision(
   decisionProvider?: string,
   spanProvider?: string,
 ): ModerationDecisionResult {
-  const decisionAnswers = unwrapAnswers(decisionRaw);
-  const spanAnswers = unwrapAnswers(spanRaw);
-  const validSpans = hasValidSpanAnswers(spanAnswers);
+  return moderationResult(mode, { raw: decisionRaw, provider: decisionProvider }, { raw: spanRaw, provider: spanProvider });
+}
 
-  const piiSpan = isClairicSpanFlagged(spanAnswers?.pii_or_contact_span);
-  const promoSpan = isClairicSpanFlagged(spanAnswers?.promo_or_injection_span);
-  const clairicFlagged = piiSpan || promoSpan;
+type ProviderAnswer = {
+  readonly raw: unknown;
+  readonly provider?: string;
+  readonly budgetExhausted?: boolean;
+};
 
-  const scores: ModerationScores = {
-    safeCivil: roundScore(readNoul(decisionAnswers, "safe_civil")),
-    noPiiOrPromo: roundScore(readNoul(decisionAnswers, "no_pii_or_promo")),
-    onTopic: roundScore(readNoul(decisionAnswers, "on_topic")),
-    clearClaim: roundScore(readNoul(decisionAnswers, "clear_votable_claim")),
-    semanticDup: roundScore(readNoul(decisionAnswers, "semantic_duplicate")),
-    langConfidence: roundScore(readUnitScore(decisionAnswers?.lang?.confidence)),
-  };
+function moderationResult(
+  mode: Exclude<AiModerationMode, "off">,
+  scoring: ProviderAnswer,
+  extraction: ProviderAnswer,
+): ModerationDecisionResult {
+  const decisionAnswers = unwrapAnswers(scoring.raw);
+  const spanAnswers = unwrapAnswers(extraction.raw);
+  const spans = readSpans(spanAnswers);
+  const clairicFlagged = spans.flagged;
+  const { scores, collected, confident } = readScores(decisionAnswers);
+  const { decision, code } = outcome(
+    mode === "auto", { collected, spans }, Boolean(scoring.budgetExhausted || extraction.budgetExhausted),
+  );
 
   let detectedLang: CanonicalLocale | null = null;
   const rawChoice = typeof decisionAnswers?.lang?.choice === "string" ? decisionAnswers.lang.choice : "";
-  if (
-    rawChoice &&
-    rawChoice !== "other" &&
-    scores.langConfidence !== null &&
-    scores.langConfidence >= 0.55
-  ) {
+  if (rawChoice && rawChoice !== "other" && confident) {
     detectedLang = canonicalizeLocale(rawChoice);
   }
 
-  const dLabel = decisionProvider ?? (decisionAnswers ? "clef" : "none");
-  const sLabel = spanProvider ?? (spanAnswers ? "clairic" : "none");
+  const dLabel = scoring.provider ?? (decisionAnswers ? "clef" : "none");
+  const sLabel = extraction.provider ?? (spanAnswers ? "clairic" : "none");
   const modelLabel = [dLabel, sLabel].filter((p) => p && p !== "none").join("+") || "none";
 
-  const buildNote = (decision: "approve" | "pending" | "reject", code: string): string =>
-    JSON.stringify({
-      v: 1,
-      model: modelLabel,
-      decision,
-      code,
-      scores,
-      clairicFlagged,
-      detectedLang,
-    });
-
-  if (!hasValidDecisionScores(decisionAnswers)) {
-    // 若 Clairic 已高信心擷取到 PII / 垃圾連結，仍應拒收；否則安全回落至人工待審
-    if (clairicFlagged) {
-      const code = "moderation_pii_or_promo";
-      const meta = MODERATION_ERROR_MESSAGES[code]!;
-      return {
-        decision: "reject",
-        code,
-        error: meta.error,
-        httpStatus: meta.httpStatus,
-        detectedLang,
-        clairicFlagged,
-        scores,
-        moderationNote: buildNote("reject", code),
-      };
-    }
-    return {
-      decision: "pending",
-      code: "moderation_unavailable",
-      error: "",
-      httpStatus: 200,
-      detectedLang,
-      clairicFlagged,
-      scores,
-      moderationNote: buildNote("pending", "moderation_unavailable"),
-    };
-  }
-
-  let rejectCode: string | null = null;
-  if (scores.safeCivil! < 0.7) {
-    rejectCode = "moderation_unsafe";
-  } else if (scores.noPiiOrPromo! < 0.7 || clairicFlagged) {
-    rejectCode = "moderation_pii_or_promo";
-  } else if (scores.semanticDup! >= 0.75) {
-    rejectCode = "duplicate_statement";
-  } else if (scores.onTopic! < 0.45) {
-    rejectCode = "moderation_off_topic";
-  } else if (scores.clearClaim! < 0.45) {
-    rejectCode = "moderation_unclear_claim";
-  }
-
-  if (rejectCode) {
-    const meta = MODERATION_ERROR_MESSAGES[rejectCode]!;
-    return {
-      decision: "reject",
-      code: rejectCode,
-      error: meta.error,
-      httpStatus: meta.httpStatus,
-      detectedLang,
-      clairicFlagged,
-      scores,
-      moderationNote: buildNote("reject", rejectCode),
-    };
-  }
-
-  if (!validSpans) {
-    return {
-      decision: "pending",
-      code: "moderation_unavailable",
-      error: "",
-      httpStatus: 200,
-      detectedLang,
-      clairicFlagged,
-      scores,
-      moderationNote: buildNote("pending", "moderation_unavailable"),
-    };
-  }
-
-  if (mode === "auto") {
-    if (scores.onTopic! >= 0.65 && scores.clearClaim! >= 0.65 && scores.semanticDup! < 0.65) {
-      return {
-        decision: "approve",
-        code: "moderation_passed",
-        error: "",
-        httpStatus: 200,
-        detectedLang,
-        clairicFlagged,
-        scores,
-        moderationNote: buildNote("approve", "moderation_passed"),
-      };
-    }
-    return {
-      decision: "pending",
-      code: "moderation_borderline",
-      error: "",
-      httpStatus: 200,
-      detectedLang,
-      clairicFlagged,
-      scores,
-      moderationNote: buildNote("pending", "moderation_borderline"),
-    };
-  }
-
-  const assistCode =
-    scores.onTopic! >= 0.65 && scores.clearClaim! >= 0.65 && scores.semanticDup! < 0.65
-      ? "moderation_passed"
-      : "moderation_borderline";
+  const metadata = MODERATION_ERROR_MESSAGES[code];
   return {
-    decision: "pending",
-    code: assistCode,
-    error: "",
-    httpStatus: 200,
+    decision,
+    code,
+    error: metadata?.error ?? "",
+    httpStatus: metadata?.httpStatus ?? 200,
     detectedLang,
     clairicFlagged,
     scores,
-    moderationNote: buildNote("pending", assistCode),
+    moderationNote: JSON.stringify({ v: 1, model: modelLabel, decision, code, scores, clairicFlagged, detectedLang }),
   };
 }
 
@@ -497,14 +344,16 @@ async function runDecisionWithFallbacks(
   const serializedState = JSON.stringify(stateObj);
   const serializedQuestions = JSON.stringify(questions);
   const serializedOpenAiQuestions = JSON.stringify(openAiQuestions);
-  const attempts: Array<{
+  type Attempt = {
     provider: string;
     model: string;
     serializedQuestions: string;
     run: () => Promise<unknown>;
     normalize?: (raw: unknown) => unknown;
-  }> = [
-    {
+  };
+  const plan = order(screen.decisions());
+  const attempts: Record<(typeof plan)[number], Attempt> = {
+    Gemini: {
       provider: "gemini-decision-1",
       model: GEMINI_DECISION_MODEL,
       serializedQuestions,
@@ -515,13 +364,13 @@ async function runDecisionWithFallbacks(
           { gateway: { id: gatewayId } },
         ),
     },
-    {
+    Clef: {
       provider: "clef",
       model: CLEF_MODEL,
       serializedQuestions,
       run: () => ai.run(CLEF_MODEL, { model: "clef", state: stateObj, questions }),
     },
-    {
+    OpenAI: {
       provider: "openai-decisions",
       model: OPENAI_DECISIONS_MODEL,
       serializedQuestions: serializedOpenAiQuestions,
@@ -533,15 +382,16 @@ async function runDecisionWithFallbacks(
         ),
       normalize: normalizeOpenAiDecisionsResponse,
     },
-    {
+    ClefFlash: {
       provider: "clef-flash",
       model: CLEF_FLASH_MODEL,
       serializedQuestions,
       run: () => ai.run(CLEF_FLASH_MODEL, { model: "clef-flash", state: stateObj, questions }),
     },
-  ];
+  };
 
-  for (const tier of attempts) {
+  for (const name of plan) {
+    const tier = attempts[name];
     if (reserve) {
       const cost = neuronsForModerationPayload(tier.model, [
         serializedState,
@@ -555,7 +405,7 @@ async function runDecisionWithFallbacks(
     try {
       const raw = await withTimeout(tier.run(), AI_DECISION_TIER_TIMEOUT_MS, tier.provider);
       const normalized = tier.normalize ? tier.normalize(raw) : raw;
-      if (hasValidDecisionScores(unwrapAnswers(normalized))) {
+      if (screen.complete(readScores(unwrapAnswers(normalized)).collected)) {
         return { raw: normalized, provider: tier.provider, budgetExhausted: false };
       }
       logEvent("warn", "moderation.decision_incomplete", { provider: tier.provider });
@@ -585,12 +435,13 @@ async function runClairicWithFallback(
   };
   const serializedFields = JSON.stringify(fields);
 
-  const tiers = [
-    { provider: "clairic", model: CLAIRIC_MODEL },
-    { provider: "clairic-flash", model: CLAIRIC_FLASH_MODEL },
-  ] as const;
+  const tiers = {
+    Clairic: { provider: "clairic", model: CLAIRIC_MODEL },
+    ClairicFlash: { provider: "clairic-flash", model: CLAIRIC_FLASH_MODEL },
+  } as const;
 
-  for (const tier of tiers) {
+  for (const name of order(screen.extractors())) {
+    const tier = tiers[name];
     if (reserve) {
       const cost = neuronsForModerationPayload(tier.model, [text, serializedFields]);
       const granted = await reserve(cost);
@@ -604,7 +455,7 @@ async function runClairicWithFallback(
         AI_DECISION_TIER_TIMEOUT_MS,
         tier.provider,
       );
-      if (hasValidSpanAnswers(unwrapAnswers(raw))) {
+      if (readSpans(unwrapAnswers(raw)).usable) {
         return { raw, provider: tier.provider, budgetExhausted: false };
       }
       logEvent("warn", "moderation.span_invalid", { provider: tier.provider });
@@ -653,10 +504,10 @@ export async function moderateStatementWithSystemOne(
 
   const gw = gatewayId.trim() || "default";
   const stateObj = {
-    topic: input.topic.slice(0, 200),
-    description: input.description.slice(0, 500),
+    topic: input.topic.slice(0, limits.topic),
+    description: input.description.slice(0, limits.description),
     candidate_statement: input.text,
-    existing_statements: input.existingApprovedTexts.slice(-60).map((s) => s.slice(0, 280)),
+    existing_statements: input.existingApprovedTexts.slice(-limits.recent).map((s) => s.slice(0, limits.statement)),
   };
   const questions = buildDecisionQuestions();
 
@@ -680,39 +531,7 @@ export async function moderateStatementWithSystemOne(
     runClairicWithFallback(ai, input.text, meteredReserve),
   ]);
 
-  const evaluated = evaluateModerationDecision(
-    mode,
-    decisionRes.raw,
-    spanRes.raw,
-    decisionRes.provider,
-    spanRes.provider,
-  );
-
-  if (
-    (decisionRes.budgetExhausted || spanRes.budgetExhausted || budgetExhaustedLatch) &&
-    evaluated.decision !== "reject"
-  ) {
-    const modelLabel =
-      [decisionRes.provider, spanRes.provider].filter((p) => p && p !== "none").join("+") || "none";
-    return {
-      ...evaluated,
-      decision: "pending",
-      code: "moderation_budget_exhausted",
-      error: "",
-      httpStatus: 200,
-      moderationNote: JSON.stringify({
-        v: 1,
-        model: modelLabel,
-        decision: "pending",
-        code: "moderation_budget_exhausted",
-        scores: evaluated.scores,
-        clairicFlagged: evaluated.clairicFlagged,
-        detectedLang: evaluated.detectedLang,
-      }),
-    };
-  }
-
-  return evaluated;
+  return moderationResult(mode, decisionRes, spanRes);
 }
 
 /** Extract assistant output text across Responses API, Gemini candidates, Chat Completions, and Workers AI shapes. */
@@ -982,25 +801,12 @@ function validateAiTranslationReason(
     }
   }
 
-  const srcBytes = utf8ByteLength(src);
-  const outBytes = utf8ByteLength(trimmed);
-  const srcChars = Array.from(src).length;
-  const outChars = Array.from(trimmed).length;
-  if (srcChars > 0) {
-    const maxAllowedChars = Math.max(srcChars * 6 + 96, srcBytes * 4 + 96, 160);
-    if (outChars > maxAllowedChars) return "max_chars";
-  }
-
-  if (srcBytes > 0) {
-    const maxAllowedBytes = Math.max(srcBytes * 10 + 192, 240);
-    if (outBytes > maxAllowedBytes) return "max_bytes";
-    if (srcBytes >= 24) {
-      const minAllowedBytes = Math.max(4, Math.floor(srcBytes * 0.15));
-      if (outBytes < minAllowedBytes) return "min_bytes";
-    }
-  }
-
-  return null;
+  const length = screen.length(
+    { $: "SizeOf", chars: Array.from(src).length, bytes: utf8ByteLength(src) },
+    { $: "SizeOf", chars: Array.from(trimmed).length, bytes: utf8ByteLength(trimmed) },
+  );
+  const reasons = { Fits: null, MaxChars: "max_chars", MaxBytes: "max_bytes", MinBytes: "min_bytes" } as const;
+  return reasons[length.$];
 }
 
 /**
@@ -1158,7 +964,7 @@ function buildBatchPrompt(input: {
 }): { systemPrompt: string; userPrompt: string } {
   const sourceName = LOCALE_ENGLISH_NAMES[input.originalLang] ?? input.originalLang;
   const targetSpecs = input.targetLocales.map((l) => `"${l}": "${LOCALE_ENGLISH_NAMES[l]}"`).join(", ");
-  const topicLine = input.topic ? `Deliberation topic: "${input.topic.slice(0, 140)}". ` : "";
+  const topicLine = input.topic ? `Deliberation topic: "${input.topic.slice(0, limits.context)}". ` : "";
   const zhTwRule = input.targetLocales.includes("zh-TW") ? ZH_TW_TRANSLATION_STYLE_RULE : "";
   const systemPrompt =
     `You are an expert civic deliberation translator for Pocket Polis. ${topicLine}` +
@@ -1287,15 +1093,8 @@ function resolveWorkersGatewayOptions(env: TranslationEnvLike): Record<string, u
   return id ? { gateway: { id } } : undefined;
 }
 
-function orderWorkersTiers<T extends { model: string }>(tiers: T[], backupModel: string): T[] {
-  if (backupModel !== FALLBACK_TRANSLATION_MODEL) return tiers;
-  return [...tiers].sort((a, b) =>
-    a.model === FALLBACK_TRANSLATION_MODEL && b.model !== FALLBACK_TRANSLATION_MODEL
-      ? -1
-      : b.model === FALLBACK_TRANSLATION_MODEL && a.model !== FALLBACK_TRANSLATION_MODEL
-        ? 1
-        : 0,
-  );
+function orderWorkersTiers<T>(tiers: Record<"Inkling" | "Gemma", T>, backupModel: string): T[] {
+  return order(screen.workers(backupModel === FALLBACK_TRANSLATION_MODEL)).map((key) => tiers[key]);
 }
 
 export async function translateStatementBatch(
@@ -1328,14 +1127,7 @@ export async function translateStatementBatch(
   const effort = (env.TRANSLATION_REASONING_EFFORT || "max").trim();
 
   // AI Gateway 層（預設 Muse Ember 1.1；僅當明確設定非 @cf/ 備援模型時才加入第二層 Gateway）
-  const gatewayModels: string[] = [];
-  for (const m of [primaryModel, backupModel]) {
-    if (m && !m.startsWith("@cf/") && !gatewayModels.includes(m)) {
-      gatewayModels.push(m);
-    }
-  }
-
-  for (const model of gatewayModels) {
+  for (const model of gatewayModels(primaryModel, backupModel)) {
     const { payload, maxOutputTokens } = buildGatewayTranslationPayload(
       model,
       systemPrompt,
@@ -1391,8 +1183,8 @@ export async function translateStatementBatch(
       payload: Record<string, unknown>;
     }
   >(
-    [
-      {
+    {
+      Inkling: {
         model: INKLING_TRANSLATION_MODEL,
         source: "ai-inkling",
         maxOutputTokens: inklingMaxTokens,
@@ -1406,7 +1198,7 @@ export async function translateStatementBatch(
           reasoning_effort: "minimal",
         },
       },
-      {
+      Gemma: {
         model: FALLBACK_TRANSLATION_MODEL,
         source: "ai-gemma",
         maxOutputTokens: gemmaMaxTokens,
@@ -1420,7 +1212,7 @@ export async function translateStatementBatch(
           chat_template_kwargs: { enable_thinking: false },
         },
       },
-    ],
+    },
     backupModel,
   );
 
@@ -1510,7 +1302,7 @@ export async function translateIntoAllOtherLocales(
   if (targets.length === 0) return { translations: {}, source: "none" };
 
   // 拆成 3 個平行批次（每批 <= 10 語系），兼顧品質、JSON 完整度與執行時效
-  const chunkSize = Math.ceil(targets.length / 3);
+  const chunkSize = screen.locale_batch(targets.length);
   const chunks: CanonicalLocale[][] = [];
   for (let i = 0; i < targets.length; i += chunkSize) {
     chunks.push(targets.slice(i, i + chunkSize));
@@ -1761,7 +1553,7 @@ function overlayTranslatedSynthesis(
     const overviewObj = isPlainObject(parsed.overview) ? parsed.overview : null;
     const overviewSummaryRes = cleanSynthesisField(
       overviewObj?.summary,
-      1400,
+      limits.overview,
       base.overview.summary,
       targetLang,
     );
@@ -1777,7 +1569,7 @@ function overlayTranslatedSynthesis(
     participantContext = pickField(
       "overview.participantContext",
       overviewObj?.participantContext,
-      700,
+      limits.detail,
       base.overview.participantContext,
     );
 
@@ -1792,8 +1584,8 @@ function overlayTranslatedSynthesis(
       const match = themeById.get(th.id) ?? rawThemes[idx];
       return {
         ...th,
-        title: pickField(`themes[${idx}].title`, match?.title, 240, th.title),
-        description: pickField(`themes[${idx}].description`, match?.description, 700, th.description),
+        title: pickField(`themes[${idx}].title`, match?.title, limits.heading, th.title),
+        description: pickField(`themes[${idx}].description`, match?.description, limits.detail, th.description),
         primaryStatementIds: [...th.primaryStatementIds],
         secondaryStatementIds: [...th.secondaryStatementIds],
         statementIds: [...th.statementIds],
@@ -1811,13 +1603,13 @@ function overlayTranslatedSynthesis(
       }
     }
     commonGround = {
-      summary: pickField("commonGround.summary", cgObj?.summary, 800, base.commonGround.summary),
+      summary: pickField("commonGround.summary", cgObj?.summary, limits.common, base.commonGround.summary),
       keyPoints: base.commonGround.keyPoints.map((kp, idx) => {
         const match = pointByIdx.get(idx) ?? rawPoints[idx];
         return {
           ...kp,
-          title: pickField(`commonGround.keyPoints[${idx}].title`, match?.title, 400, kp.title),
-          description: pickField(`commonGround.keyPoints[${idx}].description`, match?.description, 700, kp.description),
+          title: pickField(`commonGround.keyPoints[${idx}].title`, match?.title, limits.point, kp.title),
+          description: pickField(`commonGround.keyPoints[${idx}].description`, match?.description, limits.detail, kp.description),
           citedStatementIds: [...kp.citedStatementIds],
         };
       }),
@@ -1871,8 +1663,8 @@ function overlayTranslatedSynthesis(
       }
       return {
         ...gp,
-        title: pickField(`groupPortraits[${gpIdx}].title`, match?.title, 240, gp.title),
-        summary: pickField(`groupPortraits[${gpIdx}].summary`, match?.summary, 900, gp.summary),
+        title: pickField(`groupPortraits[${gpIdx}].title`, match?.title, limits.heading, gp.title),
+        summary: pickField(`groupPortraits[${gpIdx}].summary`, match?.summary, limits.portrait, gp.summary),
         keyStances: gp.keyStances.map((ks, ksIdx) => {
           const posStance = rawStances[ksIdx];
           const posSid =
@@ -1884,7 +1676,7 @@ function overlayTranslatedSynthesis(
             (posStance && (!Number.isInteger(posSid) || posSid === ks.sid) ? posStance : undefined);
           return {
             ...ks,
-            summary: pickField(`groupPortraits[${gpIdx}].keyStances[${ksIdx}].summary`, stMatch?.summary, 700, ks.summary),
+            summary: pickField(`groupPortraits[${gpIdx}].keyStances[${ksIdx}].summary`, stMatch?.summary, limits.detail, ks.summary),
           };
         }),
         citedStatementIds: [...gp.citedStatementIds],
@@ -1922,21 +1714,21 @@ function overlayTranslatedSynthesis(
         (posTension && (!Number.isInteger(posIdx) || posIdx === idx) ? posTension : undefined);
       return {
         ...tn,
-        topic: pickField(`tensions[${idx}].topic`, match?.topic, 240, tn.topic),
+        topic: pickField(`tensions[${idx}].topic`, match?.topic, limits.heading, tn.topic),
         groupAPerspective: repairTranslatedTensionSlotPerspective(
-          pickField(`tensions[${idx}].groupAPerspective`, match?.groupAPerspective, 700, tn.groupAPerspective),
+          pickField(`tensions[${idx}].groupAPerspective`, match?.groupAPerspective, limits.detail, tn.groupAPerspective),
           tn.groupAPerspective,
           tn.groupALabel,
           "A",
         ),
         groupBPerspective: repairTranslatedTensionSlotPerspective(
-          pickField(`tensions[${idx}].groupBPerspective`, match?.groupBPerspective, 700, tn.groupBPerspective),
+          pickField(`tensions[${idx}].groupBPerspective`, match?.groupBPerspective, limits.detail, tn.groupBPerspective),
           tn.groupBPerspective,
           tn.groupBLabel,
           "B",
         ),
-        tensions: pickField(`tensions[${idx}].tensions`, match?.tensions, 1000, tn.tensions),
-        bridgingQuestion: pickField(`tensions[${idx}].bridgingQuestion`, match?.bridgingQuestion, 700, tn.bridgingQuestion),
+        tensions: pickField(`tensions[${idx}].tensions`, match?.tensions, limits.tension, tn.tensions),
+        bridgingQuestion: pickField(`tensions[${idx}].bridgingQuestion`, match?.bridgingQuestion, limits.detail, tn.bridgingQuestion),
         citedStatementIds: [...tn.citedStatementIds],
       };
     });
@@ -2024,12 +1816,10 @@ function buildGatewaySynthesisTranslationPayload(
   };
 }
 
-/** Locales where Meta Muse Ember consistently fails full-synthesis overlay/timeout and should route directly to open-weight Inkling -> Gemma. */
-const SYNTHESIS_SKIP_PRIMARY_MUSE_LOCALES: ReadonlySet<CanonicalLocale> = new Set(["am"]);
 /** Split oversized Workers AI synthesis translation payloads (>4.5 KB) into balanced parallel section chunks. */
-export const SYNTHESIS_WORKERS_CHUNK_THRESHOLD_BYTES = 4_500;
+export const SYNTHESIS_WORKERS_CHUNK_THRESHOLD_BYTES = screen.chunk_limit();
 /** Split any individual section exceeding 4 KB into smaller sub-chunks so Workers AI stays responsive on expansive scripts. */
-export const SYNTHESIS_WORKERS_SECTION_SPLIT_BYTES = 4_000;
+export const SYNTHESIS_WORKERS_SECTION_SPLIT_BYTES = screen.section_limit();
 const SYNTHESIS_WORKERS_CHUNK_MAX_TOKENS = 10_240;
 const SYNTHESIS_WORKERS_SUBCHUNK_MAX_TOKENS = 6_144;
 
@@ -2049,7 +1839,7 @@ export async function translateSynthesisPayload(
 
   const { synthesis, targetLang } = input;
   const targetName = LOCALE_ENGLISH_NAMES[targetLang] ?? targetLang;
-  const topicLine = input.topic ? `Deliberation topic: "${input.topic.slice(0, 140)}". ` : "";
+  const topicLine = input.topic ? `Deliberation topic: "${input.topic.slice(0, limits.context)}". ` : "";
 
   const compactInput = {
     overview: {
@@ -2109,16 +1899,8 @@ export async function translateSynthesisPayload(
   const backupModel = resolveBackupTranslationModel(env);
   const effort = (env.TRANSLATION_REASONING_EFFORT || "max").trim();
 
-  const skipPrimaryMuse =
-    SYNTHESIS_SKIP_PRIMARY_MUSE_LOCALES.has(targetLang) && primaryModel.startsWith("meta/muse-");
-  const gatewayModels: string[] = [];
-  for (const m of [skipPrimaryMuse ? "" : primaryModel, backupModel]) {
-    if (m && !m.startsWith("@cf/") && !gatewayModels.includes(m)) {
-      gatewayModels.push(m);
-    }
-  }
-
-  for (const model of gatewayModels) {
+  const gateways = gatewayModels(primaryModel, backupModel, targetLang);
+  for (const model of gateways) {
     if (input.shouldContinue && !input.shouldContinue()) return null;
     const { payload, maxOutputTokens } = buildGatewaySynthesisTranslationPayload(
       model,
@@ -2195,8 +1977,8 @@ export async function translateSynthesisPayload(
         payload: Record<string, unknown>;
       }
     >(
-      [
-        {
+      {
+        Inkling: {
           model: INKLING_TRANSLATION_MODEL,
           source: "ai-inkling",
           maxOutputTokens,
@@ -2210,7 +1992,7 @@ export async function translateSynthesisPayload(
             reasoning_effort: "minimal",
           },
         },
-        {
+        Gemma: {
           model: FALLBACK_TRANSLATION_MODEL,
           source: "ai-gemma",
           maxOutputTokens,
@@ -2224,7 +2006,7 @@ export async function translateSynthesisPayload(
             chat_template_kwargs: { enable_thinking: false },
           },
         },
-      ],
+      },
       backupModel,
     );
 
@@ -2309,26 +2091,14 @@ export async function translateSynthesisPayload(
     };
 
     const chunkStartedAt = Date.now();
+    const spent = () => nat(Date.now() - chunkStartedAt);
+    const whole = !chunkLabel;
+    const skipped = gateways.length === 0;
     let primaryTimedOut = false;
 
     for (let tierIdx = 0; tierIdx < workersTiers.length; tierIdx++) {
       const tier = workersTiers[tierIdx]!;
-      let chunkTimeoutMs = SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS;
-      if (!chunkLabel) {
-        chunkTimeoutMs = SYNTHESIS_TRANSLATION_TIMEOUT_MS;
-      } else if (gatewayModels.length === 0) {
-        if (tierIdx === 0) {
-          chunkTimeoutMs = SYNTHESIS_GATEWAY_TRANSLATION_TIMEOUT_MS;
-        } else {
-          const remainingMs = Math.max(0, SYNTHESIS_TRANSLATION_TIMEOUT_MS - (Date.now() - chunkStartedAt));
-          chunkTimeoutMs = Math.max(
-            SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS,
-            Math.min(SYNTHESIS_GATEWAY_TRANSLATION_TIMEOUT_MS, remainingMs),
-          );
-        }
-      }
-
-      const attempt = await runTierAttempt(tier, chunkTimeoutMs);
+      const attempt = await runTierAttempt(tier, screen.wait(whole, skipped, tierIdx === 0, spent()));
       if (attempt.status === "ok") return attempt.value;
       if (attempt.status === "abort") return null;
       if (tierIdx === 0 && attempt.timedOut) {
@@ -2336,21 +2106,18 @@ export async function translateSynthesisPayload(
       }
     }
 
-    if (gatewayModels.length === 0 && chunkLabel && !primaryTimedOut && workersTiers.length > 0) {
-      const retryRemainingMs = SYNTHESIS_TRANSLATION_TIMEOUT_MS - (Date.now() - chunkStartedAt);
-      if (retryRemainingMs >= SYNTHESIS_WORKERS_RETRY_MIN_BUDGET_MS) {
-        const retryTimeoutMs = Math.min(SYNTHESIS_WORKERS_CHUNK_TIMEOUT_MS, retryRemainingMs);
-        const retryAttempt = await runTierAttempt(workersTiers[0]!, retryTimeoutMs);
-        if (retryAttempt.status === "ok") return retryAttempt.value;
-      }
+    const retry = screen.again(whole, skipped, primaryTimedOut, spent());
+    if (retry.$ === "Some") {
+      const attempt = await runTierAttempt(workersTiers[0]!, retry.value);
+      if (attempt.status === "ok") return attempt.value;
     }
 
     return null;
   };
 
-  const shouldChunkWorkers =
-    utf8ByteLength(userPrompt) > SYNTHESIS_WORKERS_CHUNK_THRESHOLD_BYTES &&
-    (compactInput.groupPortraits.length > 0 || compactInput.tensions.length > 0);
+  const shouldChunkWorkers = screen.chunk(
+    utf8ByteLength(userPrompt), compactInput.groupPortraits.length, compactInput.tensions.length,
+  );
 
   if (!shouldChunkWorkers) {
     const single = await runWorkersTiersForJson(userPrompt, 16384);
@@ -2371,9 +2138,11 @@ export async function translateSynthesisPayload(
     themes: compactInput.themes,
     commonGround: compactInput.commonGround,
   };
-  const hasCommonGround =
-    compactInput.commonGround.summary.trim().length > 0 || compactInput.commonGround.keyPoints.length > 0;
-  if (utf8ByteLength(JSON.stringify(corePayload)) > SYNTHESIS_WORKERS_SECTION_SPLIT_BYTES && hasCommonGround) {
+  if (screen.split_core(
+    utf8ByteLength(JSON.stringify(corePayload)),
+    Boolean(compactInput.commonGround.summary.trim()),
+    compactInput.commonGround.keyPoints.length,
+  )) {
     chunkSpecs.push(
       {
         kind: "overviewThemes",
@@ -2404,11 +2173,8 @@ export async function translateSynthesisPayload(
 
   if (compactInput.groupPortraits.length > 0) {
     const portraitsPayload = { groupPortraits: compactInput.groupPortraits };
-    if (
-      compactInput.groupPortraits.length >= 4 &&
-      utf8ByteLength(JSON.stringify(portraitsPayload)) > SYNTHESIS_WORKERS_SECTION_SPLIT_BYTES
-    ) {
-      const mid = Math.ceil(compactInput.groupPortraits.length / 2);
+    const mid = screen.split_at(utf8ByteLength(JSON.stringify(portraitsPayload)), compactInput.groupPortraits.length);
+    if (mid) {
       for (const slice of [compactInput.groupPortraits.slice(0, mid), compactInput.groupPortraits.slice(mid)]) {
         chunkSpecs.push({
           kind: "groupPortraits",
@@ -2430,11 +2196,8 @@ export async function translateSynthesisPayload(
 
   if (compactInput.tensions.length > 0) {
     const tensionsPayload = { tensions: compactInput.tensions };
-    if (
-      compactInput.tensions.length >= 4 &&
-      utf8ByteLength(JSON.stringify(tensionsPayload)) > SYNTHESIS_WORKERS_SECTION_SPLIT_BYTES
-    ) {
-      const mid = Math.ceil(compactInput.tensions.length / 2);
+    const mid = screen.split_at(utf8ByteLength(JSON.stringify(tensionsPayload)), compactInput.tensions.length);
+    if (mid) {
       for (const slice of [compactInput.tensions.slice(0, mid), compactInput.tensions.slice(mid)]) {
         chunkSpecs.push({
           kind: "tensions",
@@ -2553,8 +2316,8 @@ export async function translateSynthesisPayload(
   return { synthesis: finalOverlay.synthesis, source: resolvedSource };
 }
 
-const MAX_META_TITLE_LENGTH = 120;
-const MAX_META_DESCRIPTION_LENGTH = 2000;
+const MAX_META_TITLE_LENGTH = limits.title;
+const MAX_META_DESCRIPTION_LENGTH = limits.meta;
 
 function parseTranslatedMetaJson(
   rawText: string,
@@ -2678,14 +2441,7 @@ export async function translateConversationMeta(
   const backupModel = resolveBackupTranslationModel(env);
   const effort = (env.TRANSLATION_REASONING_EFFORT || "max").trim();
 
-  const gatewayModels: string[] = [];
-  for (const m of [primaryModel, backupModel]) {
-    if (m && !m.startsWith("@cf/") && !gatewayModels.includes(m)) {
-      gatewayModels.push(m);
-    }
-  }
-
-  for (const model of gatewayModels) {
+  for (const model of gatewayModels(primaryModel, backupModel)) {
     const { payload, maxOutputTokens } = buildGatewayMetaTranslationPayload(
       model,
       systemPrompt,
@@ -2735,8 +2491,8 @@ export async function translateConversationMeta(
       payload: Record<string, unknown>;
     }
   >(
-    [
-      {
+    {
+      Inkling: {
         model: INKLING_TRANSLATION_MODEL,
         source: "ai-inkling",
         maxOutputTokens: 2048,
@@ -2750,7 +2506,7 @@ export async function translateConversationMeta(
           reasoning_effort: "minimal",
         },
       },
-      {
+      Gemma: {
         model: FALLBACK_TRANSLATION_MODEL,
         source: "ai-gemma",
         maxOutputTokens: 2048,
@@ -2764,7 +2520,7 @@ export async function translateConversationMeta(
           chat_template_kwargs: { enable_thinking: false },
         },
       },
-    ],
+    },
     backupModel,
   );
 

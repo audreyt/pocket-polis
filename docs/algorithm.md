@@ -14,6 +14,9 @@
 ### 2. 降維（`pca.ts`）
 
 - Power iteration 求前兩主成分（官方同樣以 power method 逼近 PCA），收斂容忍 1e-10、上限 300 迭代，第二主成分以 Gram–Schmidt 對第一主成分正交化。
+- 主成分由 `core/axes` 計算，之後的投影、base clustering、k-means、silhouette 與 k 的選擇由 `core/map` 計算。兩者都以 Bend 寫成，附有已證明的定律（見 [core/README.md](../core/README.md)）。
+- `core/axes` 走訪全部的票時只做整數加總，實測每軸最多 33 次。上述 power iteration 在這些結果張成的小空間內進行，停止條件不變。
+- Bend 只有 32 位元浮點，但四個官方開放資料集的分群、ARI 與代表性陳述都與先前的 64 位元版本相同；1,200 張模擬地圖中沒有人換組，座標最多差 0.0001。
 - **Sparsity-aware projection**（官方作法）：參與者座標只用實際投過的欄位計算，再乘 `sqrt(全部陳述數 / 該參與者投票數)`，避免投票少的人被插補值拉往原點。
 - 決定性：PRNG（mulberry32）以 conversation id ＋資料規模為種子，同輸入必得同輸出（有測試）。
 

@@ -1,0 +1,67 @@
+# Verified core
+
+The Worker's decisions are written in [Bend](https://github.com/bendlang/bend) and proved there. The Worker runs the JavaScript that Bend emits. TypeScript keeps what touches the outside: SQL, HTTP, signatures, AI calls, MCP, prompts and regular expressions. It reads the facts, asks a kernel, and carries out the answer.
+
+| Kernel | Decides | Laws |
+|---|---|---:|
+| `ballot` | what a new or changed vote does to the counters | 5 |
+| `random` | FNV-1a hashes, the shard of a participant, the seeded generator | 5 |
+| `gate` | closed and reopened polls, rate windows, caps, alarm backoff, the status of a new statement | 46 |
+| `ledger` | neuron prices, daily and per-poll ceilings, prompt sizes | 45 |
+| `door` | cross-site writes, admission tokens, administrators, shared caches, request limits, the next statement to show | 49 |
+| `screen` | AI moderation and translation: thresholds, the order of reasons, model tiers, text limits, timeouts | 74 |
+| `privacy` | which counts may be published, vote tallies, consensus evidence | 58 |
+| `evidence` | what the written report may cite, name and rank | 33 |
+| `diverse` | the lines of tension (DiverseBJR) | 54 |
+| `axes` | the two directions in which the votes differ most | 12 |
+| `map` | projection, k-means, silhouette, the number of groups | 42 |
+| `text` | CSV quoting, spreadsheet formulas, published times, the calendar | 53 |
+| `locale` | the 30 languages, text cleaning, cache lifetimes | 26 |
+
+## Files
+
+```
+core/<name>/kernel.bend              the functions the Worker calls, and only those
+core/<name>/LAWS.bend                what holds for every input; start reading here
+core/<name>/PROOF.bend               the proofs
+core/core.lock.json                  hashes of all of the above and of the emitted code
+src/core/<name>.generated.mjs        emitted by Bend, never edited
+src/core/<name>.generated.d.mts      types of the functions the Worker calls, written by hand
+src/core/<name>.ts                   turns numbers, lists and answers into the kernel's form
+src/core/host.ts                     the conversions that all of them share
+```
+
+## Changing a kernel
+
+```bash
+npm run core:build     # prove every kernel, emit the JavaScript, write the lock
+npm run core:check     # prove again and compare with the committed files
+npm test               # a contract test refuses a stale module or a wrong declaration
+```
+
+Both need Bend 2.0.41 on the `PATH`. `npm run check` and a deployment need only the committed files.
+
+The same kernels can be proved a second time in [Rattle](https://github.com/anthropics/rattle), from a translation by [bend2rattle](https://github.com/audreyt/bend2rattle):
+
+```bash
+export BEND2RATTLE_ROOT=/path/to/bend2rattle      # baa6f3f or later
+node scripts/core.mjs roundtrip /tmp/crates       # one Rattle crate per kernel, laws included
+```
+
+The roundtrip turns every crate back into Bend, where a proof shows for every input that its functions and laws mean the same as the kernel's. That concerns the specifications in the crate. Rattle then proves that the Rust code meets them, and proves the laws again. It finds the proofs by itself and uses no axioms. Rattle runs on x86-64 Linux only.
+
+## What the laws do not cover
+
+- **Bend's JavaScript.** The laws hold for the kernel. That the emitted code does the same is tested against the TypeScript it replaced, not proved.
+- **The adapters.** Reading a row, rounding a fraction and picking the right statement happen in TypeScript.
+- **Floating point.** Laws about `axes` concern the sums over the votes, and laws about `map` counting, grouping and choosing. How exact a coordinate is was measured: at most 0.0001 away from the 64-bit code.
+- **The bridging scores.** The alternating least squares in `src/math/bridging.ts` stay in TypeScript, because Bend needs a second for a million votes.
+
+## Traps
+
+- A `match` in the emitted code has no error branch. A constructor that the kernel does not know falls through to the last case, so a half-done rename changes an answer without a crash. The contract test on the declarations exists for this.
+- Pass text that people wrote as an argument of its own, never inside a constructor. A lone surrogate inside a record cuts the text short.
+- A function that only a law mentions belongs in `LAWS.bend`. The Worker ships the kernel.
+- Rattle sees the laws, not the lemmas in `PROOF.bend`. A law that needs an induction over a helper needs that step as a law of its own.
+- Bend cannot compare very large constants, and the roundtrip stops at one. Pass such a number in from the adapter.
+- A compiled `Nat` stops at 2^48 - 1. `nat()` in `src/core/host.ts` keeps numbers inside.

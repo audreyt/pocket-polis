@@ -1,3 +1,4 @@
+import { BallotBoxes, corroborated, coverageFloor, passesOf, reaches, reports } from "../core/privacy";
 import type { VoteMatrix } from "./matrix";
 import type { ConsensusStatement, RepresentativeStatement, StatementStat } from "./types";
 
@@ -5,9 +6,10 @@ import type { ConsensusStatement, RepresentativeStatement, StatementStat } from 
 export const Z_90 = 1.2816;
 
 // Coverage floor: a statement seen by too few clustered participants must not be listed as consensus (G01-F1).
+// The kernel rounds this share up in whole numbers and never goes below three.
 export const CONSENSUS_COVERAGE_SHARE = 0.1;
 export function consensusCoverageFloor(nClustered: number): number {
-  return Math.max(3, Math.ceil(CONSENSUS_COVERAGE_SHARE * nClustered));
+  return coverageFloor(nClustered);
 }
 
 /**
@@ -60,6 +62,7 @@ export function tallyByGroup(
 
   const nRows = matrix.pids.length;
   const { rowPtr, colIdx, vals } = matrix;
+  const boxes = new BallotBoxes(total);
   for (let i = 0; i < nRows; i++) {
     const g = assignments[i]!;
     if (g < 0 || g >= k) continue;
@@ -67,12 +70,15 @@ export function tallyByGroup(
     const start = rowPtr[i]!;
     const end = rowPtr[i + 1]!;
     for (let ptr = start; ptr < end; ptr++) {
-      const idx = base + colIdx[ptr]!;
-      seen[idx]!++;
-      const v = vals[ptr]!;
-      if (v === 1) agreeSucc[idx]!++;
-      else if (v === -1) disagreeSucc[idx]!++;
+      boxes.cast(base + colIdx[ptr]!, vals[ptr]!);
     }
+  }
+  const counted = boxes.counts();
+  for (let idx = 0; idx < total; idx++) {
+    const cell = counted[idx]!;
+    agreeSucc[idx] = cell.agrees;
+    disagreeSucc[idx] = cell.disagrees;
+    seen[idx] = cell.seen;
   }
   return { k, nS, agreeSucc, disagreeSucc, seen };
 }
@@ -95,7 +101,7 @@ export function groupStatementStatsFromTallies(
         sid: sids[j]!,
         agrees: a,
         disagrees: d,
-        passes: s - a - d,
+        passes: passesOf(s, a, d),
         seen: s,
       };
     }
@@ -201,12 +207,13 @@ export function consensusStatements(
 ): { agree: ConsensusStatement[]; disagree: ConsensusStatement[] } {
   const tallies = precomputedTallies ?? tallyByGroup(matrix, assignments, k);
   const { nS, agreeSucc, disagreeSucc, seen } = tallies;
-  const coverageFloor = consensusCoverageFloor(assignments.length);
+  const floor = consensusCoverageFloor(assignments.length);
   const groupSizes = new Uint32Array(k);
   for (let i = 0; i < assignments.length; i++) {
     const g = assignments[i]!;
     if (g >= 0 && g < k) groupSizes[g]! += 1;
   }
+  const reported = Array.from(groupSizes, (size) => reports(minGroupSize, size));
 
   const compute = (succArr: Uint32Array, direction: "agree" | "disagree") => {
     const list: ConsensusStatement[] = [];
@@ -214,9 +221,8 @@ export function consensusStatements(
       let metric = 1;
       let succAll = 0;
       let seenAll = 0;
-      let reportableCount = 0;
-      let allReportableSeen = true;
       let minGroupProb = Infinity;
+      const viewers = new Array<number>(k);
       for (let g = 0; g < k; g++) {
         const idx = g * nS + j;
         const s = succArr[idx]!;
@@ -225,16 +231,10 @@ export function consensusStatements(
         metric *= p;
         succAll += s;
         seenAll += n;
-        if (groupSizes[g]! >= minGroupSize) {
-          reportableCount += 1;
-          if (n < minGroupSize) {
-            allReportableSeen = false;
-          } else if (p < minGroupProb) {
-            minGroupProb = p;
-          }
-        }
+        viewers[g] = n;
+        if (reported[g] && p < minGroupProb) minGroupProb = p;
       }
-      if (seenAll === 0 || seenAll < coverageFloor) continue;
+      if (!reaches(floor, seenAll)) continue;
       const probZ = propTest(succAll, seenAll);
       if (probZ <= Z_90) continue;
       list.push({
@@ -244,9 +244,7 @@ export function consensusStatements(
         probTest: probZ,
         metric,
         minGroupProb:
-          reportableCount >= 2 && allReportableSeen && Number.isFinite(minGroupProb)
-            ? minGroupProb
-            : null,
+          corroborated(minGroupSize, groupSizes, viewers) && Number.isFinite(minGroupProb) ? minGroupProb : null,
       });
     }
     return list.sort((a, b) => b.metric - a.metric).slice(0, topN);

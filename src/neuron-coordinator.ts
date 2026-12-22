@@ -6,11 +6,19 @@ import {
   resolveDailyNeuronCeiling,
   resolvePerPollDailyNeuronCeiling,
 } from "./ai-budget";
+import { heldMicros, MICROS_PER_NEURON, microsDown, microsUp } from "./core/ledger";
+import ledger, { type Row } from "./core/ledger.generated.mjs";
 
 export { NEURON_COORDINATOR_INSTANCE };
 const DAY_STATE_KEY = "day";
 const SCOPE_KEY_PREFIX = "scope:";
 const SCOPE_KEY_RE = /^[a-zA-Z0-9:_-]{1,128}$/;
+const MS_PER_DAY = 86_400_000;
+/** Days from 0000-01-01 to the Unix epoch, so every day a row can hold has a number from zero up. */
+const EPOCH_DAY = 719_528;
+/** The day after 9999-12-31. No row can hold it, so it stands for a clock before the year 0000. */
+const NO_STORED_DAY = 3_652_425;
+const SCOPE_LIMIT_MICROS = MAX_DAILY_NEURON_CEILING * MICROS_PER_NEURON;
 
 export interface DailyNeuronState {
   utcDay: string;
@@ -42,8 +50,33 @@ export function parseDailyNeuronState(raw: unknown): DailyNeuronState | "absent"
   return { utcDay: rec.utcDay, reserved: rec.reserved };
 }
 
+/** The UTC day of an instant as the kernel counts days. Two instants share a number exactly when they share a UTC date. */
+function dayNumber(ms: number): number {
+  const day = Math.floor(ms / MS_PER_DAY) + EPOCH_DAY;
+  return day >= 0 ? day : NO_STORED_DAY;
+}
+
+/** The billing day of an instant, or null when the instant is not a time at all. */
+function todayAt(now: number): { utcDay: string; day: number } | null {
+  if (Number.isNaN(new Date(now).getTime())) return null;
+  return { utcDay: utcDayKey(now), day: dayNumber(now) };
+}
+
+/** A stored value as the kernel reads it: the same shape and unit as before, counted in millionths. */
+function rowOf(raw: unknown): Row {
+  const state = parseDailyNeuronState(raw);
+  if (state === "absent") return { $: "Absent" };
+  if (state === "malformed") return { $: "Broken" };
+  return {
+    $: "Held",
+    day: dayNumber(Date.parse(`${state.utcDay}T00:00:00.000Z`)),
+    reserved: heldMicros(state.reserved),
+  };
+}
+
 /**
- * Pure UTC-day reservation. Malformed state fails closed. Reservations are never refunded.
+ * Pure UTC-day reservation, decided by core/ledger. Malformed state fails closed.
+ * Reservations are never refunded.
  */
 export function tryReserveDailyNeurons(
   raw: unknown,
@@ -51,15 +84,13 @@ export function tryReserveDailyNeurons(
   now: number,
   ceiling = GENERATION_NEURON_CEILING,
 ): { ok: true; next: DailyNeuronState } | { ok: false } {
-  if (!Number.isFinite(neurons) || neurons < 0) return { ok: false };
-  if (!Number.isFinite(ceiling) || ceiling <= 0) return { ok: false };
-  const parsed = parseDailyNeuronState(raw);
-  if (parsed === "malformed") return { ok: false };
-  const day = utcDayKey(now);
-  const current =
-    parsed === "absent" || parsed.utcDay !== day ? { utcDay: day, reserved: 0 } : parsed;
-  if (current.reserved + neurons > ceiling) return { ok: false };
-  return { ok: true, next: { utcDay: day, reserved: current.reserved + neurons } };
+  const ask = microsUp(neurons);
+  const cap = microsDown(ceiling);
+  const today = todayAt(now);
+  if (ask === null || cap === null || today === null) return { ok: false };
+  const grant = ledger.reserve(rowOf(raw), today.day, cap, ask);
+  if (grant.$ === "Refused") return { ok: false };
+  return { ok: true, next: { utcDay: today.utcDay, reserved: grant.reserved / MICROS_PER_NEURON } };
 }
 
 export function normalizeScopeMetaKey(scopeKey: string): string | null {
@@ -82,15 +113,25 @@ export function tryReserveScopedDailyNeurons(
   globalCeiling = GENERATION_NEURON_CEILING,
   scopeCeiling = globalCeiling,
 ): { ok: true; nextGlobal: DailyNeuronState; nextScope: DailyNeuronState } | { ok: false } {
-  if (!Number.isFinite(scopeCeiling) || scopeCeiling <= 0 || scopeCeiling > MAX_DAILY_NEURON_CEILING) {
-    return { ok: false };
-  }
-  const effectiveScopeCeiling = Math.min(scopeCeiling, globalCeiling);
-  const globalRes = tryReserveDailyNeurons(globalRaw, neurons, now, globalCeiling);
-  if (!globalRes.ok) return { ok: false };
-  const scopeRes = tryReserveDailyNeurons(scopeRaw, neurons, now, effectiveScopeCeiling);
-  if (!scopeRes.ok) return { ok: false };
-  return { ok: true, nextGlobal: globalRes.next, nextScope: scopeRes.next };
+  const ask = microsUp(neurons);
+  const whole = microsDown(globalCeiling);
+  const scope = microsDown(scopeCeiling);
+  const today = todayAt(now);
+  if (ask === null || whole === null || scope === null || today === null) return { ok: false };
+  const joint = ledger.reserve_pair(
+    rowOf(globalRaw),
+    rowOf(scopeRaw),
+    today.day,
+    { $: "Caps", whole, scope, limit: SCOPE_LIMIT_MICROS },
+    ask,
+  );
+  if (joint.$ === "Neither") return { ok: false };
+  const utcDay = today.utcDay;
+  return {
+    ok: true,
+    nextGlobal: { utcDay, reserved: joint.whole / MICROS_PER_NEURON },
+    nextScope: { utcDay, reserved: joint.scope / MICROS_PER_NEURON },
+  };
 }
 
 export class NeuronCoordinator extends DurableObject<Env> {
@@ -130,10 +171,9 @@ export class NeuronCoordinator extends DurableObject<Env> {
       return this.ctx.storage.transactionSync(() => {
         const rows = this.sql().exec(`SELECT value FROM meta WHERE key = ?`, DAY_STATE_KEY).toArray();
         const raw = rows.length > 0 ? (rows[0]!.value as string) : null;
-        const prev = parseDailyNeuronState(raw);
         const result = tryReserveDailyNeurons(raw, globalNeurons, now, globalCeiling);
         if (!result.ok) return false;
-        if (prev !== "absent" && prev !== "malformed" && prev.utcDay !== result.next.utcDay) {
+        if (ledger.rolled(rowOf(raw), dayNumber(now))) {
           this.sql().exec(
             `DELETE FROM meta WHERE key LIKE 'scope:%' AND value LIKE '%"utcDay":"%' AND value NOT LIKE ?`,
             `%"utcDay":"${result.next.utcDay}"%`,
@@ -151,22 +191,11 @@ export class NeuronCoordinator extends DurableObject<Env> {
     const scopeMetaKey = normalizeScopeMetaKey(scopeKey);
     if (!scopeMetaKey) return false;
 
-    let effectiveScopeCeiling: number;
-    if (scopeCeiling !== undefined) {
-      if (
-        typeof scopeCeiling !== "number" ||
-        !Number.isFinite(scopeCeiling) ||
-        scopeCeiling <= 0 ||
-        scopeCeiling > MAX_DAILY_NEURON_CEILING
-      ) {
-        return false;
-      }
-      effectiveScopeCeiling = Math.min(scopeCeiling, globalCeiling);
-    } else {
-      const rawPerPoll = (this.env as { PER_POLL_DAILY_NEURON_CEILING?: string } | undefined)
-        ?.PER_POLL_DAILY_NEURON_CEILING;
-      effectiveScopeCeiling = resolvePerPollDailyNeuronCeiling(rawPerPoll, globalCeiling);
-    }
+    const rawPerPoll = (this.env as { PER_POLL_DAILY_NEURON_CEILING?: string } | undefined)
+      ?.PER_POLL_DAILY_NEURON_CEILING;
+    // A ceiling the caller names is checked and cut down to the global one by the kernel.
+    const namedScopeCeiling =
+      scopeCeiling === undefined ? resolvePerPollDailyNeuronCeiling(rawPerPoll, globalCeiling) : scopeCeiling;
 
     return this.ctx.storage.transactionSync(() => {
       const globalRows = this.sql()
@@ -179,22 +208,17 @@ export class NeuronCoordinator extends DurableObject<Env> {
         .toArray();
       const scopeRaw = scopeRows.length > 0 ? (scopeRows[0]!.value as string) : null;
 
-      const prevGlobal = parseDailyNeuronState(globalRaw);
       const result = tryReserveScopedDailyNeurons(
         globalRaw,
         scopeRaw,
         globalNeurons,
         now,
         globalCeiling,
-        effectiveScopeCeiling,
+        namedScopeCeiling,
       );
       if (!result.ok) return false;
 
-      if (
-        prevGlobal !== "absent" &&
-        prevGlobal !== "malformed" &&
-        prevGlobal.utcDay !== result.nextGlobal.utcDay
-      ) {
+      if (ledger.rolled(rowOf(globalRaw), dayNumber(now))) {
         this.sql().exec(
           `DELETE FROM meta WHERE key LIKE 'scope:%' AND key != ? AND value LIKE '%"utcDay":"%' AND value NOT LIKE ?`,
           scopeMetaKey,

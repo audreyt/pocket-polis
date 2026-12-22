@@ -15,6 +15,11 @@
  * Queues are a separate meter (operations), not neurons.
  */
 
+import { type BendMaybe, codeUnits, listOf } from "./core/host";
+import { count, MICROS_PER_NEURON, microsDown, microsUp, NONE } from "./core/ledger";
+import ledger from "./core/ledger.generated.mjs";
+import random from "./core/random.generated.mjs";
+
 export const NEURONS_PER_M_INPUT = 9091;
 export const NEURONS_PER_M_OUTPUT = 27273;
 export const FREE_NEURONS_PER_DAY = 10_000;
@@ -48,11 +53,13 @@ export interface ModelNeuronRates {
  * Model-tier-accurate neuron-equivalent rates ($0.011 / 1,000 neurons).
  * Official Workers AI rates and AI Gateway Unified Billing equivalents.
  */
+const GEMMA_RATES: ModelNeuronRates = {
+  inputPerM: NEURONS_PER_M_INPUT,
+  outputPerM: NEURONS_PER_M_OUTPUT,
+};
+
 export const MODEL_NEURON_RATES: Readonly<Record<string, ModelNeuronRates>> = {
-  "@cf/google/gemma-4-26b-a4b-it": {
-    inputPerM: NEURONS_PER_M_INPUT,
-    outputPerM: NEURONS_PER_M_OUTPUT,
-  },
+  "@cf/google/gemma-4-26b-a4b-it": GEMMA_RATES,
   "@cf/thinkingmachines/inkling-2-small": {
     inputPerM: 27_273,
     outputPerM: 90_909,
@@ -107,35 +114,27 @@ const CONSERVATIVE_GATEWAY_RATES: ModelNeuronRates = {
   outputPerM: 681_819,
 };
 
-function parseBoundedPositiveInt(raw?: string, max = MAX_DAILY_NEURON_CEILING): number | null {
-  if (typeof raw !== "string") return null;
+/** A setting written in plain digits. Which numbers are usable is the kernel's call (core/ledger). */
+function digits(raw?: string): BendMaybe<number> {
+  if (typeof raw !== "string") return NONE;
   const trimmed = raw.trim();
-  if (!/^\d+$/.test(trimmed)) return null;
-  const parsed = Number(trimmed);
-  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > max) return null;
-  return parsed;
+  return /^\d+$/.test(trimmed) ? count(Number(trimmed)) : NONE;
 }
 
 export function resolveDailyNeuronCeiling(raw?: string): number {
-  return parseBoundedPositiveInt(raw, MAX_DAILY_NEURON_CEILING) ?? GENERATION_NEURON_CEILING;
+  return ledger.bounded(digits(raw), GENERATION_NEURON_CEILING, MAX_DAILY_NEURON_CEILING);
 }
 
 export function resolvePerPollDailyNeuronCeiling(
   raw?: string,
   globalCeiling?: number,
 ): number {
-  const hasValidGlobal =
-    typeof globalCeiling === "number" &&
-    Number.isSafeInteger(globalCeiling) &&
-    globalCeiling >= 1 &&
-    globalCeiling <= MAX_DAILY_NEURON_CEILING;
-  const cap = hasValidGlobal ? globalCeiling : MAX_DAILY_NEURON_CEILING;
-  const fallback = hasValidGlobal
-    ? Math.min(DEFAULT_PER_POLL_DAILY_NEURON_CEILING, globalCeiling)
-    : DEFAULT_PER_POLL_DAILY_NEURON_CEILING;
-  const parsed = parseBoundedPositiveInt(raw, MAX_DAILY_NEURON_CEILING);
-  if (parsed === null) return fallback;
-  return Math.min(parsed, cap);
+  return ledger.poll_ceiling(
+    digits(raw),
+    globalCeiling === undefined ? NONE : count(globalCeiling),
+    DEFAULT_PER_POLL_DAILY_NEURON_CEILING,
+    MAX_DAILY_NEURON_CEILING,
+  );
 }
 
 export function resolveModelNeuronRates(model: string): ModelNeuronRates {
@@ -156,28 +155,17 @@ export function resolveSynthesisCooldownMs(raw?: string): number {
 }
 
 export function resolveVoteShardCount(raw?: string): number {
-  if (typeof raw !== "string" || !raw.trim()) return DEFAULT_VOTE_SHARD_COUNT;
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed)) return DEFAULT_VOTE_SHARD_COUNT;
-  const n = Math.floor(parsed);
-  return n >= 1 && n <= MAX_VOTE_SHARD_COUNT ? n : DEFAULT_VOTE_SHARD_COUNT;
+  const asked = typeof raw === "string" ? count(Math.floor(Number(raw))) : NONE;
+  return ledger.bounded(asked, DEFAULT_VOTE_SHARD_COUNT, MAX_VOTE_SHARD_COUNT);
 }
 
-const FNV_OFFSET_BASIS = 0x811c9dc5;
-const FNV_PRIME = 0x01000193;
-
-/** 32-bit FNV-1a over the UTF-16 code units of `input`. */
+/** 32-bit FNV-1a over the UTF-16 code units of `input` (core/random). */
 export function fnv1a(input: string): number {
-  let hash = FNV_OFFSET_BASIS;
-  for (let i = 0; i < input.length; i++) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, FNV_PRIME);
-  }
-  return hash >>> 0;
+  return random.hash(codeUnits(input));
 }
 
 export function shardIndexForPid(pid: string, shardCount = DEFAULT_VOTE_SHARD_COUNT): number {
-  return fnv1a(pid) % Math.max(1, Math.floor(shardCount));
+  return random.shard(codeUnits(pid), Math.max(0, Math.floor(shardCount)));
 }
 
 export function voteShardName(conversationId: string, shardId: number): string {
@@ -286,30 +274,54 @@ export function formatStatementsUtf8(
   statements: { sid: number; text: string }[],
   maxBytes: number,
 ): string {
-  if (statements.length === 0) return "";
   const idOnly = statements.map((s) => `[#${s.sid}]`).join("\n");
   const idOnlyBytes = utf8ByteLength(idOnly);
-  if (idOnlyBytes > maxBytes) {
-    throw new Error(
-      `formatStatementsUtf8: ${statements.length} statement IDs require ${idOnlyBytes} bytes which exceeds cap ${maxBytes}`,
-    );
-  }
   const headers = statements.map((s) => `[#${s.sid}] `);
-  const newlineBytes = statements.length > 1 ? utf8ByteLength("\n") * (statements.length - 1) : 0;
-  const headerBytes = headers.reduce((n, h) => n + utf8ByteLength(h), 0) + newlineBytes;
-  if (headerBytes > maxBytes) {
-    return idOnly;
+  // A cap that is not a size (NaN, a negative number) allows nothing.
+  const cap = maxBytes > 0 ? Math.min(Math.floor(maxBytes), Number.MAX_SAFE_INTEGER) : 0;
+  const plan = ledger.plan(statements.length, idOnlyBytes, utf8ByteLength(headers.join("\n")), cap);
+  switch (plan.$) {
+    case "Unfit":
+      throw new Error(
+        `formatStatementsUtf8: ${statements.length} statement IDs require ${idOnlyBytes} bytes which exceeds cap ${maxBytes}`,
+      );
+    case "Bare":
+      return idOnly;
+    case "Texts":
+      return statements.map((s, i) => headers[i]! + truncateUtf8(s.text, plan.each)).join("\n");
   }
-  const per = Math.floor((maxBytes - headerBytes) / statements.length);
-  return statements.map((s, i) => headers[i]! + (per > 0 ? truncateUtf8(s.text, per) : "")).join("\n");
+}
+
+/** A token count as the kernel takes it: whole, rounded up. Null for what is not a count at all. */
+function tokenCount(tokens: number): number | null {
+  if (!Number.isFinite(tokens) || tokens < 0) return null;
+  return Math.min(Math.ceil(tokens), Number.MAX_SAFE_INTEGER);
+}
+
+/**
+ * Neurons for one call, priced by the kernel in millionths. NaN when a count is
+ * missing and Infinity past what the kernel counts: every ledger refuses both.
+ */
+function neuronsAt(rates: ModelNeuronRates, input: number | null, output: number | null): number {
+  if (input === null || output === null) return Number.NaN;
+  const price = ledger.cost(
+    { $: "Tier", input: rates.inputPerM, output: rates.outputPerM, fee: rates.basePerCall ?? 0 },
+    input,
+    output,
+  );
+  return price.$ === "Priced" ? price.micro / MICROS_PER_NEURON : Number.POSITIVE_INFINITY;
+}
+
+function tokenUpperBound(partBytes: readonly number[]): number {
+  return ledger.tokens(listOf(partBytes), CHAT_TEMPLATE_OVERHEAD_TOKENS);
 }
 
 export function inputTokenUpperBound(systemPrompt: string, userPrompt: string): number {
-  return utf8ByteLength(systemPrompt) + utf8ByteLength(userPrompt) + CHAT_TEMPLATE_OVERHEAD_TOKENS;
+  return tokenUpperBound([utf8ByteLength(systemPrompt), utf8ByteLength(userPrompt)]);
 }
 
 export function neuronsForCall(inputTokenUpper: number, maxOutputTokens: number): number {
-  return (inputTokenUpper / 1_000_000) * NEURONS_PER_M_INPUT + (maxOutputTokens / 1_000_000) * NEURONS_PER_M_OUTPUT;
+  return neuronsAt(GEMMA_RATES, tokenCount(inputTokenUpper), tokenCount(maxOutputTokens));
 }
 
 export function neuronsForPrompts(
@@ -326,14 +338,10 @@ export function neuronsForModelCall(
   inputTokenUpper: number,
   maxOutputTokens: number,
 ): number {
-  const rates = resolveModelNeuronRates(model);
-  const safeInput = Number.isFinite(inputTokenUpper) && inputTokenUpper > 0 ? inputTokenUpper : 0;
-  const safeOutput = Number.isFinite(maxOutputTokens) && maxOutputTokens > 0 ? maxOutputTokens : 0;
-  const base = rates.basePerCall ?? 0;
-  return (
-    base +
-    (safeInput / 1_000_000) * rates.inputPerM +
-    (safeOutput / 1_000_000) * rates.outputPerM
+  return neuronsAt(
+    resolveModelNeuronRates(model),
+    tokenCount(inputTokenUpper) ?? 0,
+    tokenCount(maxOutputTokens) ?? 0,
   );
 }
 
@@ -348,16 +356,16 @@ export function neuronsForModelPrompts(
 
 /** Conservative UTF-8-byte neuron estimate for typed moderation calls (decisions or span extraction). */
 export function neuronsForModerationPayload(model: string, payloadParts: readonly string[]): number {
-  let bytes = CHAT_TEMPLATE_OVERHEAD_TOKENS;
-  for (const part of payloadParts) {
-    bytes += utf8ByteLength(part);
-  }
-  return neuronsForModelCall(model, bytes, MODERATION_OUTPUT_OVERHEAD_TOKENS);
+  return neuronsForModelCall(
+    model,
+    tokenUpperBound(payloadParts.map((part) => utf8ByteLength(part))),
+    MODERATION_OUTPUT_OVERHEAD_TOKENS,
+  );
 }
 
 /** Worst-case hold for the final synthesis phase (max prompt bytes + max output tokens). */
 export function synthesisPhaseHoldNeurons(): number {
-  return neuronsForCall(SYNTHESIS_PROMPT_MAX_BYTES + CHAT_TEMPLATE_OVERHEAD_TOKENS, SYNTHESIS_MAX_OUTPUT_TOKENS);
+  return neuronsForCall(tokenUpperBound([SYNTHESIS_PROMPT_MAX_BYTES]), SYNTHESIS_MAX_OUTPUT_TOKENS);
 }
 
 export class NeuronLedger {
@@ -369,14 +377,21 @@ export class NeuronLedger {
   }
 
   remaining(): number {
-    return this.ceiling - this.reserved;
+    const ceiling = microsDown(this.ceiling);
+    const held = microsUp(this.reserved);
+    if (ceiling === null || held === null) return 0;
+    return ledger.left(ceiling, held) / MICROS_PER_NEURON;
   }
 
   /** Synchronous reservation. Concurrent batches must call this before every ai.run. */
   tryReserve(neurons: number): boolean {
-    if (!Number.isFinite(neurons) || neurons < 0) return false;
-    if (this.reserved + neurons > this.ceiling) return false;
-    this.reserved += neurons;
+    const ask = microsUp(neurons);
+    const ceiling = microsDown(this.ceiling);
+    const held = microsUp(this.reserved);
+    if (ask === null || ceiling === null || held === null) return false;
+    const grant = ledger.spend(held, ceiling, ask);
+    if (grant.$ === "Refused") return false;
+    this.reserved = grant.reserved / MICROS_PER_NEURON;
     return true;
   }
 }
