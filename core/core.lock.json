@@ -1,6 +1,10 @@
 {
   "bend": "bend 2.0.41",
   "files": {
+    "core/axes/kernel.bend": "066bc47d8667d3ce85e508fcebd0fc38a369c1ceb0e21a6feec51fe20438c0f4",
+    "core/axes/LAWS.bend": "b95aeb17232d0fddb7cbbbe792d9c17429e17aee506d47abc4e129587bfff373",
+    "core/axes/PROOF.bend": "bc1d75f13b085e96ecbe5d43e8cf82c74d20c7e0b58dce25caab85611c9d53c9",
+    "src/core/axes.generated.mjs": "f460827704fa1cc550ecc608af9888643f4e1278d9c7ccab7961f0922bdc3261",
     "core/ballot/kernel.bend": "42ef2ff457ec43f466977a2fd0fbd7f12193badc4fa133dee1a83ed01133b8f4",
     "core/ballot/LAWS.bend": "2c81d50e56c68c7f53c86af04e6530410d690e9bf1570b5610919d6092f4d2a6",
     "core/ballot/PROOF.bend": "1c88e267c82ed6740412775e50064cfabedbd029881eec4f52df4e14f9da5266",
