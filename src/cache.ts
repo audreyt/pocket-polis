@@ -1,17 +1,29 @@
 import type { HotConversationMeta } from "./conversation";
 import { rotation, weighted } from "./core/gate";
+import {
+  CANONICAL_LOCALES,
+  type CanonicalLocale,
+  canonicalizeLocale,
+  getCachedSynthesisRevs,
+  revision,
+  TimedCache,
+} from "./core/locale";
+
+export {
+  CANONICAL_LOCALES,
+  type CanonicalLocale,
+  LTR_LOCALES,
+  RTL_LOCALES,
+  canonicalizeLocale,
+  clampUtf16Clean,
+  clearCachedSynthesisRevs,
+  getCachedSynthesisRevs,
+  isRtlLocale,
+  recordSynthesisRev,
+  sanitizeStatementInput,
+} from "./core/locale";
 
 const PUBLIC_CONVERSATION_CACHE_SUFFIXES = ["synthesis", "results", "statements-public"] as const;
-const HOT_META_TTL_MS = 1_500;
-const HOT_META_MAX_ENTRIES = 500;
-const APPROVED_STATEMENTS_TTL_MS = 2_000;
-const APPROVED_STATEMENTS_MAX_ENTRIES = 500;
-const DIRECTORY_CACHE_TTL_MS = 15_000;
-const DIRECTORY_CACHE_MAX_ENTRIES = 200;
-const NEGATIVE_TRANSLATION_TTL_MS = 30_000;
-const NEGATIVE_TRANSLATION_MAX_ENTRIES = 1_000;
-const SYNTHESIS_REV_MAX_CONVERSATIONS = 500;
-const SYNTHESIS_REV_MAX_PER_CONV = 4;
 const ISOLATE_RATE_LIMIT_MAX_KEYS = 10_000;
 
 export interface CachedHotMetaEntry {
@@ -31,53 +43,32 @@ export interface CachedApprovedStatement {
   voteCount: number;
 }
 
-interface CachedApprovedStatementsEntry {
-  expiresAt: number;
-  statements: CachedApprovedStatement[];
-}
-
-interface CachedDirectoryEntry {
-  expiresAt: number;
-  value: unknown;
-}
-
-interface CachedNegativeTranslationEntry {
-  expiresAt: number;
-  value: unknown;
-}
-
 interface RateLimitBucket {
   windowStart: number;
   count: number;
   prevCount: number;
 }
 
-const hotMetaCache = new Map<string, CachedHotMetaEntry>();
-const approvedStatementsCache = new Map<string, CachedApprovedStatementsEntry>();
-const directoryCache = new Map<string, CachedDirectoryEntry>();
-const negativeTranslationCache = new Map<string, CachedNegativeTranslationEntry>();
-const synthesisRevCache = new Map<string, string[]>();
+const hotMetaCache = new TimedCache<Pick<CachedHotMetaEntry, "meta">>("Hot");
+const approvedStatementsCache = new TimedCache<{ statements: CachedApprovedStatement[] }>("Approved");
+const directoryCache = new TimedCache<{ value: unknown }>("Directory");
+const negativeTranslationCache = new TimedCache<{ value: unknown }>("Negative");
 const isolateRateLimits = new Map<string, RateLimitBucket>();
 
 export function clearHotMetaCache(conversationId?: string): void {
   if (conversationId) {
-    hotMetaCache.delete(conversationId);
-    approvedStatementsCache.delete(conversationId);
+    hotMetaCache.entries.delete(conversationId);
+    approvedStatementsCache.entries.delete(conversationId);
     clearNegativeTranslationCache(conversationId);
   } else {
-    hotMetaCache.clear();
-    approvedStatementsCache.clear();
-    negativeTranslationCache.clear();
+    hotMetaCache.entries.clear();
+    approvedStatementsCache.entries.clear();
+    negativeTranslationCache.entries.clear();
   }
 }
 
 export function getHotMetaCacheEntry(conversationId: string, now: number): CachedHotMetaEntry | undefined {
-  const cached = hotMetaCache.get(conversationId);
-  if (cached && now < cached.expiresAt) {
-    return cached;
-  }
-  if (cached) hotMetaCache.delete(conversationId);
-  return undefined;
+  return hotMetaCache.get(conversationId, now);
 }
 
 export function setHotMetaCacheEntry(
@@ -85,26 +76,14 @@ export function setHotMetaCacheEntry(
   meta: CachedHotMetaEntry["meta"],
   now: number,
 ): void {
-  if (hotMetaCache.size >= HOT_META_MAX_ENTRIES && !hotMetaCache.has(conversationId)) {
-    const firstKey = hotMetaCache.keys().next().value;
-    if (firstKey !== undefined) hotMetaCache.delete(firstKey);
-  }
-  hotMetaCache.set(conversationId, {
-    expiresAt: now + HOT_META_TTL_MS,
-    meta,
-  });
+  hotMetaCache.set(conversationId, { meta }, now);
 }
 
 export function getApprovedStatementsCacheEntry(
   conversationId: string,
   now: number,
 ): CachedApprovedStatement[] | undefined {
-  const cached = approvedStatementsCache.get(conversationId);
-  if (cached && now < cached.expiresAt) {
-    return cached.statements;
-  }
-  if (cached) approvedStatementsCache.delete(conversationId);
-  return undefined;
+  return approvedStatementsCache.get(conversationId, now)?.statements;
 }
 
 export function setApprovedStatementsCacheEntry(
@@ -112,43 +91,19 @@ export function setApprovedStatementsCacheEntry(
   statements: CachedApprovedStatement[],
   now: number,
 ): void {
-  if (
-    approvedStatementsCache.size >= APPROVED_STATEMENTS_MAX_ENTRIES &&
-    !approvedStatementsCache.has(conversationId)
-  ) {
-    const firstKey = approvedStatementsCache.keys().next().value;
-    if (firstKey !== undefined) approvedStatementsCache.delete(firstKey);
-  }
-  approvedStatementsCache.set(conversationId, {
-    expiresAt: now + APPROVED_STATEMENTS_TTL_MS,
-    statements,
-  });
+  approvedStatementsCache.set(conversationId, { statements }, now);
 }
 
 export function getDirectoryCacheEntry<T>(key: string, now: number): T | undefined {
-  const cached = directoryCache.get(key);
-  if (cached && now < cached.expiresAt) {
-    // Refresh LRU order
-    directoryCache.delete(key);
-    directoryCache.set(key, cached);
-    return cached.value as T;
-  }
-  if (cached) directoryCache.delete(key);
-  return undefined;
+  return directoryCache.get(key, now)?.value as T | undefined;
 }
 
 export function setDirectoryCacheEntry(key: string, value: unknown, now: number): void {
-  if (directoryCache.has(key)) {
-    directoryCache.delete(key);
-  } else if (directoryCache.size >= DIRECTORY_CACHE_MAX_ENTRIES) {
-    const oldest = directoryCache.keys().next().value;
-    if (oldest !== undefined) directoryCache.delete(oldest);
-  }
-  directoryCache.set(key, { expiresAt: now + DIRECTORY_CACHE_TTL_MS, value });
+  directoryCache.set(key, { value }, now);
 }
 
 export function clearDirectoryCache(): void {
-  directoryCache.clear();
+  directoryCache.entries.clear();
 }
 
 export function getNegativeTranslationCacheEntry<T>(
@@ -158,12 +113,7 @@ export function getNegativeTranslationCacheEntry<T>(
   now: number,
 ): T | undefined {
   const key = `${conversationId}:${sid}:${lang}`;
-  const cached = negativeTranslationCache.get(key);
-  if (cached && now < cached.expiresAt) {
-    return cached.value as T;
-  }
-  if (cached) negativeTranslationCache.delete(key);
-  return undefined;
+  return negativeTranslationCache.get(key, now)?.value as T | undefined;
 }
 
 export function setNegativeTranslationCacheEntry(
@@ -174,13 +124,7 @@ export function setNegativeTranslationCacheEntry(
   now: number,
 ): void {
   const key = `${conversationId}:${sid}:${lang}`;
-  if (negativeTranslationCache.has(key)) {
-    negativeTranslationCache.delete(key);
-  } else if (negativeTranslationCache.size >= NEGATIVE_TRANSLATION_MAX_ENTRIES) {
-    const oldest = negativeTranslationCache.keys().next().value;
-    if (oldest !== undefined) negativeTranslationCache.delete(oldest);
-  }
-  negativeTranslationCache.set(key, { expiresAt: now + NEGATIVE_TRANSLATION_TTL_MS, value });
+  negativeTranslationCache.set(key, { value }, now);
 }
 
 export function getNegativeMetaTranslationCacheEntry<T>(
@@ -189,12 +133,7 @@ export function getNegativeMetaTranslationCacheEntry<T>(
   now: number,
 ): T | undefined {
   const key = `${conversationId}:meta:${lang}`;
-  const cached = negativeTranslationCache.get(key);
-  if (cached && now < cached.expiresAt) {
-    return cached.value as T;
-  }
-  if (cached) negativeTranslationCache.delete(key);
-  return undefined;
+  return negativeTranslationCache.get(key, now)?.value as T | undefined;
 }
 
 export function setNegativeMetaTranslationCacheEntry(
@@ -204,50 +143,17 @@ export function setNegativeMetaTranslationCacheEntry(
   now: number,
 ): void {
   const key = `${conversationId}:meta:${lang}`;
-  if (negativeTranslationCache.has(key)) {
-    negativeTranslationCache.delete(key);
-  } else if (negativeTranslationCache.size >= NEGATIVE_TRANSLATION_MAX_ENTRIES) {
-    const oldest = negativeTranslationCache.keys().next().value;
-    if (oldest !== undefined) negativeTranslationCache.delete(oldest);
-  }
-  negativeTranslationCache.set(key, { expiresAt: now + NEGATIVE_TRANSLATION_TTL_MS, value });
+  negativeTranslationCache.set(key, { value }, now);
 }
 
 export function clearNegativeTranslationCache(conversationId?: string): void {
   if (!conversationId) {
-    negativeTranslationCache.clear();
+    negativeTranslationCache.entries.clear();
     return;
   }
   const prefix = `${conversationId}:`;
-  for (const key of negativeTranslationCache.keys()) {
-    if (key.startsWith(prefix)) negativeTranslationCache.delete(key);
-  }
-}
-
-export function recordSynthesisRev(conversationId: string, rev: number | string | null | undefined): void {
-  if (rev === null || rev === undefined) return;
-  const revStr = String(rev);
-  if (!/^\d+$/.test(revStr)) return;
-  const existing = synthesisRevCache.get(conversationId) ?? [];
-  const next = [revStr, ...existing.filter((r) => r !== revStr)].slice(0, SYNTHESIS_REV_MAX_PER_CONV);
-  if (synthesisRevCache.has(conversationId)) {
-    synthesisRevCache.delete(conversationId);
-  } else if (synthesisRevCache.size >= SYNTHESIS_REV_MAX_CONVERSATIONS) {
-    const oldest = synthesisRevCache.keys().next().value;
-    if (oldest !== undefined) synthesisRevCache.delete(oldest);
-  }
-  synthesisRevCache.set(conversationId, next);
-}
-
-export function getCachedSynthesisRevs(conversationId: string): string[] {
-  return [...(synthesisRevCache.get(conversationId) ?? [])];
-}
-
-export function clearCachedSynthesisRevs(conversationId?: string): void {
-  if (conversationId) {
-    synthesisRevCache.delete(conversationId);
-  } else {
-    synthesisRevCache.clear();
+  for (const key of negativeTranslationCache.entries.keys()) {
+    if (key.startsWith(prefix)) negativeTranslationCache.entries.delete(key);
   }
 }
 
@@ -304,121 +210,10 @@ export function resetIsolateRateLimits(): void {
   isolateRateLimits.clear();
 }
 
-type StringWithToWellFormed = string & { toWellFormed?: () => string };
-
-function toWellFormedUtf16(text: string): string {
-  const fn = (text as StringWithToWellFormed).toWellFormed;
-  if (typeof fn === "function") return fn.call(text);
-  let out = "";
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    if (c >= 0xd800 && c <= 0xdbff) {
-      const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        out += text[i]! + text[i + 1]!;
-        i++;
-      } else {
-        out += "\ufffd";
-      }
-    } else if (c >= 0xdc00 && c <= 0xdfff) {
-      out += "\ufffd";
-    } else {
-      out += text[i]!;
-    }
-  }
-  return out;
-}
-
-/**
- * Normalize to well-formed UTF-16 (eliminating lone surrogates) and strip ASCII C0/C1
- * control characters, zero-width characters, BOM, and Unicode bidirectional/format controls.
- */
 // Shared title/description length clamps for conversation creation (service.ts) and
-// admin settings updates (conversation.ts), applied with the sanitizer below.
+// admin settings updates (conversation.ts).
 export const MAX_TITLE_LENGTH = 120;
 export const MAX_DESCRIPTION_LENGTH = 2000;
-
-// One stripped-character set for both paths: C0/C1, U+061C, U+180E, zero-width/bidi/format
-// controls, BOM, the tag block and variation selectors supplement.
-const SANITIZER_STRIPPED_CHARS =
-  /[\u0000-\u001f\u007f-\u009f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu;
-
-export function sanitizeStatementInput(
-  text: string,
-  options?: { preserveLineBreaks?: boolean },
-): string {
-  const cleaned = toWellFormedUtf16(text);
-  if (options?.preserveLineBreaks) {
-    // Descriptions render with pre-wrap, so keep \n (the one C0 kept here) and collapse
-    // other whitespace runs to a single space; strip the same set as the default path.
-    return cleaned
-      .replace(/\r\n?/g, "\n")
-      .split("\n")
-      .map((part) => part.replace(SANITIZER_STRIPPED_CHARS, "").replace(/\s+/g, " "))
-      .join("\n")
-      .trim();
-  }
-  return cleaned
-    .replace(/[\r\n\t]+/g, " ")
-    .replace(SANITIZER_STRIPPED_CHARS, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-/**
- * Clamp a string to at most `maxLen` UTF-16 code units without splitting a trailing
- * UTF-16 surrogate pair (preventing lone surrogate / U+FFFD corruption).
- */
-export function clampUtf16Clean(text: string, maxLen: number): string {
-  const s = text.trim();
-  if (maxLen <= 0) return "";
-  if (s.length <= maxLen) return s;
-  let cut = s.slice(0, maxLen);
-  const last = cut.charCodeAt(cut.length - 1);
-  if (last >= 0xd800 && last <= 0xdbff) {
-    cut = cut.slice(0, -1);
-  }
-  return cut.trim();
-}
-
-export const LTR_LOCALES = [
-  "en",
-  "zh-TW",
-  "zh-CN",
-  "ja",
-  "ko",
-  "vi",
-  "th",
-  "id",
-  "ms",
-  "tl",
-  "hi",
-  "bn",
-  "ta",
-  "es",
-  "pt-BR",
-  "fr",
-  "de",
-  "it",
-  "nl",
-  "pl",
-  "uk",
-  "ru",
-  "tr",
-  "sv",
-  "sw",
-  "am",
-] as const;
-
-export const RTL_LOCALES = ["ar", "fa", "he", "ur"] as const;
-
-export const CANONICAL_LOCALES = [...LTR_LOCALES, ...RTL_LOCALES] as const;
-export type CanonicalLocale = (typeof CANONICAL_LOCALES)[number];
-
-const CANONICAL_BY_LOWER = new Map<string, CanonicalLocale>(
-  CANONICAL_LOCALES.map((code) => [code.toLowerCase(), code]),
-);
-const RTL_SET = new Set<string>(RTL_LOCALES);
 
 export const LOCALE_ENGLISH_NAMES: Record<CanonicalLocale, string> = {
   en: "English",
@@ -453,50 +248,23 @@ export const LOCALE_ENGLISH_NAMES: Record<CanonicalLocale, string> = {
   ur: "Urdu",
 };
 
-/**
- * Normalize an incoming language tag to one of the 30 canonical Contract A locale codes.
- * Maps legacy `zh`, `zh-Hant`, `zh-HK`, `zh-MO` -> `zh-TW`; `zh-Hans`, `zh-SG` -> `zh-CN`;
- * `pt` -> `pt-BR`; `fil` -> `tl`; and base tags such as `es-419` -> `es`.
- */
-export function canonicalizeLocale(raw: string | null | undefined): CanonicalLocale | null {
-  if (typeof raw !== "string") return null;
-  const clean = raw.trim().replaceAll("_", "-");
-  if (!clean) return null;
-  const lower = clean.toLowerCase();
-  const exact = CANONICAL_BY_LOWER.get(lower);
-  if (exact) return exact;
-
-  if (lower === "zh" || lower.startsWith("zh-hant") || lower === "zh-hk" || lower === "zh-mo") {
-    return "zh-TW";
-  }
-  if (lower.startsWith("zh-hans") || lower === "zh-sg") {
-    return "zh-CN";
-  }
-  if (lower === "pt" || lower.startsWith("pt-")) {
-    return "pt-BR";
-  }
-  if (lower === "fil" || lower.startsWith("fil-")) {
-    return "tl";
-  }
-
-  const base = lower.split("-")[0];
-  if (base) {
-    const baseMatch = CANONICAL_BY_LOWER.get(base);
-    if (baseMatch) return baseMatch;
-  }
-  return null;
-}
-
-export function isRtlLocale(code: string | null | undefined): boolean {
-  const canonical = canonicalizeLocale(code);
-  return canonical !== null && RTL_SET.has(canonical);
-}
-
 const DEFAULT_DIRECTORY_CACHE_SUFFIXES = [
   "status=all&limit=24",
   "status=open&limit=24",
   "status=closed&limit=24",
 ] as const;
+
+/** A failed purge must not turn a successful mutation into an error. */
+async function purgePublicUrls(cache: Cache, urls: Iterable<string>): Promise<void> {
+  let pending: Promise<boolean>[];
+  try {
+    pending = Array.from(urls, (url) => cache.delete(new Request(url, { method: "GET" })).catch(() => false));
+  } catch {
+    // A synchronous failure stops dispatch; requests already started handle their own rejections.
+    return;
+  }
+  await Promise.all(pending);
+}
 
 export async function invalidateDirectoryPublicCache(origin: string): Promise<void> {
   clearDirectoryCache();
@@ -505,13 +273,7 @@ export async function invalidateDirectoryPublicCache(origin: string): Promise<vo
   const urls = DEFAULT_DIRECTORY_CACHE_SUFFIXES.map(
     (suffix) => `${origin}/api/conversations?${suffix}`,
   );
-  try {
-    await Promise.all(
-      urls.map((u) => cache.delete(new Request(u, { method: "GET" })).catch(() => false)),
-    );
-  } catch {
-    // Directory cache invalidation is best-effort.
-  }
+  await purgePublicUrls(cache, urls);
 }
 
 /**
@@ -562,9 +324,8 @@ export async function invalidateConversationPublicCache(
 
   const revSet = new Set<string>();
   const addRev = (raw: number | string | null | undefined) => {
-    if (raw === null || raw === undefined) return;
-    const s = String(raw);
-    if (/^\d+$/.test(s)) revSet.add(s);
+    const s = revision(raw);
+    if (s !== null) revSet.add(s);
   };
   addRev(extra?.synthesisRev);
   for (const r of extra?.synthesisRevs ?? []) addRev(r);
@@ -643,11 +404,5 @@ export async function invalidateConversationPublicCache(
     }
   }
 
-  try {
-    await Promise.all(
-      [...urls].map((u) => cache.delete(new Request(u, { method: "GET" })).catch(() => false)),
-    );
-  } catch {
-    // Cache invalidation must not turn a successful Durable Object mutation into an error.
-  }
+  await purgePublicUrls(cache, urls);
 }

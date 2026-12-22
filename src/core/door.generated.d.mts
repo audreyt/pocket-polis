@@ -89,7 +89,6 @@ declare const door: {
   readonly cursor: (units: Units) => boolean;
   readonly create: (approval: BendMaybe<boolean>, submissions: BendMaybe<boolean>, publish: BendMaybe<boolean>, mode: string) => Settings;
   readonly seed_length: () => number;
-  readonly weight: (votes: number) => number;
   readonly pool: (rows: BendList<Row>) => Pool;
   readonly draw: (entries: BendList<Ticket>, n: number) => BendMaybe<number>;
 };
