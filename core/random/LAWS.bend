@@ -1,6 +1,13 @@
 import Base
 import ./kernel.bend as K
 
+# Words the laws use. The Worker never calls these.
+
+def state_of(d: K.Draw) -> U32:
+  match d:
+    case K.Drawn{s, v}:
+      s
+
 # Every participant has a shard that exists, even if the count says zero.
 law every_participant_has_a_shard:
   for units: List<U32>
@@ -29,4 +36,4 @@ law a_hash_can_be_read_in_parts:
 # The generator only counts. What it drew never feeds back into its state.
 law the_state_is_a_counter:
   for s: U32
-  {K.state_of(K.step(s)) == U32.add(s, 1831565813) : U32}
+  {state_of(K.step(s)) == U32.add(s, 1831565813) : U32}

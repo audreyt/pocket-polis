@@ -237,11 +237,6 @@ function $step(_state_0) {
   return {$: "Drawn", "state": _a_0, "value": ((_u_0 ^ _x_8) >>> 0)};
 }
 
-function $state_of(_d_0) {
-  const _s_0 = _d_0["state"];
-  return _s_0;
-}
-
 function $Nat_mod(_a_0, _b_0) {
   return $Nat_mod_go(nat_divmod(_a_0, _b_0));
 }
@@ -259,5 +254,4 @@ const $$hash = $hash;export default {
   "place": run_lib((a0,a1) => run_loop($place(nat_in(a0),nat_in(a1))), 2),
   "shard": run_lib((a0,a1) => run_loop($shard(a0,nat_in(a1))), 2),
   "step": run_lib((a0) => run_loop($step(a0 >>> 0)), 1),
-  "state_of": run_lib((a0) => run_loop($state_of(a0)), 1),
 };

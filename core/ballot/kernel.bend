@@ -18,24 +18,6 @@ def one(b: Ballot) -> Tally:
     case Pass{}:
       Count{0n, 0n, 1n}
 
-def plus(x: Tally, y: Tally) -> Tally:
-  match x y:
-    case Count{a, b, c} Count{d, e, f}:
-      Count{Nat.add(a, d), Nat.add(b, e), Nat.add(c, f)}
-
-def seen(t: Tally) -> Nat:
-  match t:
-    case Count{a, d, p}:
-      Nat.add(a, Nat.add(d, p))
-
-# What the counters would say after reading every stored ballot again.
-def recount(bs: List<Ballot>) -> Tally:
-  match bs:
-    case Nil{}:
-      Count{0n, 0n, 0n}
-    case Con{b, rest}:
-      plus(one(b), recount(rest))
-
 def same(x: Ballot, y: Ballot) -> Bool:
   match x y:
     case Agree{} Agree{}:

@@ -35,8 +35,3 @@ def step(state: U32) -> Draw:
   +t = U32.mul(U32.xor(a, U32.shrn(a, 15n)), U32.or(1, a))
   +u = U32.xor(U32.add(t, U32.mul(U32.xor(t, U32.shrn(t, 7n)), U32.or(61, t))), t)
   Drawn{a, U32.xor(u, U32.shrn(u, 14n))}
-
-def state_of(d: Draw) -> U32:
-  match d:
-    case Drawn{s, v}:
-      s

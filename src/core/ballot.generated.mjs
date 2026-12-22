@@ -191,34 +191,6 @@ function $one(_b_0) {
   }
 }
 
-function $plus(_x_0, _y_0) {
-  const _a_0 = _x_0["agrees"];
-  const _b_0 = _x_0["disagrees"];
-  const _c_0 = _x_0["passes"];
-  const _d_0 = _y_0["agrees"];
-  const _e_0 = _y_0["disagrees"];
-  const _f_0 = _y_0["passes"];
-  return {$: "Count", "agrees": nat_chk(_a_0 + _d_0), "disagrees": nat_chk(_b_0 + _e_0), "passes": nat_chk(_c_0 + _f_0)};
-}
-
-function $seen(_t_0) {
-  const _a_0 = _t_0["agrees"];
-  const _d_0 = _t_0["disagrees"];
-  const _p_0 = _t_0["passes"];
-  const _x_0 = nat_chk(_d_0 + _p_0);
-  return nat_chk(_a_0 + _x_0);
-}
-
-function $recount(_bs_0) {
-  if (_bs_0.$ === "Nil") {
-    return {$: "Count", "agrees": 0, "disagrees": 0, "passes": 0};
-  } else {
-    const _b_0 = _bs_0["head"];
-    const _rest_0 = _bs_0["tail"];
-    return $plus($$one(_b_0), $$recount(_rest_0));
-  }
-}
-
 function $same(_x_0, _y_0) {
   if (_x_0.$ === "Agree") {
     if (_y_0.$ === "Agree") {
@@ -271,13 +243,8 @@ function $Bool_not(_b_0) {
   }
 }
 
-const $$one = $one;
-const $$recount = $recount;
 const $$same = $same;export default {
   "one": run_lib((a0) => run_loop($one(a0)), 1),
-  "plus": run_lib((a0,a1) => run_loop($plus(a0,a1)), 2),
-  "seen": run_lib((a0) => run_loop($seen(a0)), 1),
-  "recount": run_lib((a0) => run_loop($recount(a0)), 1),
   "same": run_lib((a0,a1) => run_loop($same(a0,a1)), 2),
   "changes": run_lib((a0,a1) => run_loop($changes(a0,a1)), 2),
   "gain": run_lib((a0) => run_loop($gain(a0)), 1),

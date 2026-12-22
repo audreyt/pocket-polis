@@ -40,7 +40,7 @@ law swap:
   for x: K.Ballot
   for y: K.Ballot
   for t: K.Tally
-  {K.plus(K.one(x), K.plus(K.one(y), t)) == K.plus(K.one(y), K.plus(K.one(x), t)) : K.Tally}
+  {L.plus(K.one(x), L.plus(K.one(y), t)) == L.plus(K.one(y), L.plus(K.one(x), t)) : K.Tally}
 def swap(x, y, t):
   match x y t:
     case K.Agree{} K.Agree{} K.Count{a, d, p}:
@@ -63,7 +63,7 @@ def swap(x, y, t):
       {==}
 
 def L.counters_match_a_recount(before, now, rest):
-  swap(now, before, K.recount(rest))
+  swap(now, before, L.recount(rest))
 
 def L.order_does_not_matter(x, y, rest):
-  swap(x, y, K.recount(rest))
+  swap(x, y, L.recount(rest))
