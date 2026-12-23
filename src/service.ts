@@ -193,7 +193,7 @@ export function directoryCacheKeySuffix(query: DirectoryQuery): string {
 
 /**
  * 公開議題列表：只列出建立者勾選「公開資料」的討論，且排除依行為準則下架者。
- * 直接讀 registry 快照（每場討論至多每 5 分鐘回寫一次），不對每一場再打一次 RPC——
+ * 直接讀 registry 快照（各場討論在票數或意見變動後由 alarm 回寫），不對每一場再打一次 RPC——
  * 列表頁是任何人都打得到的端點，扇出查詢會把免費額度的讀取列數燒光。
  */
 export async function listPublicConversations(

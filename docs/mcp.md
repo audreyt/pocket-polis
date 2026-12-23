@@ -143,12 +143,14 @@ Durable Object namespaces do not expose a name-based enumeration API inside a Wo
 Pocket Polis maintains a SQLite `conversation_registry` in a singleton Durable Object.
 
 - New discussions register during creation.
-- A discussion created before this feature registers the first time its public ID is accessed.
+- A discussion created before this feature registers with its next vote or statement, or the
+  first time it is read over MCP.
 - The two official demo IDs are probed and registered on the first list operation.
 - A known old discussion can be added with `register_conversation`.
-- Each discussion refreshes its registry snapshot at most once every 5 minutes while it is
-  being used, and immediately whenever its settings change — so withdrawing `openData`
-  removes it from the public directory right away.
+- Each discussion refreshes its registry snapshot in the background after votes and statements
+  change (together with the opinion map), at most once every 5 minutes when it is only read over
+  MCP, and immediately whenever its settings change — so withdrawing `openData` removes it from
+  the public directory right away.
 
 ### Code of Conduct takedowns
 

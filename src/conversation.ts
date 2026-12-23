@@ -290,7 +290,7 @@ const PARTICIPANT_TOUCH_INTERVAL_MS = 5 * 60 * 1000;
 
 const REGISTRY_OBJECT_NAME = "conversation-registry";
 const REGISTRY_VERSION = "1";
-// registry 快照的重新整理間隔：公開列表要顯示參與人數與票數，登錄一次就凍結會失真。
+// 只是被讀取時，registry 快照至多每 5 分鐘重寫一次；票數與意見的變動由 alarm() 回寫。
 const REGISTRY_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 
 
@@ -1002,10 +1002,9 @@ export class Conversation extends DurableObject<Env> {
     if (!id) return;
     const now = Date.now();
 
-    // M-28: Retry any pending registry sync / takedown delisting.
-    if (this.getMeta("registry_sync_pending") === "1") {
-      await this.syncRegistry(true);
-    }
+    // 票數或意見一有變動就會排 alarm，登錄失敗後的重試（M-28）也是：都在這裡把公開列表的快照補到最新。
+    await this.syncRegistry(true);
+    // M-28: Retry any pending takedown delisting.
     if (this.getMeta("delist_sync_pending") === "1" && this.env?.CONVERSATION) {
       try {
         const registry = this.env.CONVERSATION.getByName(REGISTRY_OBJECT_NAME);
@@ -1343,7 +1342,7 @@ export class Conversation extends DurableObject<Env> {
   /**
    * 新討論建立時立即登錄；舊討論第一次被存取時補登。registry marker 留在各場
    * DO，避免每一票都再打一次 registry RPC。
-   * M-28: 失敗時標記 `registry_sync_pending` 並排程 alarm 重試，絕不在本地交易提交後拋 500。
+   * M-28: 失敗時排程 alarm 重試，絕不在本地交易提交後拋 500。
    */
   private async syncRegistry(force: boolean): Promise<void> {
     const now = Date.now();
@@ -1363,13 +1362,11 @@ export class Conversation extends DurableObject<Env> {
       const registry = this.env.CONVERSATION.getByName(REGISTRY_OBJECT_NAME);
       await registry.registerConversation(info, now);
       this.setMeta("registryVersion", REGISTRY_VERSION);
-      this.setMeta("registry_sync_pending", "");
     } catch (err) {
       logEvent("warn", "conversation.registry_sync_error", {
         conversationId: info.id,
         error: err,
       });
-      this.setMeta("registry_sync_pending", "1");
       await this.scheduleRegistryRetryAlarm(now);
     }
   }
@@ -4913,6 +4910,7 @@ export class Conversation extends DurableObject<Env> {
 
   // ---- 全站討論 registry（只在 getByName("conversation-registry") 上使用） ----
 
+  /** 較舊的快照晚到時不覆寫：否則剛撤回 openData 的討論會被背景回寫掛回公開列表。 */
   async registerConversation(info: PublicInfo, now: number): Promise<void> {
     this.sql().exec(
       `INSERT INTO conversation_registry (
@@ -4930,7 +4928,8 @@ export class Conversation extends DurableObject<Env> {
          statement_count = excluded.statement_count,
          participant_count = excluded.participant_count,
          vote_count = excluded.vote_count,
-         updated_at = excluded.updated_at`,
+         updated_at = excluded.updated_at
+       WHERE excluded.updated_at >= conversation_registry.updated_at`,
       info.id,
       info.title,
       info.description,

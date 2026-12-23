@@ -1045,21 +1045,60 @@ describe("M-23, M-24, M-27, M-28, M-30, M-35, M-38, M-52, M-60", () => {
     const regSpy = vi.spyOn(registry, "registerConversation").mockRejectedValueOnce(new Error("transient registry down"));
 
     const { id, conv, token } = await h.initPoll("m28poll001", { openData: true }, ["S1"], now);
-    expect((conv as any).getMeta("registry_sync_pending")).toBe("1");
+    const listedTitle = async () =>
+      (await registry.listRegisteredConversations({ includePrivate: false, limit: 10 })).conversations[0]?.title;
+    expect(await listedTitle()).toBeUndefined();
     expect(h.convAlarms.get(`conv:${id}`)).not.toBeNull();
 
     // Alarm retries and succeeds cleanly
     await conv.alarm();
-    expect((conv as any).getMeta("registry_sync_pending")).toBe("");
+    expect(await listedTitle()).toBe("Security Test Poll");
     expect(regSpy).toHaveBeenCalledTimes(2);
 
     // Same resilience on updateSettings
     regSpy.mockRejectedValueOnce(new Error("transient registry down again"));
     const updated = await conv.updateSettings(token, { title: "Updated Title" }, false, now + 5000);
     expect(updated.ok).toBe(true);
-    expect((conv as any).getMeta("registry_sync_pending")).toBe("1");
+    expect(await listedTitle()).toBe("Security Test Poll");
     await conv.alarm();
-    expect((conv as any).getMeta("registry_sync_pending")).toBe("");
+    expect(await listedTitle()).toBe("Updated Title");
+  });
+
+  it.each([false, true])("the public directory follows the votes (results read before the alarm: %s)", async (readFirst) => {
+    const h = createDoHarness();
+    const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+    const { id, conv } = await h.initPoll("dircount01", { openData: true }, ["S1", "S2"], now);
+    const registry = h.env.CONVERSATION.getByName("conversation-registry") as Conversation;
+    const listed = async () =>
+      (await registry.listRegisteredConversations({ includePrivate: false, limit: 10 })).conversations[0]?.counts;
+    expect(await listed()).toEqual({ statements: 2, participants: 0, votes: 0 });
+
+    const shard = h.env.VOTE_SHARD.getByName(voteShardName(id, 0)) as VoteShard;
+    for (const [round, pid] of [crypto.randomUUID(), crypto.randomUUID()].entries()) {
+      for (const sid of [1, 2]) {
+        const vote = await shard.castVote({ conversationId: id, shardId: 0, pid, sid, value: 1, now: now + 1000 + round, skipNext: true });
+        expect(vote.ok).toBe(true);
+      }
+      await shard.alarm();
+      if (readFirst) await conv.getResults(null, now + 2000 + round);
+      await conv.alarm();
+      expect(await listed()).toEqual({ statements: 2, participants: round + 1, votes: 2 * (round + 1) });
+    }
+  });
+
+  it("a directory snapshot that arrives late does not relist a poll whose openData was withdrawn", async () => {
+    const h = createDoHarness();
+    const { conv, token } = await h.initPoll("dirlate001", { openData: true }, ["S1"]);
+    const registry = h.env.CONVERSATION.getByName("conversation-registry") as Conversation;
+    const listed = async () => (await registry.listRegisteredConversations({ includePrivate: false, limit: 10 })).total;
+    const before = (await conv.publicInfo())!;
+    const sentAt = Date.now() - 1000;
+    expect(await listed()).toBe(1);
+
+    expect((await conv.updateSettings(token, { openData: false }, false, Date.now())).ok).toBe(true);
+    expect(await listed()).toBe(0);
+    await registry.registerConversation(before, sentAt);
+    expect(await listed()).toBe(0);
   });
 
   it("M-30: persists shardCount at initConversation even if env.VOTE_SHARD_COUNT changes later", async () => {
