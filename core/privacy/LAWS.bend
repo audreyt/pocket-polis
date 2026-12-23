@@ -506,7 +506,7 @@ law equal_claims_go_in_order:
   {K.allocate([1n, 1n, 1n], 2n) == [1n, 1n, 0n] : +List<Nat>}
 
 # ---------------------------------------------------------------------------
-# 7. Who makes a short list
+# 8. Who makes a short list
 # ---------------------------------------------------------------------------
 
 def queue(front: +List<Nat>, back: +List<Nat>) -> +List<Nat>:
