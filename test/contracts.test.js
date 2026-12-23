@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { accessibleTextColor, el, formatNumber, formatTime, statementRowAttrs } from "../public/js/common.js";
-import { projectLocalParticipant } from "../public/js/opinion-map.js";
+import { enclosingPath, projectLocalParticipant } from "../public/js/opinion-map.js";
 import { encodeQrMatrix, qrSvgString } from "../public/js/qr.js";
 import { laneFiles, lanes } from "../scripts/core.mjs";
 import { resolveQueueName } from "../scripts/ensure-queue.mjs";
@@ -826,6 +826,22 @@ describe("即時互動意見地圖與本地投影（#live-map-section / opinion-
     expect(p2.group).toBe(1);
     expect(p2.x).toBeLessThan(0);
     expect(p2.x).not.toBe(p1.x);
+  });
+
+  it.each([
+    ["分散", [[0, 0], [800, 0], [400, 430]]],
+    ["共線", [[0, 0], [800, 0], [800, 0]]],
+    ["重疊", [[5, 5], [5, 5], [5, 5]]],
+  ])("單一群的雲把每個人都包在裡面：%s", (_, coords) => {
+    const numbers = enclosingPath(coords.map(([x, y]) => ({ x, y })), 34).match(/-?[\d.]+/g).map(Number);
+    const outline = Array.from({ length: numbers.length / 2 }, (_, i) => numbers.slice(2 * i, 2 * i + 2));
+    for (const [x, y] of coords) {
+      const distances = outline.map(([ax, ay], i) => {
+        const [bx, by] = outline[(i + 1) % outline.length];
+        return ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / Math.hypot(bx - ax, by - ay);
+      });
+      expect(Math.min(...distances)).toBeGreaterThan(33);
+    }
   });
 
   it("參與頁與結果頁皆掛載互動地圖控制器、Uncommon ground 檢視器與 CSP/無障礙/30語契約", () => {

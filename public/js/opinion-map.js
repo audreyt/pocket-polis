@@ -146,6 +146,21 @@ function hullPath(points, padding) {
   return `${d}Z`;
 }
 
+/**
+ * Outline that keeps every point at least about `padding` inside, also when the
+ * points coincide or lie on one line. A single group fills the whole map, where
+ * the smoothing of hullPath would leave its outermost people outside the cloud.
+ */
+export function enclosingPath(points, padding) {
+  const rim = convexHull(points).flatMap((p) =>
+    Array.from({ length: 24 }, (_, i) => ({
+      x: p.x + padding * Math.cos((i * Math.PI) / 12),
+      y: p.y + padding * Math.sin((i * Math.PI) / 12),
+    })),
+  );
+  return `M ${convexHull(rim).map((p) => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" L ")} Z`;
+}
+
 function drawCanvasDots(canvas, points, toScreen, w, h, selectedGroupId = null) {
   const dpr = Math.max(2, window.devicePixelRatio || 1);
   canvas.width = Math.round(w * dpr);
@@ -764,7 +779,7 @@ export function createOpinionMapController(options) {
           const tagEl = Array.isArray(parts)
             ? el("span", { class: `tag ${r.direction}` }, [
                 el("span", { class: "rep-main", text: parts[0] }),
-                el("span", { class: "rep-ratio", text: parts[1] }),
+                mathResult.k === 1 ? null : el("span", { class: "rep-ratio", text: parts[1] }),
               ])
             : el("span", {
                 class: `tag ${r.direction}`,
@@ -905,7 +920,7 @@ export function createOpinionMapController(options) {
         "aria-pressed": String(selectedGroupId === g.id),
         "aria-label": t("r.groupLabel", { label: g.label, size: formatNumber(g.size, lang) }),
       });
-      const d = hullPath(gPoints, 26);
+      const d = groups.length === 1 ? enclosingPath(gPoints, 34) : hullPath(gPoints, 26);
       if (d) {
         const path = svgEl("path", {
           d,
