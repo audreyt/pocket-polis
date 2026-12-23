@@ -286,6 +286,22 @@ law fallback_is_one_group:
   for +xs: List<&2, K.Sample>
   {groups(K.united(x <> xs)) == 1n : Nat}
 
+# Labels below one are all zero, so group zero counts every one of them.
+law labels_below_one_all_count_for_group_zero:
+  for +ids: List<&2, Nat>
+  for +n: Nat
+  for h: {below_limit(ids, 1n) == True{} : Bool}
+  {K.size(ids, 0n, n) == Nat.add(List.length(&2, Nat, ids), n) : Nat}
+
+# When one group is published, its size is everybody who has a point. The opinion
+# map prints that size on its badge and says that all of them are shown together.
+law a_single_group_holds_everybody:
+  for +xs: List<&2, K.Sample>
+  for +choices: List<&2, K.Choice>
+  for +prior: Maybe<&2, Nat>
+  for h: {groups(K.choose(xs, choices, prior)) == 1n : Nat}
+  {members(labels(K.choose(xs, choices, prior)), 0n) == List.length(&2, K.Sample, xs) : Nat}
+
 # Use an absolute, strictly positive excess over two hundredths.
 law gain_is_strict_and_absolute:
   for +s: F32

@@ -14,7 +14,7 @@ The Worker's decisions are written in [Bend](https://github.com/bendlang/bend) a
 | `evidence` | what the written report may cite, name and rank | 33 |
 | `diverse` | the lines of tension (DiverseBJR) | 54 |
 | `axes` | the two directions in which the votes differ most | 12 |
-| `map` | projection, k-means, silhouette, the number of groups | 42 |
+| `map` | projection, k-means, silhouette, the number of groups | 44 |
 | `text` | CSV quoting, spreadsheet formulas, published times, the calendar | 53 |
 | `locale` | the 30 languages, text cleaning, cache lifetimes | 26 |
 

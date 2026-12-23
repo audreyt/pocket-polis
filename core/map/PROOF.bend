@@ -581,6 +581,39 @@ def L.never_six_groups(xs, choice):
 def L.fallback_is_one_group(x, xs):
   {==}
 
+def L.labels_below_one_all_count_for_group_zero(ids, n, h):
+  match ids:
+    case Nil{}:
+      {==}
+    case Con{0n, rest}:
+      %add_succ(List.length(&2, Nat, rest), n) : {K.size(rest, 0n, 1n+n) == _ : Nat}
+      L.labels_below_one_all_count_for_group_zero(rest, 1n+n, h)
+    case Con{1n+j, rest}:
+      match j:
+        case 0n:
+          impossible({K.size(Con{1n, rest}, 0n, n) == 1n+Nat.add(List.length(&2, Nat, rest), n) : Nat}, clash(h))
+        case 1n+i:
+          impossible({K.size(Con{2n+i, rest}, 0n, n) == 1n+Nat.add(List.length(&2, Nat, rest), n) : Nat}, clash(h))
+
+law alone:
+  for +xs: List<&2, K.Sample>
+  for +out: K.Grouping
+  for +h: {L.accounted(xs, out) == True{} : Bool}
+  for one: {L.groups(out) == 1n : Nat}
+  {L.members(L.labels(out), 0n) == List.length(&2, K.Sample, xs) : Nat}
+def alone(xs, out, h, one):
+  match out:
+    case K.Grouping{k, ids, cs, sil}:
+      +cover = left(K.covered(xs, ids, k, True{}), Nat.is_le(k, 5n), h)
+      %length_from_cover(xs, ids, k, True{}, cover) : {K.size(ids, 0n, 0n) == _ : Nat}
+      %add_zero(List.length(&2, Nat, ids)) : {K.size(ids, 0n, 0n) == _ : Nat}
+      L.labels_below_one_all_count_for_group_zero(ids, 0n,
+        %one : {L.below_limit(ids, _) == True{} : Bool}
+        below_all(xs, ids, k, cover))
+
+def L.a_single_group_holds_everybody(xs, choices, prior, h):
+  alone(xs, K.choose(xs, choices, prior), settled(xs, K.listed(choices), prior), h)
+
 def L.gain_is_strict_and_absolute(s, old):
   {==}
 
