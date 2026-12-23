@@ -56,5 +56,6 @@ declare const kernel: {
   readonly corroborated: (k: number, cells: BendList<Cell>) => boolean;
   readonly tensions: (k: number, people: number, participants: number, stances: BendList<Stance>) => Tensions;
   readonly allocate: (counts: BendList<number>, budget: number) => BendList<number>;
+  readonly admitted: (places: BendList<number>, mine: number, room: number) => boolean;
 };
 export default kernel;

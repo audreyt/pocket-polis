@@ -94,6 +94,8 @@
   "r.consensusTitle": "Gemensam grund",
   "r.consensusHint": "Utsagor där alla grupper lutar åt samma håll — det människor delar trots sina skillnader.",
   "r.consensusEmpty": "Ingen samsyn mellan grupper än (eller för få röster).",
+  "r.tiedMore": "{n} till med samma poäng",
+  "r.tiedHint": "Varje lista visar först upp till fem utsagor. Vid lika poäng kommer tidigare inskickade utsagor först.",
   "r.bridgingSubtitle": "Överbryggande rangordning",
   "r.bridgingHint": "Påståenden som fortfarande får stöd efter att åsiktsaxeln räknats bort hamnar först: vid samma råa instämmande sjunker ett påstående som bara bärs av ett läger. Samma metodfamilj som Community Notes och Agoras bridging-based ranking.",
   "r.bridgingEmpty": "Inte tillräckligt många grupperade deltagare än (minst 4) för att beräkna en överbryggande rangordning.",

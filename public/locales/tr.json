@@ -94,6 +94,8 @@
   "r.consensusTitle": "Ortak zemin",
   "r.consensusHint": "Her grubun aynı yönde eğildiği ifadeler — insanların farklılıklarına rağmen paylaştıkları görüşler.",
   "r.consensusEmpty": "Henüz gruplar arası ortak zemin yok (veya yeterli oy kullanılmadı).",
+  "r.tiedMore": "Aynı puanda {n} ifade daha",
+  "r.tiedHint": "Her liste önce en fazla beş ifade gösterir. Puanlar eşitse daha önce gönderilen ifadeler önde yer alır.",
   "r.bridgingSubtitle": "Köprü sıralaması",
   "r.bridgingHint": "Görüş ekseni çıkarıldıktan sonra hâlâ onaylanan ifadeler üstte yer alır: aynı ham onay oranında tek bir kampa dayanan ifade geriye düşer. Community Notes ve Agora’nın bridging-based ranking yöntemiyle aynı ailedendir.",
   "r.bridgingEmpty": "Köprü sıralamasını hesaplamak için henüz yeterli kümelenmiş katılımcı yok (en az 4 kişi gerekli).",

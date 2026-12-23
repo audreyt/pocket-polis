@@ -94,6 +94,8 @@
   "r.consensusTitle": "Msingi wa pamoja",
   "r.consensusHint": "Kauli ambazo kila kundi linapendelea upande mmoja — maoni ambayo watu wanashiriki licha ya tofauti zao.",
   "r.consensusEmpty": "Bado hakuna makubaliano ya pamoja baina ya makundi (au kura hazitoshi).",
+  "r.tiedMore": "Nyingine {n} zenye alama sawa",
+  "r.tiedHint": "Kila orodha huonyesha kwanza hadi kauli tano. Alama zikilingana, kauli zilizowasilishwa mapema hutangulia.",
   "r.bridgingSubtitle": "Mpangilio wa kuunganisha",
   "r.bridgingHint": "Kauli zinazoendelea kukubaliwa hata baada ya kuondoa mhimili wa msimamo huongoza: kwa kiwango sawa cha kukubaliwa, kauli inayobebwa na kambi moja tu hushuka. Ni wa familia moja ya mbinu na bridging-based ranking za Community Notes na Agora.",
   "r.bridgingEmpty": "Washiriki waliopangwa katika makundi bado hawatoshi (angalau 4) kukokotoa mpangilio wa kuunganisha.",

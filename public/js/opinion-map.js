@@ -18,6 +18,18 @@ function tf(key, fallbackZh, fallbackEn, vars = {}) {
   return out;
 }
 
+/** 某方向的共識短名單全數列出時，註明還有幾則與最後一則同分而未列出。 */
+function tiedNote(consensus, listedSids) {
+  const listed = new Set(listedSids);
+  let hidden = 0;
+  for (const direction of ["agree", "disagree"]) {
+    const shown = consensus?.[direction] ?? [];
+    if (!shown.every((c) => listed.has(c.sid))) continue;
+    hidden += (consensus?.tied?.[direction] ?? []).filter((c) => !listed.has(c.sid)).length;
+  }
+  return hidden > 0 ? el("p", { class: "muted", text: t("r.tiedMore", { n: formatNumber(hidden, lang) }) }) : null;
+}
+
 function svgEl(tag, attrs = {}) {
   const node = document.createElementNS(SVG_NS, tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -573,7 +585,7 @@ export function createOpinionMapController(options) {
         bindCardClick(item, primarySid);
         list.append(item);
       }
-      bodyNodes.push(list);
+      bodyNodes.push(list, tiedNote(mathResult?.consensus, cg.keyPoints.flatMap((kp) => kp.citedStatementIds ?? [])));
     } else {
       const agrees = Array.isArray(mathResult?.consensus?.agree) ? mathResult.consensus.agree : [];
       const disagrees = Array.isArray(mathResult?.consensus?.disagree) ? mathResult.consensus.disagree : [];
@@ -600,7 +612,7 @@ export function createOpinionMapController(options) {
           bindCardClick(item, entry.sid);
           list.append(item);
         }
-        bodyNodes.push(list);
+        bodyNodes.push(list, tiedNote(mathResult.consensus, entries.map((entry) => entry.sid)));
       } else {
         const bridges = Array.isArray(mathResult?.bridging?.statements)
           ? mathResult.bridging.statements.filter((s) => s.score > 0).slice(0, 4)

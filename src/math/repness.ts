@@ -1,9 +1,12 @@
-import { BallotBoxes, corroborated, coverageFloor, passesOf, reaches, reports } from "../core/privacy";
+import { BallotBoxes, corroborated, coverageFloor, passesOf, reaches, reports, shortList } from "../core/privacy";
 import type { VoteMatrix } from "./matrix";
-import type { ConsensusStatement, RepresentativeStatement, StatementStat } from "./types";
+import type { ConsensusStatement, MathResult, RepresentativeStatement, StatementStat } from "./types";
 
 // 統計檢定門檻：90% 信賴（z > 1.2816），與官方 polis 相同。
 export const Z_90 = 1.2816;
+
+/** 每份清單（各群代表性、各方向共識）列出的則數；同分者可超出，另列於 tied。 */
+export const SHORT_LIST = 5;
 
 // Coverage floor: a statement seen by too few clustered participants must not be listed as consensus (G01-F1).
 // The kernel rounds this share up in whole numbers and never goes below three.
@@ -115,19 +118,19 @@ const pseudoProb = (succ: number, seen: number) => (succ + 1) / (seen + 2);
 /**
  * 各群的代表性陳述（官方 polis 的 repness）：
  * 群內機率顯著 > 0.5、且與群外比例顯著不同、且 repness 比 > 1 的陳述，
- * 以 metric = prob × probTest × repness × repnessTest 排序取前 topN。
- * 一個群若沒有任何陳述通過檢定，退而取 metric 最高者，讓每群至少有一句。
+ * 以 metric = prob × probTest × repness × repnessTest 排序取前 topN，同分者另列於 tied。
+ * 一個群若沒有任何陳述通過檢定，退而取 metric 最高者，讓每群至少有一句（不另列同分）。
  */
 export function representativeStatements(
   matrix: VoteMatrix,
   assignments: number[],
   k: number,
-  topN = 5,
+  topN = SHORT_LIST,
   precomputedTallies?: GroupTallies,
-): RepresentativeStatement[][] {
+): { shown: RepresentativeStatement[]; tied: RepresentativeStatement[] }[] {
   const tallies = precomputedTallies ?? tallyByGroup(matrix, assignments, k);
   const { nS, agreeSucc, disagreeSucc, seen } = tallies;
-  const out: RepresentativeStatement[][] = [];
+  const out: { shown: RepresentativeStatement[]; tied: RepresentativeStatement[] }[] = [];
 
   for (let g = 0; g < k; g++) {
     const candidates: (RepresentativeStatement & { passes: boolean })[] = [];
@@ -179,15 +182,10 @@ export function representativeStatements(
       const prev = bySid.get(c.sid);
       if (!prev || c.metric > prev.metric) bySid.set(c.sid, c);
     }
-    const deduped = [...bySid.values()];
-    let selected = deduped
-      .filter((c) => c.passes)
-      .sort((a, b) => b.metric - a.metric)
-      .slice(0, topN);
-    if (selected.length === 0 && deduped.length > 0) {
-      selected = deduped.sort((a, b) => b.metric - a.metric).slice(0, 1);
-    }
-    out.push(selected.map(({ passes: _passes, ...rest }) => rest));
+    const ranked = [...bySid.values()].sort((a, b) => b.metric - a.metric);
+    const { shown, tied } = shortList(ranked.filter((c) => c.passes), topN);
+    const publish = (list: typeof ranked) => list.map(({ passes: _passes, ...rest }) => rest);
+    out.push({ shown: publish(shown.length > 0 ? shown : ranked.slice(0, 1)), tied: publish(tied) });
   }
   return out;
 }
@@ -196,15 +194,16 @@ export function representativeStatements(
  * Group-aware consensus（官方 polis 的 group-informed consensus）：
  * metric 為各群投同方向機率（含 pseudocount）的乘積——必須每一群都
  * 傾向同一邊，分數才會高。另要求全體比例顯著 > 0.5。
+ * 每個方向取前 topN；與最後一則同分的陳述另列於 tied。
  */
 export function consensusStatements(
   matrix: VoteMatrix,
   assignments: number[],
   k: number,
-  topN = 5,
+  topN = SHORT_LIST,
   precomputedTallies?: GroupTallies,
   minGroupSize = 3,
-): { agree: ConsensusStatement[]; disagree: ConsensusStatement[] } {
+): Required<MathResult["consensus"]> {
   const tallies = precomputedTallies ?? tallyByGroup(matrix, assignments, k);
   const { nS, agreeSucc, disagreeSucc, seen } = tallies;
   const floor = consensusCoverageFloor(assignments.length);
@@ -247,11 +246,10 @@ export function consensusStatements(
           corroborated(minGroupSize, groupSizes, viewers) && Number.isFinite(minGroupProb) ? minGroupProb : null,
       });
     }
-    return list.sort((a, b) => b.metric - a.metric).slice(0, topN);
+    return shortList(list.sort((a, b) => b.metric - a.metric), topN);
   };
 
-  return {
-    agree: compute(agreeSucc, "agree"),
-    disagree: compute(disagreeSucc, "disagree"),
-  };
+  const agree = compute(agreeSucc, "agree");
+  const disagree = compute(disagreeSucc, "disagree");
+  return { agree: agree.shown, disagree: disagree.shown, tied: { agree: agree.tied, disagree: disagree.tied } };
 }

@@ -94,6 +94,8 @@
   "r.consensusTitle": "跨群共识",
   "r.consensusHint": "每个群体都倾向于同一方向的看法，也就是立场不同的人也共同认可的观点。",
   "r.consensusEmpty": "还没有跨群共识的意见（或投票数还不够）。",
+  "r.tiedMore": "另有 {n} 则同分",
+  "r.tiedHint": "每份列表最多先列五则；同分时，较早提出的排在前面。",
   "r.bridgingSubtitle": "桥接排序",
   "r.bridgingHint": "扣除立场轴之后仍获同意的陈述排在前面：同样同意率下，仅由单一阵营支撑的会往后排。方法与 Community Notes、Agora 的 bridging-based ranking 同源。",
   "r.bridgingEmpty": "纳入分群的人数还不够（至少 4 人），尚无法计算桥接排序。",

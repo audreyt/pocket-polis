@@ -383,3 +383,21 @@ def quotas(ss: +List<Share>) -> +List<Nat>:
 # How many of each group's points are displayed.
 def allocate(+counts: +List<Nat>, +budget: Nat) -> +List<Nat>:
   quotas(deal(budget, seed(counts, wishes(counts, budget))))
+
+# ---------------------------------------------------------------------------
+# 7. Who makes a short list
+# ---------------------------------------------------------------------------
+
+# How many stand before somebody at this place. The best place is 0, and equal
+# scores share a place.
+def before(places: +List<Nat>, +mine: Nat) -> Nat:
+  match places:
+    case Nil{}:
+      0n
+    case Con{p, rest}:
+      Nat.add(unit(Nat.is_lt(p, mine)), before(rest, mine))
+
+# A short list has a place for everybody with fewer than `room` before them.
+# Equals come in together or not at all, so the list may run over.
+def admitted(places: +List<Nat>, mine: Nat, room: Nat) -> Bool:
+  Nat.is_lt(before(places, mine), room)

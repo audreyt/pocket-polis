@@ -94,6 +94,8 @@
   "r.consensusTitle": "Titik temu",
   "r.consensusHint": "Pernyataan yang direspons sama oleh setiap kelompok — hal yang tetap dimiliki bersama meski ada perbedaan.",
   "r.consensusEmpty": "Belum ada titik temu antarkelompok (atau jumlah suara belum cukup).",
+  "r.tiedMore": "{n} lagi dengan skor yang sama",
+  "r.tiedHint": "Setiap daftar menampilkan paling banyak lima pernyataan lebih dulu. Jika skornya sama, pernyataan yang lebih awal dikirim muncul lebih dulu.",
   "r.bridgingSubtitle": "Peringkat penjembatan",
   "r.bridgingHint": "Pernyataan yang tetap disetujui setelah sumbu sikap diperhitungkan akan berada di peringkat atas: pada tingkat persetujuan mentah yang sama, pernyataan yang hanya ditopang satu kubu akan turun. Menggunakan metode serumpun dengan bridging-based ranking Community Notes dan Agora.",
   "r.bridgingEmpty": "Peserta yang terkelompok belum cukup (minimal 4) untuk menghitung peringkat penjembatan.",

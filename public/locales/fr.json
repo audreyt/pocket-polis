@@ -94,6 +94,8 @@
   "r.consensusTitle": "Terrain d'entente",
   "r.consensusHint": "Les propositions sur lesquelles tous les groupes penchent du même côté — ce que les gens partagent malgré leurs différences.",
   "r.consensusEmpty": "Pas encore de terrain d’entente inter-groupes (ou pas encore assez de votes).",
+  "r.tiedMore": "À score égal : {n} de plus",
+  "r.tiedHint": "Chaque liste commence par cinq propositions au maximum. À score égal, les plus anciennes passent en premier.",
   "r.bridgingSubtitle": "Classement passerelle",
   "r.bridgingHint": "Les propositions qui restent approuvées une fois l’axe des opinions neutralisé arrivent en tête : à approbation brute égale, une proposition portée par un seul camp recule. Même famille de méthodes que le classement passerelle de Community Notes et d’Agora.",
   "r.bridgingEmpty": "Pas encore assez de participants regroupés (au moins 4) pour calculer un classement passerelle.",

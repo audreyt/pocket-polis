@@ -10,7 +10,7 @@ The Worker's decisions are written in [Bend](https://github.com/bendlang/bend) a
 | `ledger` | neuron prices, daily and per-poll ceilings, prompt sizes | 45 |
 | `door` | cross-site writes, admission tokens, administrators, shared caches, request limits, the next statement to show | 49 |
 | `screen` | AI moderation and translation: thresholds, the order of reasons, model tiers, text limits, timeouts | 74 |
-| `privacy` | which counts may be published, vote tallies, consensus evidence | 58 |
+| `privacy` | which counts may be published, vote tallies, consensus evidence, who makes a short list | 66 |
 | `evidence` | what the written report may cite, name and rank | 33 |
 | `diverse` | the lines of tension (DiverseBJR) | 54 |
 | `axes` | the two directions in which the votes differ most | 12 |

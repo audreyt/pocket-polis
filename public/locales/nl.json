@@ -94,6 +94,8 @@
   "r.consensusTitle": "Gemeenschappelijke basis",
   "r.consensusHint": "Stellingen waar elke groep dezelfde kant op neigt — wat mensen delen ondanks hun verschillen.",
   "r.consensusEmpty": "Nog geen raakvlakken tussen groepen (of nog te weinig stemmen).",
+  "r.tiedMore": "Nog {n} met dezelfde score",
+  "r.tiedHint": "Elke lijst toont eerst maximaal vijf stellingen. Bij een gelijke score staan eerder ingediende stellingen vooraan.",
   "r.bridgingSubtitle": "Verbindende rangschikking",
   "r.bridgingHint": "Stellingen die instemming behouden nadat de meningsas is weggefilterd staan bovenaan: bij gelijke totale instemming zakt een stelling die alleen door één kamp wordt gedragen. Uit dezelfde methodefamilie als bridging-based ranking van Community Notes en Agora.",
   "r.bridgingEmpty": "Nog niet genoeg geclusterde deelnemers (minstens 4) om een verbindende rangschikking te berekenen.",

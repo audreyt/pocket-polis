@@ -94,6 +94,8 @@
   "r.consensusTitle": "Gemeinsamer Nenner",
   "r.consensusHint": "Aussagen, bei denen alle Gruppen in dieselbe Richtung tendieren – das, was Menschen trotz aller Unterschiede verbindet.",
   "r.consensusEmpty": "Noch keine gruppenübergreifenden Gemeinsamkeiten (oder zu wenige Stimmen).",
+  "r.tiedMore": "{n} weitere mit gleicher Punktzahl",
+  "r.tiedHint": "Jede Liste zeigt zuerst bis zu fünf Aussagen. Bei gleicher Punktzahl stehen früher eingereichte vorn.",
   "r.bridgingSubtitle": "Bridging-Ranking",
   "r.bridgingHint": "Aussagen, die auch nach Herausrechnen der Meinungsachse Zustimmung finden, stehen ganz oben: Bei gleicher Rohzustimmung fällt eine Aussage zurück, die nur von einem Lager getragen wird. Aus derselben Methodenfamilie wie das Bridging-Ranking von Community Notes und Agora.",
   "r.bridgingEmpty": "Noch nicht genügend gruppierte Teilnehmende (mindestens 4), um ein Bridging-Ranking zu berechnen.",

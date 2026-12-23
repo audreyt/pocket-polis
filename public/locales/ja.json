@@ -94,6 +94,8 @@
   "r.consensusTitle": "共通基盤",
   "r.consensusHint": "どのグループも同じ方向に傾いている意見、つまり立場が違ってもみなが共有している見解です。",
   "r.consensusEmpty": "グループを超えた合意はまだありません（または投票数が不足しています）。",
+  "r.tiedMore": "同点の意見があと{n}件",
+  "r.tiedHint": "各リストには、まず最大5件を表示します。同点の場合は、先に投稿された意見が前に並びます。",
   "r.bridgingSubtitle": "ブリッジング順",
   "r.bridgingHint": "立場の軸を取り除いてもなお同意される意見ほど上位に並びます。同じ同意率でも、単一の陣営だけで支えられた意見は順位が下がります。Community Notes や Agora の bridging-based ranking と同系の手法です。",
   "r.bridgingEmpty": "グループ分けされた参加者がまだ不足しているため（最低 4 人）、ブリッジング順を計算できません。",

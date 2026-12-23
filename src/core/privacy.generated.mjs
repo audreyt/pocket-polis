@@ -652,6 +652,23 @@ function $allocate(_counts_0, _budget_0) {
   return $quotas($$deal(_budget_0, $$seed(_counts_0, $$wishes(_counts_0, _budget_0))));
 }
 
+function $before(_places_0, _mine_0) {
+  if (_places_0.$ === "Nil") {
+    return 0;
+  } else {
+    const _p_0 = _places_0["head"];
+    const _rest_0 = _places_0["tail"];
+    const _x_0 = $$unit((_p_0 < _mine_0));
+    const _x_1 = $$before(_rest_0, _mine_0);
+    return nat_chk(_x_0 + _x_1);
+  }
+}
+
+function $admitted(_places_0, _mine_0, _room_0) {
+  const _x_0 = $$before(_places_0, _mine_0);
+  return (_x_0 < _room_0);
+}
+
 function $Nat_div(_a_0, _b_0) {
   return $Nat_div_go(nat_divmod(_a_0, _b_0));
 }
@@ -777,7 +794,8 @@ const $$eager = $eager;
 const $$seed = $seed;
 const $$quotas = $quotas;
 const $$wishes = $wishes;
-const $$deal = $deal;export default {
+const $$deal = $deal;
+const $$before = $before;export default {
   "cast": run_lib((a0,a1) => run_loop($cast(a0,a1)), 2),
   "count": run_lib((a0,a1) => run_loop($count(a0,a1)), 2),
   "seen": run_lib((a0) => run_loop($seen(a0)), 1),
@@ -830,4 +848,6 @@ const $$deal = $deal;export default {
   "seed": run_lib((a0,a1) => run_loop($seed(a0,a1)), 2),
   "quotas": run_lib((a0) => run_loop($quotas(a0)), 1),
   "allocate": run_lib((a0,a1) => run_loop($allocate(a0,nat_in(a1))), 2),
+  "before": run_lib((a0,a1) => run_loop($before(a0,nat_in(a1))), 2),
+  "admitted": run_lib((a0,a1,a2) => run_loop($admitted(a0,nat_in(a1),nat_in(a2))), 3),
 };

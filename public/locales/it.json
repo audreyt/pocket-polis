@@ -94,6 +94,8 @@
   "r.consensusTitle": "Terreno comune",
   "r.consensusHint": "Affermazioni su cui tutti i gruppi pendono nella stessa direzione: ciò che le persone condividono nonostante le differenze.",
   "r.consensusEmpty": "Ancora nessun punto in comune tra gruppi (o voti insufficienti).",
+  "r.tiedMore": "Altre con lo stesso punteggio: {n}",
+  "r.tiedHint": "Ogni elenco mostra prima fino a cinque affermazioni. A parità di punteggio, vengono prima quelle inviate prima.",
   "r.bridgingSubtitle": "Classifica ponte",
   "r.bridgingHint": "Le affermazioni che restano condivise anche dopo aver sottratto l’asse delle posizioni compaiono per prime: a parità di consenso lordo, scende chi è sostenuto da un solo campo. Stessa famiglia di metodi del bridging-based ranking di Community Notes e Agora.",
   "r.bridgingEmpty": "Non ci sono ancora abbastanza partecipanti raggruppati (almeno 4) per calcolare una classifica ponte.",

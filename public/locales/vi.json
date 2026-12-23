@@ -94,6 +94,8 @@
   "r.consensusTitle": "Điểm chung",
   "r.consensusHint": "Những ý kiến mà mọi nhóm đều nghiêng về cùng một phía, tức là điều mọi người cùng chia sẻ dù có khác biệt.",
   "r.consensusEmpty": "Chưa có điểm chung giữa các nhóm (hoặc chưa đủ lượt bình chọn).",
+  "r.tiedMore": "{n} ý kiến khác có cùng điểm",
+  "r.tiedHint": "Mỗi danh sách hiển thị trước tối đa năm ý kiến. Khi bằng điểm, ý kiến được gửi sớm hơn sẽ đứng trước.",
   "r.bridgingSubtitle": "Xếp hạng bắc cầu",
   "r.bridgingHint": "Những phát biểu vẫn được đồng tình sau khi đã loại bỏ trục lập trường sẽ xếp trước: ở cùng tỷ lệ đồng ý, ý kiến chỉ được một phe ủng hộ sẽ tụt xuống. Cùng họ phương pháp với xếp hạng bắc cầu của Community Notes và Agora.",
   "r.bridgingEmpty": "Chưa đủ người tham gia được phân nhóm (ít nhất 4 người) để tính xếp hạng bắc cầu.",

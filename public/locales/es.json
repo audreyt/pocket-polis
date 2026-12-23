@@ -94,6 +94,8 @@
   "r.consensusTitle": "Puntos en común",
   "r.consensusHint": "Opiniones sobre las que todos los grupos se inclinan en la misma dirección: lo que la gente comparte a pesar de sus diferencias.",
   "r.consensusEmpty": "Aún no hay puntos en común entre grupos (o todavía faltan votos).",
+  "r.tiedMore": "{n} más con la misma puntuación",
+  "r.tiedHint": "Cada lista muestra primero hasta cinco opiniones. En caso de empate, van antes las que se enviaron primero.",
   "r.bridgingSubtitle": "Clasificación puente",
   "r.bridgingHint": "Quedan arriba las afirmaciones que siguen recibiendo acuerdo tras descontar el eje de opinión: con la misma aprobación bruta, cae una afirmación sostenida solo por un bando. Misma familia de métodos que el bridging-based ranking de Community Notes y Agora.",
   "r.bridgingEmpty": "Aún no hay suficientes participantes agrupados (al menos 4) para calcular una clasificación puente.",

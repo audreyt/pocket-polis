@@ -113,6 +113,26 @@ export function quotas(counts: readonly number[], budget: number): number[] {
   return itemsOf(kernel.allocate(listOf(counts.map(count)), count(budget)));
 }
 
+/**
+ * Cuts a list that is sorted by score, best first, after `limit` entries. `tied` holds those behind the cut
+ * whose score equals the last one shown, so that the order of the input never decides unseen who is left out.
+ */
+export function shortList<T extends { readonly metric: number }>(
+  ranked: readonly T[],
+  limit: number,
+): { shown: T[]; tied: T[] } {
+  // The same shares multiplied in another order differ in the last bits.
+  const places = [0];
+  for (let i = 1; i < ranked.length; i++) {
+    const above = ranked[i - 1]!.metric;
+    places.push(places[i - 1]! + (above - ranked[i]!.metric <= 1e-12 * above ? 0 : 1));
+  }
+  const first = listOf(places.slice(0, limit));
+  let end = Math.min(limit, ranked.length);
+  while (end < ranked.length && kernel.admitted(first, places[end]!, limit)) end++;
+  return { shown: ranked.slice(0, limit), tied: ranked.slice(limit, end) };
+}
+
 export interface GroupCounts {
   readonly size: number;
   readonly statementStats?: readonly StatementStat[];

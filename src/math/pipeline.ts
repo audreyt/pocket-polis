@@ -1,4 +1,4 @@
-import { BallotBoxes, Publication, quotas, USUAL_K } from "../core/privacy";
+import { BallotBoxes, Publication, quotas, shortList, USUAL_K } from "../core/privacy";
 import { bridgingRank } from "./bridging";
 import { diverseBjrTensions } from "./diverse-bjr";
 import { buildMatrix, inclusionThreshold } from "./matrix";
@@ -9,6 +9,7 @@ import {
   groupStatementStatsFromTallies,
   propTest,
   representativeStatements,
+  SHORT_LIST,
   tallyByGroup,
 } from "./repness";
 import { hashSeed, mulberry32 } from "./rng";
@@ -157,8 +158,8 @@ export function computeMath(input: PipelineInput): PipelineOutput {
 
   const tallies = tallyByGroup(matrix, assignments, grouping.k);
   const groupStats = groupStatementStatsFromTallies(statementIds, tallies);
-  const reps = representativeStatements(matrix, assignments, grouping.k, 5, tallies);
-  const consensus = consensusStatements(matrix, assignments, grouping.k, 5, tallies, MIN_GROUP_STATS_SIZE);
+  const reps = representativeStatements(matrix, assignments, grouping.k, SHORT_LIST, tallies);
+  const consensus = consensusStatements(matrix, assignments, grouping.k, SHORT_LIST, tallies, MIN_GROUP_STATS_SIZE);
 
   const groups: GroupResult[] = [];
   const groupCenters: [number, number][] = [];
@@ -173,7 +174,8 @@ export function computeMath(input: PipelineInput): PipelineOutput {
       label: GROUP_LABELS[g] ?? `${g + 1}`,
       size: sz,
       center,
-      representative: reps[g] ?? [],
+      representative: reps[g]?.shown ?? [],
+      representativeTied: reps[g]?.tied ?? [],
       statementStats: groupStats[g] ?? [],
     });
   }
@@ -453,6 +455,15 @@ export function privacySafeMathResult(result: MathResult, k = MIN_GROUP_STATS_SI
       return { ...c, prob: (succ + 1) / (total.seen + 2), probTest: propTest(succ, total.seen) };
     });
 
+  // 同分與否依公開後的 metric 重新判定：重算可能改變名次，讀者看到的截斷必須能由看得到的分數解釋。
+  const publishConsensus = (direction: "agree" | "disagree") => {
+    const ranked = [...result.consensus[direction], ...(result.consensus.tied?.[direction] ?? [])];
+    const { shown, tied } = shortList(recomputeConsensus(sanitizeConsensus(ranked)), SHORT_LIST);
+    return { shown: totalsBasedConsensus(shown), tied: totalsBasedConsensus(tied) };
+  };
+  const agree = publishConsensus("agree");
+  const disagree = publishConsensus("disagree");
+
   // bridging 一律保留 score / polarity，counts 改用已公開的全體 totals（不論是否有群被抑制）:
   // 全體減 bridging 恆為 0，不再是僅入圖彙總的精確差分；無全體統計的陳述直接移除。
   const safeBridging = (() => {
@@ -486,18 +497,25 @@ export function privacySafeMathResult(result: MathResult, k = MIN_GROUP_STATS_SI
     bridging: safeBridging,
     pcaModel: safePcaModel,
     consensus: {
-      agree: totalsBasedConsensus(recomputeConsensus(sanitizeConsensus(result.consensus.agree))),
-      disagree: totalsBasedConsensus(recomputeConsensus(sanitizeConsensus(result.consensus.disagree))),
+      agree: agree.shown,
+      disagree: disagree.shown,
+      ...(result.consensus.tied && { tied: { agree: agree.tied, disagree: disagree.tied } }),
     },
     diverseTensions: safeDiverse,
     groups: result.groups.map((g) => {
       if (!rules.reaches(g.size)) {
         const { statementStats: _omit, ...rest } = g;
-        return { ...rest, representative: [], statsRedacted: true };
+        return { ...rest, representative: [], representativeTied: [], statsRedacted: true };
       }
+      const { shown, tied } = shortList(
+        [...g.representative, ...(g.representativeTied ?? [])]
+          .filter((r) => rules.reaches(r.nSeen) && rules.publishable(r.sid)),
+        SHORT_LIST,
+      );
       return {
         ...g,
-        representative: g.representative.filter((r) => rules.reaches(r.nSeen) && rules.publishable(r.sid)),
+        representative: shown,
+        representativeTied: tied,
         statementStats: (g.statementStats ?? []).filter((s) => rules.publishable(s.sid)),
       };
     }),

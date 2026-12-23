@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { computeMath, MIN_GROUP_STATS_SIZE, privacySafeMathResult } from "./math/pipeline";
 import { projectSingleParticipant } from "./math/pca";
+import { SHORT_LIST } from "./math/repness";
 import { voteChange } from "./core/ballot";
 import { pickNextStatementLocally } from "./core/door";
 import { settled } from "./core/privacy";
@@ -2042,6 +2043,16 @@ export class Conversation extends DurableObject<Env> {
           ...(cache.publicResult.consensus?.disagree ?? []),
         ].some((c) => c.minGroupProb === undefined),
     );
+    // 只有滿額的清單才可能切掉同分者；舊快取沒有記下來，補算一次。
+    const missingTies = Boolean(
+      cache &&
+        ((cache.publicResult.consensus?.tied === undefined &&
+          [cache.publicResult.consensus?.agree, cache.publicResult.consensus?.disagree]
+            .some((list) => (list?.length ?? 0) >= SHORT_LIST)) ||
+          cache.publicResult.groups.some(
+            (g) => g.representativeTied === undefined && (g.representative?.length ?? 0) >= SHORT_LIST,
+          )),
+    );
     const hasUnsafeDiverseStance = Boolean(
       cache?.publicResult.diverseTensions?.stances?.some((s) => {
         const total = cache.publicResult.statementStats.find((st) => st.sid === s.sid);
@@ -2052,8 +2063,8 @@ export class Conversation extends DurableObject<Env> {
         return !settled(MIN_GROUP_STATS_SIZE, total?.seen, cSeen);
       }),
     );
-    if (!fresh || missingDiverseTensions || missingConsensusMinGroupProb || hasUnsafeDiverseStance) {
-      // 冷啟動尚無任何快取快照，或舊版 v7 快取缺少 diverseTensions / minGroupProb 欄位時，透過單飛 recomputeOnce 立即補算一次
+    if (!fresh || missingDiverseTensions || missingConsensusMinGroupProb || missingTies || hasUnsafeDiverseStance) {
+      // 冷啟動尚無任何快取快照，或舊版 v7 快取缺少 diverseTensions / minGroupProb / 同分欄位時，透過單飛 recomputeOnce 立即補算一次
       fresh = await this.recomputeOnce(id, now);
     } else if (stale) {
       const liveVotes = this.countApprovedVotes();

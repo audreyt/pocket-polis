@@ -94,6 +94,8 @@
   "r.consensusTitle": "Wspólne podstawy",
   "r.consensusHint": "Tezy, na które każda grupa skłania się w tę samą stronę — to, co ludzie dzielą mimo różnic.",
   "r.consensusEmpty": "Brak jeszcze wspólnej płaszczyzny między grupami (lub za mało głosów).",
+  "r.tiedMore": "Z takim samym wynikiem: jeszcze {n}",
+  "r.tiedHint": "Każda lista pokazuje najpierw do pięciu tez. Przy równym wyniku wcześniej zgłoszone tezy są wyżej.",
   "r.bridgingSubtitle": "Ranking łączący",
   "r.bridgingHint": "Wypowiedzi, które nadal zyskują poparcie po odliczeniu osi podziału opinii, trafiają na górę: przy takim samym poparciu ogólnym wypowiedź wspierana tylko przez jeden obóz spada niżej. Ta sama rodzina metod co ranking łączący Community Notes i Agora.",
   "r.bridgingEmpty": "Zbyt mało pogrupowanych uczestników (co najmniej 4), aby obliczyć ranking łączący.",

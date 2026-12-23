@@ -3,6 +3,7 @@ import K from "./core/evidence.generated.mjs";
 import {
   computeEvidenceBuckets, distinguishesPair, evidenceRows, fabricated, pairAgreeRateGap,
   pickDeterministicTensionPair, promptOrder, rankConsensusSids, reportableGroups,
+  representativesOf,
 } from "./core/evidence";
 import { nat } from "./core/host";
 import { logEvent } from "./log";
@@ -259,8 +260,8 @@ export function dropUnreportableGroups<T extends { groupPortraits?: unknown; ten
       .filter((p: SensemakingGroupPortrait) => byId.has(p.groupId))
       .map((p: SensemakingGroupPortrait) => {
         if (!Array.isArray(p.keyStances)) return p;
-        const reps = byId.get(p.groupId)?.representative;
-        const allowed = new Set(Array.isArray(reps) ? reps.map((r) => r.sid) : []);
+        const group = byId.get(p.groupId);
+        const allowed = new Set(group && Array.isArray(group.representative) ? representativesOf(group).map((r) => r.sid) : []);
         const stats = rows.get(p.groupId);
         const keyStances = p.keyStances.filter(({ sid }) =>
           K.stance(allowed.has(sid), stale, known.has(sid), stats?.has(sid) ?? false));
@@ -901,8 +902,8 @@ async function synthesizeDeliberation(
   const shownGroupRepSids = new Set<number>();
   const groupPortraitsPrompt = reportable
     .map((g) => {
-      const agreeReps = g.representative.filter((r) => r.direction === "agree").slice(0, K.citations());
-      const disagreeReps = g.representative.filter((r) => r.direction === "disagree").slice(0, K.citations());
+      const agreeReps = representativesOf(g).filter((r) => r.direction === "agree").slice(0, K.citations());
+      const disagreeReps = representativesOf(g).filter((r) => r.direction === "disagree").slice(0, K.citations());
       const groupShownSids = [...new Set([...agreeReps, ...disagreeReps].map((r) => r.sid))];
       const repAgrees = agreeReps.map((r) => {
         shownGroupRepSids.add(r.sid);
@@ -1038,7 +1039,7 @@ ${groupPortraitsPrompt}`;
           pcts.add(Math.round((gs.disagrees / gs.seen) * 100));
           pcts.add(Math.round((gs.passes / gs.seen) * 100));
         }
-        const rep = g.representative.find((r) => r.sid === sid);
+        const rep = representativesOf(g).find((r) => r.sid === sid);
         if (rep && Number.isFinite(rep.prob)) {
           pcts.add(Math.round(rep.prob * 100));
         }
@@ -1230,7 +1231,7 @@ ${groupPortraitsPrompt}`;
         (item as Record<string, unknown>).groupId === g.id,
     ) as Record<string, unknown> | undefined;
 
-    const repMap = new Map(g.representative.map((r) => [r.sid, r]));
+    const repMap = new Map(representativesOf(g).map((r) => [r.sid, r]));
     const repSidSet = new Set(repMap.keys());
     const stances: SensemakingGroupStance[] = [];
     const seenStanceSids = new Set<number>();
@@ -1552,7 +1553,7 @@ export function buildDeterministicSynthesis(
   // 只為可報告群建「代表性意見」主題：小群的代表性陳述已遮蔽，其陳述由「全部意見」主題涵蓋
   for (const g of mathResult.groups.filter((g) => reportableGroupIds.has(g.id))) {
     const sids = [
-      ...new Set(g.representative.map((r) => r.sid).filter((sid) => known.has(sid) && !assigned.has(sid))),
+      ...new Set(representativesOf(g).map((r) => r.sid).filter((sid) => known.has(sid) && !assigned.has(sid))),
     ];
     if (sids.length === 0) continue;
     const id = `t${themes.length + 1}`;

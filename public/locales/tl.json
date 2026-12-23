@@ -94,6 +94,8 @@
   "r.consensusTitle": "Pinagsasaluhang paninindigan",
   "r.consensusHint": "Mga pahayag na parehong pinanig ng bawat grupo — ang pinagsasaluhan ng mga tao sa kabila ng kanilang mga pagkakaiba.",
   "r.consensusEmpty": "Wala pang pagkakaisa sa pagitan ng mga grupo (o kulang pa sa boto).",
+  "r.tiedMore": "{n} pa na may parehong iskor",
+  "r.tiedHint": "Hanggang limang pahayag muna ang ipinapakita sa bawat listahan. Kapag tabla ang iskor, nauuna ang mga pahayag na mas maagang isinumite.",
   "r.bridgingSubtitle": "Ranggong pang-ugnay",
   "r.bridgingHint": "Nauuna ang mga pahayag na sinasang-ayunan pa rin matapos alisin ang aksis ng paninindigan: sa parehong antas ng pagsang-ayon, bumababa ang pahayag na isang kampo lamang ang nagtutulak. Katulad ng pamamaraan ng bridging-based ranking sa Community Notes at Agora.",
   "r.bridgingEmpty": "Hindi pa sapat ang nakagrupong kalahok (hindi bababa sa 4) upang makalkula ang ranggong pang-ugnay.",

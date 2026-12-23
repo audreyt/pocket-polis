@@ -94,6 +94,8 @@
   "r.consensusTitle": "그룹 간 공통점",
   "r.consensusHint": "모든 그룹이 같은 쪽으로 기우는 의견, 즉 입장이 달라도 함께 가지는 생각입니다.",
   "r.consensusEmpty": "아직 그룹 간 공통 합의가 없습니다(또는 투표 수가 부족합니다).",
+  "r.tiedMore": "동점 의견 {n}개 더 보기",
+  "r.tiedHint": "각 목록은 먼저 최대 다섯 개를 보여 줍니다. 점수가 같으면 먼저 제출된 의견이 앞에 옵니다.",
   "r.bridgingSubtitle": "브리징 순위",
   "r.bridgingHint": "입장 축을 제외하고도 여전히 동의를 얻는 의견이 상위에 오릅니다. 같은 찬성률이라도 한 진영에만 기대는 의견은 순위가 내려갑니다. Community Notes 및 Agora의 bridging-based ranking과 같은 계열의 방법입니다.",
   "r.bridgingEmpty": "브리징 순위를 계산하려면 그룹으로 묶인 참여자가 더 필요합니다(최소 4명).",

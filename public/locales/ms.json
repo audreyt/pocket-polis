@@ -94,6 +94,8 @@
   "r.consensusTitle": "Persamaan pandangan",
   "r.consensusHint": "Pernyataan yang semua kumpulan cenderung ke arah yang sama — apa yang dikongsi bersama walaupun terdapat perbezaan.",
   "r.consensusEmpty": "Belum ada titik persamaan rentas kumpulan (atau undian belum mencukupi).",
+  "r.tiedMore": "{n} lagi dengan skor yang sama",
+  "r.tiedHint": "Setiap senarai memaparkan sehingga lima pernyataan dahulu. Jika skor sama, pernyataan yang dihantar lebih awal didahulukan.",
   "r.bridgingSubtitle": "Kedudukan penghubung",
   "r.bridgingHint": "Kenyataan yang masih dipersetujui selepas paksi pendapat diambil kira berada di atas: pada kadar persetujuan yang sama, kenyataan yang hanya disokong satu kem akan turun. Kaedah serumpun dengan penarafan penghubung Community Notes dan Agora.",
   "r.bridgingEmpty": "Peserta berkelompok belum mencukupi (sekurang-kurangnya 4 orang) untuk mengira kedudukan penghubung.",
