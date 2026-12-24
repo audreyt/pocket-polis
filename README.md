@@ -13,7 +13,7 @@ Live site: **<https://polis.tw/en>** · Demo: [a simulated defense-budget refere
 
 ## Rules that anyone can read
 
-People who take part should be able to rely on the result, whoever runs the service and whoever wrote the code. The decisions of Pocket Polis are 13 small programs with 514 rules, each proved for every input. Some of them:
+People who take part should be able to rely on the result, whoever runs the service and whoever wrote the code. The decisions of Pocket Polis are 14 small programs with 536 rules, each proved for every input. Some of them:
 
 | Rule | About |
 |---|---|
@@ -21,6 +21,7 @@ People who take part should be able to rely on the result, whoever runs the serv
 | [Knowing somebody else's participant identifier grants no vote.](core/door/LAWS.bend) | who may vote |
 | [No finite vote count removes the last chance to be heard.](core/door/LAWS.bend) | which statement comes next |
 | [A group smaller than k publishes no counts at all, for any statement.](core/privacy/LAWS.bend) (k is 3) | privacy |
+| [If luck does as well as the real votes even once, no groups appear.](core/chance/LAWS.bend) (99 random deals of the same votes) | when to show groups |
 | [Even a perfect screen gives an assistant no authority to publish.](core/screen/LAWS.bend) | what the AI may decide |
 | [The fallback cannot add a statement outside the conversation.](core/evidence/LAWS.bend) | what the report may cite |
 
@@ -30,21 +31,21 @@ The rules are written in [Bend](https://github.com/bendlang/bend), a language in
 
 ```bash
 npm ci
-npm run core:check          # prove all 514 rules again, about 10 seconds, needs Bend 2.0.41
-npm run core:faults         # break the programs in 26 ways: a named rule catches each
+npm run core:check          # prove all 536 rules again, about 10 seconds, needs Bend 2.0.41
+npm run core:faults         # break the programs in 28 ways: a named rule catches each
 npm run validate:opendata   # compare four public Polis conversations with the official groups
 ```
 
 CI runs all three on every push.
 
-**What is not proved yet:** storage, networking, cryptography, the accuracy of floating point, the AI model itself and the page in the browser. The proved version also takes three times as long as the one before it to analyse 225,040 votes. [Proving the whole service](docs/whole-service.md) sets out the rest of the way and how to tell when it is done. [core/README.md](core/README.md) lists the programs and what their rules leave out.
+**What is not proved yet:** storage, networking, cryptography, the accuracy of floating point, the AI model itself and the page in the browser. The proved parts also take two to three times as long as the same work in plain TypeScript. [Proving the whole service](docs/whole-service.md) sets out the rest of the way and how to tell when it is done. [core/README.md](core/README.md) lists the programs and what their rules leave out.
 
 ## What it does
 
 - **Start a conversation**: set a topic and seed statements, get three links (participate / live report / host controls)
 - **Participate**: anonymous voting (agree / disagree / pass), submit new statements, low-vote statements get shown first
 - **Moderate**: approve or reject statements, open/close the conversation
-- **Math, live**: mean imputation → PCA (power iteration, sparsity-aware projection) → k-means (silhouette picks 2–5 groups, with k-smoothing so groups stay stable between refreshes) → representative statements per group (repness + proportion tests) → group-aware consensus — computed inside the Worker
+- **Math, live**: mean imputation → PCA (power iteration, sparsity-aware projection) → k-means (silhouette picks 2–5 groups, with k-smoothing so groups stay stable between refreshes; none appear if luck could explain them) → representative statements per group (repness + proportion tests) → group-aware consensus — computed inside the Worker
 - **Report & AI Sensemaking**: live opinion map with group outlines, "you are here", thematic issue directory, cross-group common ground & deliberation tension insights with citations, a Community Notes-style bridging rank (statements still agreed with after the opinion axis is factored out) (via native Workers AI `@cf/google/gemma-4-26b-a4b-it`), per-group representative statements, consensus list, anonymized CSV export (including a pol.is-compatible `comments.csv` that drops straight into [Sensemaker](https://make.vtaiwan.tw/))
 - **Bilingual**: full zh-Hant / English UI (`?lang=`, auto-detected)
 

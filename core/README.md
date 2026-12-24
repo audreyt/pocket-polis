@@ -80,7 +80,7 @@ The kernels replaced TypeScript that did the same work faster. Time for one full
 | `vtaiwan.uberx` | 49,348 | 61 ms | 132 ms |
 | `brexit-consensus` | 5,303 | 17 ms | 38 ms |
 
-The table was measured before `chance` existed. Comparing the votes with luck adds about half a second of processor time from 25,000 votes on, and a tenth of a second for 5,000. That is about twice as long as the same comparison in plain TypeScript. When luck explains the votes, it is over after about five deals.
+The table was measured before `chance` existed. Comparing the votes with luck adds about a third of a second of processor time from 20,000 votes on, and less than a tenth for 5,000. That is two to three times as long as the same comparison in plain TypeScript. When luck explains the votes, it is over after about five deals.
 
 [docs/whole-service.md](../docs/whole-service.md) says why this has to become as fast as before.
 

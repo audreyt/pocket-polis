@@ -13,7 +13,7 @@
 
 ## 人人讀得懂的規則
 
-不論服務由誰經營、程式由誰寫，參與的人都應該能信賴結果。口袋審議的每個決定，都由 13 個小程式作出，共有 514 條規則，每一條都有證明，對每一種輸入都成立。例如：
+不論服務由誰經營、程式由誰寫，參與的人都應該能信賴結果。口袋審議的每個決定，都由 14 個小程式作出，共有 536 條規則，每一條都有證明，對每一種輸入都成立。例如：
 
 | 規則 | 關於 |
 |---|---|
@@ -21,6 +21,7 @@
 | [知道別人的參與者代碼，不等於能替對方投票。](core/door/LAWS.bend) | 誰可以投票 |
 | [得票再多的意見，也還有被看見的機會。](core/door/LAWS.bend) | 下一句出現哪一句 |
 | [少於三人的群，不公布任何票數。](core/privacy/LAWS.bend) | 隱私 |
+| [把票隨機重發 99 次，只要有一次和真實的票一樣分歧，就不分群。](core/chance/LAWS.bend) | 什麼時候才分群 |
 | [即使每一項審查都通過，AI 助理也無權公開一則意見。](core/screen/LAWS.bend) | AI 能決定什麼 |
 | [備援報告不會引用這場討論以外的意見。](core/evidence/LAWS.bend) | 報告能引用什麼 |
 
@@ -30,21 +31,21 @@
 
 ```bash
 npm ci
-npm run core:check          # 重新證明 514 條規則，約 10 秒，需要 Bend 2.0.41
-npm run core:faults         # 故意弄壞 26 處，每一處都有一條規則抓到
+npm run core:check          # 重新證明 536 條規則，約 10 秒，需要 Bend 2.0.41
+npm run core:faults         # 故意弄壞 28 處，每一處都有一條規則抓到
 npm run validate:opendata   # 以四場公開的 Polis 討論，與官方分群比對
 ```
 
 每次推送，CI 都會執行這三項。
 
-**還沒有證明的部分：**儲存、網路、密碼學、浮點數的精確度、AI 模型本身，以及瀏覽器裡的網頁。證明過的版本分析 225,040 票，也還要花先前的三倍時間。[為整個服務提供證明](docs/whole-service.zh-TW.md)說明接下來要做什麼、怎樣算完成；各個程式與規則沒有涵蓋的地方，見 [core/README.md](core/README.md)。
+**還沒有證明的部分：**儲存、網路、密碼學、浮點數的精確度、AI 模型本身，以及瀏覽器裡的網頁。同樣的工作，證明過的部分也還要花一般 TypeScript 兩到三倍的時間。[為整個服務提供證明](docs/whole-service.zh-TW.md)說明接下來要做什麼、怎樣算完成；各個程式與規則沒有涵蓋的地方，見 [core/README.md](core/README.md)。
 
 ## 它做什麼
 
 - **一鍵發起**：設定題目與種子意見，拿到參與／結果／管理三條連結
 - **參與**：匿名投票（同意／不同意／略過）、提出新意見，票少的意見優先曝光
 - **審核**：核准或退回意見、開關討論
-- **即時計算**：平均插補 → PCA（power iteration、sparsity-aware projection）→ k-means（silhouette 選 2–5 群，含 k-smoothing 讓群數在重新整理間保持穩定）→ 各群代表性意見（repness＋比例檢定）→ 跨群共識——全部在 Worker 內完成
+- **即時計算**：平均插補 → PCA（power iteration、sparsity-aware projection）→ k-means（silhouette 選 2–5 群，含 k-smoothing 讓群數在重新整理間保持穩定；運氣就能解釋的差異不分群）→ 各群代表性意見（repness＋比例檢定）→ 跨群共識——全部在 Worker 內完成
 - **結果頁與 AI 審議綜整**：含群體輪廓的即時意見地圖、「你在這裡」、議題分類焦點、跨群共通價值與關鍵張力分析附精確引用（原生 Cloudflare Workers AI `@cf/google/gemma-4-26b-a4b-it`）、各群代表意見、共識清單、匿名化 CSV 匯出（含 pol.is 相容的 `comments.csv`，可直接上傳 [Sensemaker](https://make.vtaiwan.tw/) 做 AI 綜整）
 - **雙語**：完整中英介面（`?lang=`，自動偵測）
 
