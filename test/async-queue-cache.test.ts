@@ -748,7 +748,7 @@ describe("Async Queue & 24小時預算快取生命週期", () => {
     expect(data.status).toBe("unavailable");
   });
 
-  it.each([undefined, 2, 3, 4, 5, 6, 7])("舊版 mathCache（schemaVersion: %s）立即重算，持久化 schemaVersion: 8 與 group statementStats 且不存 pidPoints", async (schemaVersion) => {
+  it.each([undefined, 2, 3, 4, 5, 6, 7, 8])("舊版 mathCache（schemaVersion: %s）立即重算，持久化 schemaVersion: 9 與 group statementStats 且不存 pidPoints", async (schemaVersion) => {
     const sqlStorage = new MockSqlStorage();
     sqlStorage.statements = [
       { sid: 1, text: "s1", status: "approved" },
@@ -812,17 +812,17 @@ describe("Async Queue & 24小時預算快取生命週期", () => {
     expect(results?.result.groups[0].statementStats).toBeDefined();
     expect(results?.result.groups[0].statementStats.length).toBeGreaterThan(0);
 
-    // 驗證 SQLite meta 中實際持久化了 schemaVersion: 8 的結構且不存 pidPoints（防止 SQLITE_TOOBIG）
+    // 驗證 SQLite meta 中實際持久化了 schemaVersion: 9 的結構且不存 pidPoints（防止 SQLITE_TOOBIG）
     const storedRaw = sqlStorage.exec("SELECT value FROM meta WHERE key = ?", "mathCache").one()?.value;
     expect(storedRaw).toBeDefined();
     const storedCache = JSON.parse(storedRaw!);
-    expect(storedCache.schemaVersion).toBe(8);
+    expect(storedCache.schemaVersion).toBe(9);
     expect(storedCache.pidPoints).toBeUndefined();
     expect(storedCache.publicResult.bridging).toBeDefined();
     expect(storedCache.publicResult.groups.every((g: any) => Array.isArray(g.statementStats) && g.statementStats.length > 0)).toBe(true);
   });
 
-  it("schemaVersion 8 且 nParticipantsClustered >= 4 但缺 diverseTensions 欄位的舊快取立即補算一次並持久化", async () => {
+  it("schemaVersion 9 且 nParticipantsClustered >= 4 但缺 diverseTensions 欄位的舊快取立即補算一次並持久化", async () => {
     const sqlStorage = new MockSqlStorage();
     sqlStorage.statements = [
       { sid: 1, text: "s1", status: "approved" },
@@ -852,7 +852,7 @@ describe("Async Queue & 24小時預算快取生命週期", () => {
     const conv = new Conversation(ctx, {} as any);
     const now = 2000000;
     const prevCache = {
-      schemaVersion: 8,
+      schemaVersion: 9,
       revision: 1,
       publicResult: {
         computedAt: now - 1000,
@@ -894,7 +894,7 @@ describe("Async Queue & 24小時預算快取生命週期", () => {
     expect(second?.result.computedAt).toBe(firstComputedAt);
   });
 
-  it("schemaVersion 8 且 consensus 缺 minGroupProb 欄位的舊快取立即補算一次，第二次不重算", async () => {
+  it("schemaVersion 9 且 consensus 缺 minGroupProb 欄位的舊快取立即補算一次，第二次不重算", async () => {
     const sqlStorage = new MockSqlStorage();
     sqlStorage.statements = [
       { sid: 1, text: "s1", status: "approved" },
@@ -924,7 +924,7 @@ describe("Async Queue & 24小時預算快取生命週期", () => {
     const conv = new Conversation(ctx, {} as any);
     const now = 3000000;
     const prevCache = {
-      schemaVersion: 8,
+      schemaVersion: 9,
       revision: 1,
       publicResult: {
         computedAt: now - 1000,
@@ -964,7 +964,7 @@ describe("Async Queue & 24小時預算快取生命週期", () => {
     expect(second?.result.computedAt).toBe(firstComputedAt);
   });
 
-  it("schemaVersion 8 且共識清單滿額但沒有同分欄位的舊快取立即補算一次，第二次不重算", async () => {
+  it("schemaVersion 9 且共識清單滿額但沒有同分欄位的舊快取立即補算一次，第二次不重算", async () => {
     const sids = Array.from({ length: 9 }, (_, i) => i + 1);
     const sqlStorage = new MockSqlStorage();
     sqlStorage.statements = sids.map((sid) => ({ sid, text: `s${sid}`, status: "approved" }));
@@ -978,7 +978,7 @@ describe("Async Queue & 24小時預算快取生命週期", () => {
       conversationId: "conv7ties", votes: sqlStorage.votes, statementIds: sids, computedAt: now - 1000,
     });
     const { tied: _tied, ...consensus } = publicResult.consensus;
-    const prevCache = { schemaVersion: 8, revision: 1, publicResult: { ...publicResult, consensus } };
+    const prevCache = { schemaVersion: 9, revision: 1, publicResult: { ...publicResult, consensus } };
     sqlStorage.exec("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", "id", "conv7ties");
     sqlStorage.exec("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", "revision", "1");
     sqlStorage.exec("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", "mathCache", JSON.stringify(prevCache));
@@ -991,7 +991,7 @@ describe("Async Queue & 24小時預算快取生命週期", () => {
     expect(second?.result.computedAt).toBe(first?.result.computedAt);
   });
 
-  it("schemaVersion 8 的 mathCache 若 diverseTensions 仍含未分群餘數不安全立場（residual 1..2），首次補算排除後持久化，第二次不重算", async () => {
+  it("schemaVersion 9 的 mathCache 若 diverseTensions 仍含未分群餘數不安全立場（residual 1..2），首次補算排除後持久化，第二次不重算", async () => {
     const sqlStorage = new MockSqlStorage();
     sqlStorage.statements = [
       { sid: 1, text: "s1", status: "approved" },
@@ -1023,7 +1023,7 @@ describe("Async Queue & 24小時預算快取生命週期", () => {
     const conv = new Conversation(ctx, {} as any);
     const now = 4000000;
     const prevCache = {
-      schemaVersion: 8,
+      schemaVersion: 9,
       revision: 1,
       publicResult: {
         computedAt: now - 1000,

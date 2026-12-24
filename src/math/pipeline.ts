@@ -1,7 +1,8 @@
 import { BallotBoxes, Publication, quotas, shortList, USUAL_K } from "../core/privacy";
 import { bridgingRank } from "./bridging";
+import { supportedGroups } from "./chance";
 import { diverseBjrTensions } from "./diverse-bjr";
-import { buildMatrix, inclusionThreshold } from "./matrix";
+import { buildMatrix, inclusionThreshold, type VoteMatrix } from "./matrix";
 import { chooseGroups } from "./kmeans";
 import { powerPCA, projectParticipants } from "./pca";
 import {
@@ -79,62 +80,11 @@ export function computeMath(input: PipelineInput): PipelineOutput {
   const comps = powerPCA(matrix, rng);
   const projected = projectParticipants(matrix, comps);
 
-  // 投影可能放大微小差異；在完整投票空間檢查每個候選 k 的變異解釋率與每格組間變異，
-  // 排除純雜訊／零散略過假分群，並避免單一弱 2D 切分（例如 k=2 離群切法）誤殺其他有效的 k=3..5。
-  const nS = statementIds.length;
-  const { rowPtr, colIdx, vals, colMeans } = matrix;
-  let totalFullSpaceVar = 0;
-  let nFullSpaceCells = 0;
-  for (let i = 0; i < matrix.pids.length; i++) {
-    const start = rowPtr[i]!;
-    const end = rowPtr[i + 1]!;
-    nFullSpaceCells += end - start;
-    for (let ptr = start; ptr < end; ptr++) {
-      const value = vals[ptr]! - colMeans[colIdx[ptr]!]!;
-      totalFullSpaceVar += value * value;
-    }
-  }
-
-  // 純雜訊的第一主成分最多解釋 (1+√(陳述數/人數))²/陳述數 的變異（Marchenko–Pastur 上緣）。
-  // 陳述越多，真實陣營占的比例也越低：Bowling Green 有 607 句，官方的兩群只解釋 5.7%，
-  // 仍是雜訊的 13 倍。門檻因此取一成與「雜訊的三倍」之中較低者；30 句以下的討論一律是一成。
-  const noiseShare = (1 + Math.sqrt(nS / matrix.pids.length)) ** 2 / nS;
-
-  const passesFullSpaceGuard = (candidateAssignments: number[], kGroups: number): boolean => {
-    if (totalFullSpaceVar <= 1e-10 || nFullSpaceCells === 0) return false;
-    const sums = new Float64Array(kGroups * nS);
-    const groupSizes = new Uint32Array(kGroups);
-
-    for (let i = 0; i < matrix.pids.length; i++) {
-      const g = candidateAssignments[i]!;
-      groupSizes[g]!++;
-      const baseIdx = g * nS;
-      const start = rowPtr[i]!;
-      const end = rowPtr[i + 1]!;
-      for (let ptr = start; ptr < end; ptr++) {
-        const j = colIdx[ptr]!;
-        sums[baseIdx + j] = sums[baseIdx + j]! + (vals[ptr]! - colMeans[j]!);
-      }
-    }
-
-    let between = 0;
-    for (let g = 0; g < kGroups; g++) {
-      const sz = groupSizes[g]!;
-      if (sz === 0) continue;
-      const baseIdx = g * nS;
-      for (let j = 0; j < nS; j++) {
-        const s = sums[baseIdx + j]!;
-        between += (s * s) / sz;
-      }
-    }
-
-    return !(
-      between / totalFullSpaceVar < Math.min(0.1, 3 * noiseShare * Math.min(kGroups - 1, 2)) ||
-      (totalFullSpaceVar / nFullSpaceCells < 0.15 && between / nFullSpaceCells < 0.08)
-    );
-  };
-
-  const grouping = chooseGroups(projected, rng, input.previousK ?? null, passesFullSpaceGuard);
+  // 人少時，純屬巧合也會讓一些人看起來立場相近；先問這些票最多撐得起幾群。
+  const shown = input.previousK ?? 0;
+  const chance = mulberry32(hashSeed(`${input.conversationId}:chance:${votes.length}`));
+  const most = supportedGroups(matrix, chance, shown);
+  const grouping = chooseGroups(projected, rng, input.previousK ?? null, differsEnough(matrix), most);
 
   // 依群大小重新編號（最大的是 A），視覺與敘事穩定
   const sizes = new Array<number>(grouping.k).fill(0);
@@ -230,6 +180,32 @@ export function computeMath(input: PipelineInput): PipelineOutput {
       diverseTensions,
     },
     pidPoints,
+  };
+}
+
+/**
+ * 幾乎人人同意時，零散的略過也能排出規律。這種討論另外要求各群在完整投票空間裡真的差得夠多：
+ * 每票的總變異低於 0.15 時，每票的組間變異至少要有 0.08。
+ */
+function differsEnough({ pids, sids, rowPtr, colIdx, vals, colMeans }: VoteMatrix) {
+  let total = 0;
+  for (let at = 0; at < vals.length; at++) total += (vals[at]! - colMeans[colIdx[at]!]!) ** 2;
+
+  return (assignments: number[], kGroups: number): boolean => {
+    if (total / vals.length >= 0.15) return true;
+    const sums = new Float64Array(kGroups * sids.length);
+    const sizes = new Uint32Array(kGroups);
+    for (let i = 0; i < pids.length; i++) {
+      const g = assignments[i]!;
+      sizes[g]!++;
+      for (let at = rowPtr[i]!; at < rowPtr[i + 1]!; at++) {
+        const j = colIdx[at]!;
+        sums[g * sids.length + j]! += vals[at]! - colMeans[j]!;
+      }
+    }
+    let between = 0;
+    for (const [cell, sum] of sums.entries()) between += sum ** 2 / Math.max(1, sizes[Math.floor(cell / sids.length)]!);
+    return between / vals.length >= 0.08;
   };
 }
 
