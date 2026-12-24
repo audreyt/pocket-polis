@@ -13,7 +13,7 @@ function tf(key, fallbackZh, fallbackEn, vars = {}) {
   if (val !== key) return val;
   let out = lang === "zh-TW" || lang === "zh-CN" || lang === "zh" ? fallbackZh : fallbackEn;
   for (const [k, v] of Object.entries(vars)) {
-    out = out.replaceAll(`{${k}}`, String(v));
+    out = out.replaceAll(`{${k}}`, () => String(v));
   }
   return out;
 }
