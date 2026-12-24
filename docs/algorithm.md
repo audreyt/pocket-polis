@@ -23,7 +23,9 @@
 ### 3. 分群（`kmeans.ts`）
 
 - 參與者 >100 時先做 k=100 的 base clustering，再對 base centers（以群大小加權）分群；≤100 直接分。
-- 群數 k 從 2 到 5 逐一嘗試，以 **silhouette 係數**最高者為準（官方相同）。
+- 群數 k 從 2 到 5 逐一嘗試，以 **silhouette 係數**最高者為準（官方相同）。計算時每個 base center 只算一次，不按人數加權。
+- 候選的分法要同時滿足三項：silhouette 至少 0.25；每群至少兩人；在完整的投票矩陣上，組間變異占全部變異的比例達到門檻。都不滿足時，全部的人留在同一群。
+- 上述門檻是一成，或純雜訊所能解釋的三倍，取較低者。`n` 人、`P` 句時，純雜訊的第一主成分最多解釋 `(1 + √(P/n))² / P`（Marchenko–Pastur 上緣）；分成三群以上時以兩個主成分計。30 句以下的討論一律是一成。Bowling Green 有 607 句，官方的兩群只解釋 5.7%，卻是雜訊的 13 倍。
 - k-means：k-means++ 初始化、加權 Lloyd 迭代、空群修補、4 次重啟取 inertia 最低。
 - 參與者不足 4 人或所有點重合時不分群（k=1），只出地圖不出群報告。
 
@@ -62,7 +64,7 @@ Community Notes／Agora 那一類 bridging-based ranking 的單因子版：`r_ij
 
 | 項目 | 官方 | 本實作 | 理由 |
 |---|---|---|---|
-| base clustering 的 silhouette | 對 base centers 的加權細節未見於公開文獻 | 未加權 silhouette | 實測（[validation-opendata.md](validation-opendata.md)）：未加權在 3/4 開放資料集選中官方的 k；加權版反而誤選 |
+| base clustering 的 silhouette | 對 base centers 的加權細節未見於公開文獻 | 未加權 silhouette | 實測（[validation-opendata.md](validation-opendata.md)）：未加權在 3/4 開放資料集選中官方的 k；加權版在 Brexit 選成 3 群 |
 | k 的選擇 | 線上 k-smoothing（k 只在 silhouette 明顯改善時改變，路徑依賴） | 已實作同款 k-smoothing（buffer 0.02，`selectK`）：線上重算時保留前一次的 k，除非新 k 明顯更好；批次（無歷史）仍取最高分 | 批次驗證在稀疏資料上仍可能比官方細分（見 football-concussions 案例，purity 0.835 顯示是再細分而非亂分） |
 | comment routing | 帶 extremity 等因子的 priority 公式 | `1/(1+票數)` 加權隨機 | 簡化；效果同向（新句優先） |
 | PCA 增量更新 | EMPCA 增量演算法（票進來就更新） | 每次全量重算＋快取（變動後最快 2 秒一次） | 規模目標內全量重算 <1s，簡單勝出 |

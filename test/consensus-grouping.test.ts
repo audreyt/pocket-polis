@@ -192,6 +192,34 @@ describe("consensus grouping", () => {
     expect(oppositeSignStatements.length).toBeGreaterThanOrEqual(8);
   });
 
+  it.each([
+    ["finds the two camps", 0.3, 2],
+    ["keeps voters without camps in one group", 0, 1],
+  ] as const)("%s in a long poll of which everyone answers a fifth", (_, camp, k) => {
+    // 200 statements: even a real split explains well under a tenth of all differences.
+    const statementIds = Array.from({ length: 200 }, (_, j) => j + 1);
+    const rng = mulberry32(607);
+    const leaning = statementIds.map(() => 0.3 + 0.4 * rng());
+    const votes: VoteRow[] = [];
+    for (let i = 0; i < 600; i++) {
+      for (const sid of statementIds) {
+        if (rng() > 0.2) continue;
+        const side = sid <= 120 ? ((i + sid) % 2 === 0 ? camp : -camp) : 0;
+        const agree = 0.9 * (leaning[sid - 1]! + side);
+        const draw = rng();
+        votes.push({ pid: `p${i}`, sid, value: draw < agree ? 1 : draw < 0.9 ? -1 : 0 });
+      }
+    }
+
+    const { publicResult, pidPoints } = computeMath({ conversationId: "long-poll", votes, statementIds, computedAt: 0 });
+
+    expect(publicResult.k).toBe(k);
+    if (k === 2) {
+      const together = Array.from({ length: 600 }, (_, i) => pidPoints[`p${i}`]!.group === pidPoints[`p${i % 2}`]!.group);
+      expect(together.filter(Boolean).length).toBeGreaterThan(570);
+    }
+  });
+
   it("preserves k >= 2 across n > 100, 500, and 2,000 participants even when a 2D k=2 outlier split fails the full-space variance guard", () => {
     const statementIds = Array.from({ length: 24 }, (_, j) => j + 1);
     const makeDataset = (nParticipants: number, seed: number, duplicateProfiles = false): VoteRow[] => {

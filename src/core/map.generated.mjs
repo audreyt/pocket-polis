@@ -1522,6 +1522,17 @@ function $floor_met(_sil_0) {
   return (_sil_0 >= 0.25);
 }
 
+function $level(_xs_0) {
+  if (_xs_0.$ === "Nil") {
+    return {$: "Nil"};
+  } else {
+    const _t_0 = _xs_0["head"];
+    const _p_0 = _t_0["p"];
+    const _rest_0 = _xs_0["tail"];
+    return {$: "Con", "head": {$: "Sample", "p": _p_0, "w": 1}, "tail": $$level(_rest_0)};
+  }
+}
+
 function $assess(_run_0, _xs_0, _b_0, _k_0) {
   const _t_0 = _run_0["fit"];
   const _ids_0 = _t_0["ids"];
@@ -1530,7 +1541,7 @@ function $assess(_run_0, _xs_0, _b_0, _k_0) {
   const _moved_0 = _t_0["moved"];
   const _ps_0 = _b_0["points"];
   const _links_0 = _b_0["links"];
-  const _sil_0 = $$silhouettes(_ps_0, _ids_0, _ps_0, _ids_0, _ss_0, {$: "Average", "sum": 0, "mass": 0});
+  const _sil_0 = $$silhouette($$level(_ps_0), _ids_0, _k_0);
   return $align($$Bool_and($$floor_met(_sil_0), $$populated(_ss_0)), _xs_0, _links_0, _k_0, _sil_0, {$: "Fit", "ids": _ids_0, "centers": _cs_0, "sums": _ss_0, "moved": _moved_0});
 }
 
@@ -2102,7 +2113,8 @@ const $$List_replicate = $List_replicate;
 const $$populated = $populated;
 const $$means = $means;
 const $$refine = $refine;
-const $$silhouettes = $silhouettes;
+const $$level = $level;
+const $$silhouette = $silhouette;
 const $$floor_met = $floor_met;
 const $$List_range = $List_range;
 const $$better = $better;
@@ -2198,6 +2210,7 @@ const $$select = $select;export default {
   "proposal": run_lib((a0,a1,a2) => run_loop($proposal(nat_in(a0),Math.fround(a1),a2)), 3),
   "align": run_lib((a0,a1,a2,a3,a4,a5) => run_loop($align(a0,a1,a2,nat_in(a3),Math.fround(a4),a5)), 6),
   "floor_met": run_lib((a0) => run_loop($floor_met(Math.fround(a0))), 1),
+  "level": run_lib((a0) => run_loop($level(a0)), 1),
   "assess": run_lib((a0,a1,a2,a3) => run_loop($assess(a0,a1,a2,nat_in(a3))), 4),
   "candidate": run_lib((a0,a1,a2,a3) => run_loop($candidate(a0,a1,nat_in(a2),a3)), 4),
   "candidates": run_lib((a0,a1) => run_loop($candidates(nat_in(a0),a1)), 2),

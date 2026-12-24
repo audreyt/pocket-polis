@@ -1,14 +1,38 @@
-// 用官方 Polis 公開資料（compdemocracy/openData，CC BY 4.0）驗證本 repo 的數學管線：
-// 把匯出的投票矩陣餵進 computeMath，與官方發佈的分群（participants-votes.csv 的
-// group-id 欄）計算 Adjusted Rand Index。
+// Runs the math pipeline on real conversations that the Computational Democracy Project has
+// published (compdemocracy/openData, CC BY 4.0), and compares the groups with the official ones.
 //
-//   npx tsx scripts/validate-opendata.ts <dataset-dir> [<dataset-dir> ...]
+//   npm run validate:opendata                         the four datasets below, with the expected result
+//   npm run validate:opendata -- <dataset-dir> [...]  any other export, without an expectation
 //
-// dataset-dir 需含 participants-votes.csv 與 comments.csv（官方匯出格式）。
-import { readFileSync } from "node:fs";
+// The first form downloads the files once, at a fixed commit, and checks their hashes.
+// A dataset-dir holds participants-votes.csv and comments.csv, as the official export writes them.
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { computeMath } from "../src/math/pipeline";
 import type { VoteRow, VoteValue } from "../src/math/types";
+
+const COMMIT = "3be5785c3f5975d31f4578ee8bbf4426d45b7bf2";
+const FILES = ["participants-votes.csv", "comments.csv"] as const;
+
+interface Expected {
+  name: string;
+  /** SHA-256 of FILES, in the same order */
+  sha256: readonly [string, string];
+  /** groups found here */
+  k: number;
+  /** adjusted Rand index against the official groups, rounded down */
+  ari: number;
+}
+
+const DATASETS: readonly Expected[] = [
+  { name: "vtaiwan.uberx", sha256: ["09b4e493145b9158efdff4953ee7d438aa1b4a42aae308a0d09cc36ffae956f0", "719de1220b72e1e2e323109a528f2685ce6e2eea006f7d5fa02c607eccbfa2d8"], k: 2, ari: 0.75 },
+  { name: "brexit-consensus", sha256: ["6b0c991962566a450735362208be1e1459485b57f5e13ba36501f3c8eabea349", "f9a341a6acadd8277458ed1ec1280508450dcc53f23cfdad9baf92a538bbd74c"], k: 2, ari: 0.87 },
+  { name: "american-assembly.bowling-green", sha256: ["63c6e30c36d9f5338516f3a0c77b08e3518c20b707b321e26c54cd6218a2ab4d", "b5d72fbb1b15d66c624da51849aef3d5691358b6ec646035b9ca41c6b9f936f0"], k: 2, ari: 0.75 },
+  // Known deviation: a sparse poll in which the batch run splits both official groups once more.
+  { name: "football-concussions", sha256: ["45da638eabff37cd8b45c32fbb81eb02c69b273f4f0bfada7ce0c43e884df38f", "80e4e937e6a308263bdf57eb608b3f6c9c3d1a936819dd554d9d647f63ced291"], k: 4, ari: 0.16 },
+];
 
 function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
@@ -43,7 +67,7 @@ function parseCsv(text: string): string[][] {
   return rows;
 }
 
-/** Adjusted Rand Index：兩組分群標籤的一致性（1=完全一致、0≈隨機） */
+/** Agreement of two groupings: 1 is identical, about 0 is chance. */
 function adjustedRandIndex(a: number[], b: number[]): number {
   const n = a.length;
   const labelsA = [...new Set(a)];
@@ -63,7 +87,7 @@ function adjustedRandIndex(a: number[], b: number[]): number {
   return max === expected ? 1 : (sumComb - expected) / (max - expected);
 }
 
-function validate(dir: string): void {
+function validate(dir: string): { k: number; ari: number } {
   const name = basename(dir);
   const pv = parseCsv(readFileSync(join(dir, "participants-votes.csv"), "utf8"));
   const cm = parseCsv(readFileSync(join(dir, "comments.csv"), "utf8"));
@@ -84,7 +108,7 @@ function validate(dir: string): void {
   const header = pv[0]!;
   const firstVoteCol = header.findIndex((h) => /^\d+$/.test(h));
   const commentIds = header.slice(firstVoteCol).map(Number);
-  // 官方預設 moderation：只排除被退回（moderated = -1）的陳述
+  // The official default moderation leaves out only statements that were rejected (moderated = -1).
   const includedSids = commentIds.filter((cid) => (comments.get(cid)?.moderated ?? 0) >= 0);
 
   const votes: VoteRow[] = [];
@@ -101,7 +125,7 @@ function validate(dir: string): void {
     }
   }
 
-  // 驗證編碼方向：匯出矩陣的 +1 應該就是 agree（與 comments.csv 的 agrees 對照）
+  // The +1 in the matrix has to mean "agree", as the agrees column of comments.csv counts it.
   const probe = commentIds
     .map((cid) => ({ cid, official: comments.get(cid)?.agrees ?? 0 }))
     .filter((x) => x.official > 5)
@@ -110,7 +134,7 @@ function validate(dir: string): void {
     const plusOnes = votes.filter((v) => v.sid === cid && v.value === 1).length;
     const minusOnes = votes.filter((v) => v.sid === cid && v.value === -1).length;
     if (Math.abs(plusOnes - official) > Math.abs(minusOnes - official)) {
-      throw new Error(`${name}: 投票編碼方向與 comments.csv 不一致（cid ${cid}）`);
+      throw new Error(`${name}: the votes and comments.csv disagree about which way "agree" points (cid ${cid})`);
     }
   }
 
@@ -124,7 +148,7 @@ function validate(dir: string): void {
   });
   const elapsed = performance.now() - t0;
 
-  // 只比對「雙方都納入分群」的參與者
+  // Compare the people that both sides put into a group.
   const ours: number[] = [];
   const theirs: number[] = [];
   for (const [pid, point] of Object.entries(pidPoints)) {
@@ -134,51 +158,62 @@ function validate(dir: string): void {
     theirs.push(official);
   }
   const officialK = new Set(theirs).size;
-  const ari = ours.length > 1 ? adjustedRandIndex(ours, theirs) : NaN;
+  const ari = adjustedRandIndex(ours, theirs);
 
-  // purity：我們的每一群，落在「官方同一群」的比例（加權平均）。
-  // ARI 低但 purity 高＝我們只是把官方的群再細分，不是亂分。
-  let purityNum = 0;
-  const ourLabels = [...new Set(ours)];
-  for (const label of ourLabels) {
-    const officialOfMembers = theirs.filter((_, i) => ours[i] === label);
-    const counts = new Map<number, number>();
-    for (const o of officialOfMembers) counts.set(o, (counts.get(o) ?? 0) + 1);
-    purityNum += Math.max(...counts.values());
+  // Purity: the share of people whose group here lies in the same official group as its majority.
+  // High purity with a low index means that official groups were split, not mixed.
+  const contingency = new Map<number, Map<number, number>>();
+  for (let i = 0; i < ours.length; i++) {
+    const row = contingency.get(ours[i]!) ?? new Map<number, number>();
+    row.set(theirs[i]!, (row.get(theirs[i]!) ?? 0) + 1);
+    contingency.set(ours[i]!, row);
   }
-  const purity = ours.length > 0 ? purityNum / ours.length : NaN;
+  const purity =
+    [...contingency.values()].reduce((s, row) => s + Math.max(...row.values()), 0) / Math.max(ours.length, 1);
 
-  const text = (sid: number) => (comments.get(sid)?.body ?? "").replaceAll("\n", " ").slice(0, 72);
-
-  console.log(`\n=== ${name} ===`);
+  console.log(`=== ${name} ===`);
   console.log(
-    `參與者 ${publicResult.nParticipantsTotal}（納入分群 ${publicResult.nParticipantsClustered}）· ` +
-      `投票 ${publicResult.nVotes} · 陳述 ${publicResult.nStatements} · 計算 ${elapsed.toFixed(0)}ms`,
+    `${publicResult.nParticipantsTotal} participants (${publicResult.nParticipantsClustered} grouped), ` +
+      `${publicResult.nVotes} votes, ${includedSids.length} statements, ${elapsed.toFixed(0)} ms`,
   );
   console.log(
-    `分群：ours k=${publicResult.k} [${publicResult.groups.map((g) => g.size).join(", ")}] vs ` +
-      `official k=${officialK} · 交集 ${ours.length} 人 · Adjusted Rand Index = ${ari.toFixed(3)} · purity = ${purity.toFixed(3)}`,
+    `groups: ${publicResult.k} here [${publicResult.groups.map((g) => g.size).join(", ")}], ${officialK} official; ` +
+      `adjusted Rand index ${ari.toFixed(3)}, purity ${purity.toFixed(3)}, over ${ours.length} people`,
   );
-  console.log(`silhouette = ${publicResult.silhouette}`);
-  const topConsensus = publicResult.consensus.agree[0];
-  if (topConsensus) {
-    console.log(
-      `共識第一名（${Math.round(topConsensus.prob * 100)}% 同意）: ${text(topConsensus.sid)}`,
-    );
+  const top = publicResult.consensus.agree[0];
+  if (top) {
+    console.log(`first point of agreement (${Math.round(top.prob * 100)}% agree): ${comments.get(top.sid)?.body.slice(0, 70)}`);
   }
-  for (const g of publicResult.groups) {
-    const rep = g.representative[0];
-    if (!rep) continue;
-    const dir = rep.direction === "agree" ? "同意" : "不同意";
-    console.log(
-      `群 ${g.label}（${g.size} 人）代表句 [${Math.round(rep.prob * 100)}% ${dir}, repness ${rep.repness.toFixed(1)}]: ${text(rep.sid)}`,
-    );
+  console.log("");
+  return { k: publicResult.k, ari };
+}
+
+async function download({ name, sha256 }: Expected): Promise<string> {
+  const dir = join(tmpdir(), `polis-opendata-${COMMIT.slice(0, 7)}`, name);
+  mkdirSync(dir, { recursive: true });
+  for (const [i, file] of FILES.entries()) {
+    const path = join(dir, file);
+    if (!existsSync(path)) {
+      const response = await fetch(`https://raw.githubusercontent.com/compdemocracy/openData/${COMMIT}/${name}/${file}`);
+      if (!response.ok) throw new Error(`${name}/${file}: HTTP ${response.status}`);
+      writeFileSync(path, new Uint8Array(await response.arrayBuffer()));
+    }
+    const found = createHash("sha256").update(readFileSync(path)).digest("hex");
+    if (found !== sha256[i]) throw new Error(`${path} has the hash ${found}, expected ${sha256[i]}`);
   }
+  return dir;
 }
 
 const dirs = process.argv.slice(2);
-if (dirs.length === 0) {
-  console.error("usage: npx tsx scripts/validate-opendata.ts <dataset-dir> [...]");
-  process.exit(1);
-}
 for (const dir of dirs) validate(dir);
+if (dirs.length === 0) {
+  let drifted = 0;
+  for (const dataset of DATASETS) {
+    const { k, ari } = validate(await download(dataset));
+    if (k === dataset.k && ari >= dataset.ari) continue;
+    drifted++;
+    console.error(`${dataset.name}: expected ${dataset.k} groups and an index of at least ${dataset.ari}\n`);
+  }
+  if (drifted > 0) process.exitCode = 1;
+  else console.log("All four datasets give the expected groups.");
+}
