@@ -105,7 +105,7 @@
   "r.mostlyDisagree": "Çoğunlukla katılmıyor",
   "r.groupsTitle": "Her grubu ayıran özellikler",
   "r.groupsHint": "Her grubu diğerlerinden en çok ayıran ifadeler (istatistiksel olarak sınanmıştır).",
-  "r.groupsEmpty": "4+ kişi yeterince oy verdikten sonra gruplar otomatik olarak görünür.",
+  "r.groupsEmpty": "4+ kişi yeterince oy verdikten sonra, oyları arasındaki farklar rastlantıyla açıklanabilecekten büyükse gruplar görünür.",
   "r.singleGroup": "Henüz ayırt edilebilir görüş grupları oluşmadı. Tüm uygun katılımcılar tek grup olarak gösteriliyor; bu, her ifadede oy birliği olduğu anlamına gelmez.",
   "r.groupLabel": "Grup {label} · {size} kişi",
   "r.groupChip": "Grup {label} · {size}",

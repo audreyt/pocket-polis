@@ -105,7 +105,7 @@
   "r.mostlyDisagree": "Mehrheitliche Ablehnung",
   "r.groupsTitle": "Was jede Gruppe ausmacht",
   "r.groupsHint": "Die Aussagen, die jede Gruppe am deutlichsten von den anderen unterscheiden (statistisch geprüft).",
-  "r.groupsEmpty": "Gruppen entstehen automatisch, sobald 4+ Personen ausreichend abgestimmt haben.",
+  "r.groupsEmpty": "Sobald 4+ Personen ausreichend abgestimmt haben, entstehen Gruppen, wenn ihre Stimmen sie stärker trennen, als es der Zufall täte.",
   "r.singleGroup": "Es haben sich noch keine unterscheidbaren Meinungsgruppen gebildet. Alle berechtigten Teilnehmenden werden als eine Gruppe angezeigt; das bedeutet nicht, dass jeder Aussage einstimmig zugestimmt wird.",
   "r.groupLabel": "Gruppe {label} · {size} Personen",
   "r.groupChip": "Gruppe {label} · {size}",

@@ -105,7 +105,7 @@
   "r.mostlyDisagree": "Wengi hawakubali",
   "r.groupsTitle": "Kila kundi linatofautianaje",
   "r.groupsHint": "Kauli zinazotofautisha kila kundi na mengine zaidi (zimejaribiwa kwa takwimu).",
-  "r.groupsEmpty": "Makundi huonekana kiotomatiki mara watu 4+ watakapopiga kura za kutosha.",
+  "r.groupsEmpty": "Mara watu 4+ watakapopiga kura za kutosha, makundi huonekana ikiwa kura zao zinawagawa zaidi ya vile ingetokea kwa bahati tu.",
   "r.singleGroup": "Hakuna makundi tofauti ya maoni yaliyoundwa. Washiriki wote wanaostahiki wanaonyeshwa kama kundi moja; hii haimaanishi kwamba kila kauli imekubaliwa na wote.",
   "r.groupLabel": "Kundi {label} · watu {size}",
   "r.groupChip": "Kundi {label} · {size}",

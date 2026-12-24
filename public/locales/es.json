@@ -105,7 +105,7 @@
   "r.mostlyDisagree": "Mayormente en desacuerdo",
   "r.groupsTitle": "Qué distingue a cada grupo",
   "r.groupsHint": "Las opiniones que mejor diferencian a cada grupo de los demás (verificadas estadísticamente).",
-  "r.groupsEmpty": "Los grupos aparecen automáticamente cuando 4 o más personas han votado lo suficiente.",
+  "r.groupsEmpty": "Cuando 4 o más personas han votado lo suficiente, aparecen grupos si sus votos las dividen más de lo que lo haría el azar.",
   "r.singleGroup": "Aún no se han formado grupos de opinión distinguibles. Todos los participantes que cumplen los criterios se muestran como un solo grupo; esto no implica un acuerdo unánime en cada opinión.",
   "r.groupLabel": "Grupo {label} · {size} personas",
   "r.groupChip": "Grupo {label} · {size}",

@@ -105,7 +105,7 @@
   "r.mostlyDisagree": "Meestal oneens",
   "r.groupsTitle": "Wat elke groep onderscheidt",
   "r.groupsHint": "De stellingen die elke groep het meest van de andere onderscheiden (statistisch getoetst).",
-  "r.groupsEmpty": "Groepen verschijnen automatisch zodra 4+ personen genoeg hebben gestemd.",
+  "r.groupsEmpty": "Zodra 4+ personen genoeg hebben gestemd, verschijnen er groepen als hun stemmen hen sterker verdelen dan het toeval zou doen.",
   "r.singleGroup": "Er zijn nog geen onderscheidbare meninggroepen gevormd. Alle deelnemers die in aanmerking komen worden als één groep getoond; dit betekent niet dat elke stelling unaniem wordt gesteund.",
   "r.groupLabel": "Groep {label} · {size} personen",
   "r.groupChip": "Groep {label} · {size}",

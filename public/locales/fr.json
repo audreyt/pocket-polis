@@ -105,7 +105,7 @@
   "r.mostlyDisagree": "Plutôt pas d'accord",
   "r.groupsTitle": "Ce qui distingue chaque groupe",
   "r.groupsHint": "Les propositions qui distinguent le plus chaque groupe des autres (testées statistiquement).",
-  "r.groupsEmpty": "Les groupes apparaissent automatiquement dès que 4 personnes ou plus ont suffisamment voté.",
+  "r.groupsEmpty": "Dès que 4 personnes ou plus ont suffisamment voté, des groupes apparaissent si leurs votes les divisent plus que ne le ferait le hasard.",
   "r.singleGroup": "Aucun groupe d'opinion distinct ne s'est formé. Tous les participants admissibles sont affichés comme un seul groupe ; cela ne signifie pas qu'ils sont tous d'accord sur chaque proposition.",
   "r.groupLabel": "Groupe {label} · {size} personnes",
   "r.groupChip": "Groupe {label} · {size}",

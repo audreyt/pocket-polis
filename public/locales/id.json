@@ -105,7 +105,7 @@
   "r.mostlyDisagree": "Sebagian besar tidak setuju",
   "r.groupsTitle": "Apa yang membedakan setiap kelompok",
   "r.groupsHint": "Pernyataan yang paling membedakan setiap kelompok dari yang lain (diuji secara statistik).",
-  "r.groupsEmpty": "Kelompok akan terbentuk otomatis setelah 4+ orang memberikan cukup suara.",
+  "r.groupsEmpty": "Setelah 4+ orang memberikan cukup suara, kelompok akan terbentuk jika perbedaan suara mereka lebih besar daripada sekadar kebetulan.",
   "r.singleGroup": "Belum terbentuk kelompok opini yang dapat dibedakan. Semua partisipan yang memenuhi syarat ditampilkan sebagai satu kelompok; ini tidak berarti kesepakatan bulat pada setiap pernyataan.",
   "r.groupLabel": "Kelompok {label} · {size} orang",
   "r.groupChip": "Kelompok {label} · {size}",

@@ -105,7 +105,7 @@
   "r.mostlyDisagree": "多数不同意",
   "r.groupsTitle": "各群体最具代表性的意见",
   "r.groupsHint": "这些意见最能将这个群体与其他群体区分开来（差异已经过统计检验）。",
-  "r.groupsEmpty": "至少有 4 人投下足够多的票后，会自动划分出意见群。",
+  "r.groupsEmpty": "至少有 4 人投下足够多的票后，如果他们的投票分歧超出偶然水平，就会划分出意见群。",
   "r.singleGroup": "尚未形成可区分的意见群，所有符合条件的参与者归为一个大群体；这并不意味着每条意见都获得了全体一致同意。",
   "r.groupLabel": "{label}群 · {size} 人",
   "r.groupChip": "{label}群 · {size}",
