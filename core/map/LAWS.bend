@@ -103,6 +103,23 @@ law one_cell_per_person:
   for +bins: K.Tree
   {List.length(&2, Nat, K.lookups(xs, bins, [])) == List.length(&2, K.Sample, xs) : Nat}
 
+def below_limit(ids: List<&2, Nat>, +k: Nat) -> Bool:
+  match ids:
+    case Nil{}:
+      True{}
+    case Con{g, rest}:
+      Nat.is_lt(g, k) && below_limit(rest, k)
+
+# The votes may support one group only. Then no split is even considered.
+law one_group_leaves_nothing_to_choose:
+  for +b: K.BaseSet
+  {K.candidates(1n, b) == [] : List<&2, Nat>}
+
+# They may support two. Then no split into three is considered.
+law two_groups_are_the_only_choice:
+  for +b: K.BaseSet
+  {below_limit(K.candidates(2n, b), 3n) == True{} : Bool}
+
 # Smoothing cannot revive a rejected candidate or split an empty shortlist.
 law no_qualifying_split_means_united:
   for +xs: List<&2, K.Sample>
@@ -158,13 +175,6 @@ def labels(out: K.Grouping) -> List<&2, Nat>:
 
 def label_count(out: K.Grouping) -> Nat:
   List.length(&2, Nat, labels(out))
-
-def below_limit(ids: List<&2, Nat>, +k: Nat) -> Bool:
-  match ids:
-    case Nil{}:
-      True{}
-    case Con{g, rest}:
-      Nat.is_lt(g, k) && below_limit(rest, k)
 
 def accounted(xs: List<&2, K.Sample>, out: K.Grouping) -> Bool:
   K.Grouping{+k, ids, cs, sil} = out
