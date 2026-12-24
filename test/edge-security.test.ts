@@ -2296,7 +2296,7 @@ describe("Edge HTTP Security Hardening", () => {
       expect(res.headers.get("Referrer-Policy")).toBe("no-referrer");
       await expect(res.text()).rejects.toThrow(/revoked/i);
       expect(checkExportPolicyGen).toHaveBeenCalledTimes(2);
-      expect(CANONICAL_LOCALES).toHaveLength(30);
+      expect(CANONICAL_LOCALES).toHaveLength(31);
     });
 
     it("X03-F4: streamed votes.csv excludes votes on non-approved statements for non-admins", async () => {

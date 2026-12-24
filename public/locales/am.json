@@ -203,7 +203,7 @@
   "a.aiModeration": "የAI ማጣለሪያ (Clef + Clairic)",
   "a.aiModOff": "ጠፍቷል (በእጅ ወይም በራስ-ሰር ማጽደቅ ማዋቀሪያ መሠረት)",
   "a.aiModAssist": "የAI ቅድመ-ፍተሻ + የሰው ግምገማ",
-  "a.aiModAuto": "ጠንካራ የAI ራስ-ሰር ቁጥጥር + በ30 ቋንቋዎች ራስ-ሰር ትርጉም",
+  "a.aiModAuto": "ጠንካራ የAI ራስ-ሰር ቁጥጥር + በ31 ቋንቋዎች ራስ-ሰር ትርጉም",
   "a.saved": "ተቀምጧል።",
   "a.saveFail": "ማስቀመጥ አልተሳካም፦ {msg}",
   "a.pendingTitle": "ለማጽደቅ በመጠባበቅ ላይ ({n})",

@@ -704,6 +704,7 @@ const NON_LATIN_LOCALES: ReadonlySet<CanonicalLocale> = new Set([
   "he",
   "uk",
   "ru",
+  "sr",
   "am",
 ]);
 const CHAT_TEMPLATE_TOKEN_RE = /<\|[a-z0-9_/-]{1,32}\|>/i;

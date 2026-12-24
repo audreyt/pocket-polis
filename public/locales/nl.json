@@ -203,7 +203,7 @@
   "a.aiModeration": "AI-moderatie (Clef + Clairic)",
   "a.aiModOff": "Uit (volgens de instelling voor handmatige of automatische goedkeuring)",
   "a.aiModAssist": "AI-voorscreening + menselijke beoordeling",
-  "a.aiModAuto": "Strikte automatische AI-filter + automatische vertaling in 30 talen",
+  "a.aiModAuto": "Strikte automatische AI-filter + automatische vertaling in 31 talen",
   "a.saved": "Opgeslagen.",
   "a.saveFail": "Opslaan mislukt: {msg}",
   "a.pendingTitle": "Wachten op goedkeuring ({n})",

@@ -222,6 +222,8 @@ function $base(_lang_0) {
     return "uk";
   } else if (_lang_0.$ === "Ru") {
     return "ru";
+  } else if (_lang_0.$ === "Sr") {
+    return "sr";
   } else if (_lang_0.$ === "Tr") {
     return "tr";
   } else if (_lang_0.$ === "Sv") {
@@ -259,7 +261,7 @@ function $code(_loc_0) {
 }
 
 function $left() {
-  return {$: "Con", "head": {$: "Local", "lang": {$: "En"}}, "tail": {$: "Con", "head": {$: "Taiwan"}, "tail": {$: "Con", "head": {$: "Mainland"}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Ja"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Ko"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Vi"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Th"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Id"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Ms"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Tl"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Hi"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Bn"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Ta"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Es"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Pt"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Fr"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "De"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "It"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Nl"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Pl"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Uk"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Ru"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Tr"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Sv"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Sw"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Am"}}, "tail": {$: "Nil"}}}}}}}}}}}}}}}}}}}}}}}}}}};
+  return {$: "Con", "head": {$: "Local", "lang": {$: "En"}}, "tail": {$: "Con", "head": {$: "Taiwan"}, "tail": {$: "Con", "head": {$: "Mainland"}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Ja"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Ko"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Vi"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Th"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Id"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Ms"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Tl"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Hi"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Bn"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Ta"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Es"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Pt"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Fr"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "De"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "It"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Nl"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Pl"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Uk"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Ru"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Sr"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Tr"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Sv"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Sw"}}, "tail": {$: "Con", "head": {$: "Local", "lang": {$: "Am"}}, "tail": {$: "Nil"}}}}}}}}}}}}}}}}}}}}}}}}}}}};
 }
 
 function $right() {

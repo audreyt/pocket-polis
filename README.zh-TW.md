@@ -47,7 +47,7 @@ npm run validate:opendata   # 以四場公開的 Polis 討論，與官方分群�
 - **審核**：核准或退回意見、開關討論
 - **即時計算**：平均插補 → PCA（power iteration、sparsity-aware projection）→ k-means（silhouette 選 2–5 群，含 k-smoothing 讓群數在重新整理間保持穩定；運氣就能解釋的差異不分群）→ 各群代表性意見（repness＋比例檢定）→ 跨群共識——全部在 Worker 內完成
 - **結果頁與 AI 審議綜整**：含群體輪廓的即時意見地圖、「你在這裡」、議題分類焦點、跨群共通價值與關鍵張力分析附精確引用（原生 Cloudflare Workers AI `@cf/google/gemma-4-26b-a4b-it`）、各群代表意見、共識清單、匿名化 CSV 匯出（含 pol.is 相容的 `comments.csv`，可直接上傳 [Sensemaker](https://make.vtaiwan.tw/) 做 AI 綜整）
-- **雙語**：完整中英介面（`?lang=`，自動偵測）
+- **多語**：完整 31 種語言介面，包含塞爾維亞語（`?lang=`，自動偵測）
 
 ## 架構
 

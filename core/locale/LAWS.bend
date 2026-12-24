@@ -7,7 +7,7 @@ law canonical_tags_are_fixed:
   for +loc: K.Locale
   {K.choose(K.key(loc)) == loc : K.Locale}
 
-# Even an arbitrary request can only yield one of the thirty public codes
+# Even an arbitrary request can only yield one of the thirty-one public codes
 # or the empty result. A region supplied by a client cannot leak into a key.
 law only_public_codes:
   for +loc: K.Locale
@@ -22,7 +22,8 @@ law only_public_codes:
     || String.eq(K.code(loc), "fr") || String.eq(K.code(loc), "de")
     || String.eq(K.code(loc), "it") || String.eq(K.code(loc), "nl")
     || String.eq(K.code(loc), "pl") || String.eq(K.code(loc), "uk")
-    || String.eq(K.code(loc), "ru") || String.eq(K.code(loc), "tr")
+    || String.eq(K.code(loc), "ru") || String.eq(K.code(loc), "sr")
+    || String.eq(K.code(loc), "tr")
     || String.eq(K.code(loc), "sv") || String.eq(K.code(loc), "sw")
     || String.eq(K.code(loc), "am") || String.eq(K.code(loc), "ar")
     || String.eq(K.code(loc), "fa") || String.eq(K.code(loc), "he")

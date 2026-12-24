@@ -203,7 +203,7 @@
   "a.aiModeration": "Moderacja AI (Clef + Clairic)",
   "a.aiModOff": "Wyłączona (według ustawienia automatycznego lub ręcznego zatwierdzania)",
   "a.aiModAssist": "Wstępna weryfikacja AI + przegląd przez człowieka",
-  "a.aiModAuto": "Automatyczna weryfikacja AI + automatyczne tłumaczenie na 30 języków",
+  "a.aiModAuto": "Automatyczna weryfikacja AI + automatyczne tłumaczenie na 31 języków",
   "a.saved": "Zapisano.",
   "a.saveFail": "Nie udało się zapisać: {msg}",
   "a.pendingTitle": "Oczekujące na zatwierdzenie ({n})",

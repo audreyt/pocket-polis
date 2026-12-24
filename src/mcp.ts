@@ -95,15 +95,15 @@ const admissionTokenSchema = z
 
 const titleTranslationsSchema = z
   .partialRecord(canonicalLocaleSchema, z.string().min(1).max(120))
-  .refine((obj) => Object.keys(obj).length <= CANONICAL_LOCALES.length, "at most 30 canonical locales allowed");
+  .refine((obj) => Object.keys(obj).length <= CANONICAL_LOCALES.length, "at most 31 canonical locales allowed");
 
 const descriptionTranslationsSchema = z
   .partialRecord(canonicalLocaleSchema, z.string().max(2000))
-  .refine((obj) => Object.keys(obj).length <= CANONICAL_LOCALES.length, "at most 30 canonical locales allowed");
+  .refine((obj) => Object.keys(obj).length <= CANONICAL_LOCALES.length, "at most 31 canonical locales allowed");
 
 const seedTranslationsSchema = z
   .partialRecord(canonicalLocaleSchema, z.array(z.string().max(door.seed_length())).max(door.cap({ $: "Seeds" })))
-  .refine((obj) => Object.keys(obj).length <= CANONICAL_LOCALES.length, "at most 30 canonical locales allowed");
+  .refine((obj) => Object.keys(obj).length <= CANONICAL_LOCALES.length, "at most 31 canonical locales allowed");
 
 const listSchema = z.object({
   scope: z

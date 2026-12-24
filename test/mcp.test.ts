@@ -261,7 +261,7 @@ describe("MCP authorization and surface", () => {
     }
   });
 
-  it("invalidates base and all 30 canonical localized public cache entries after moderation/settings changes", async () => {
+  it("invalidates base and all 31 canonical localized public cache entries after moderation/settings changes", async () => {
     const deleteEntry = vi.fn().mockResolvedValue(true);
     vi.stubGlobal("caches", { default: { delete: deleteEntry } });
 
@@ -284,7 +284,7 @@ describe("MCP authorization and surface", () => {
     }
   });
 
-  it("invalidates translatedPairs /translate keys in addition to base and 30-locale keys", async () => {
+  it("invalidates translatedPairs /translate keys in addition to base and 31-locale keys", async () => {
     const deleteEntry = vi.fn().mockResolvedValue(true);
     vi.stubGlobal("caches", { default: { delete: deleteEntry } });
 

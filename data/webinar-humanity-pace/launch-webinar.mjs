@@ -5,11 +5,11 @@
  * Usage:
  *   node data/webinar-humanity-pace/launch-webinar.mjs
  *     Dry-run by default: validates seed-pack.json (the 14 canonical webinar
- *     statements, all 30 canonical locales, and character limits <= 100/120 title,
+ *     statements, all 31 canonical locales, and character limits <= 100/120 title,
  *     <= 180 EN seed, <= 280 all locales).
  *
  *   node data/webinar-humanity-pace/launch-webinar.mjs --execute --base http://127.0.0.1:8787
- *     Creates the conversation on the target Pocket Polis deployment, ensures all 30
+ *     Creates the conversation on the target Pocket Polis deployment, ensures all 31
  *     translations are persisted, verifies ?lang=ar and ?lang=zh-TW responses, and
  *     prints the one-time admin URL ONLY to stderr.
  *
@@ -53,6 +53,7 @@ export const CANONICAL_LOCALES = [
   "pl",
   "uk",
   "ru",
+  "sr",
   "tr",
   "sv",
   "sw",
@@ -277,7 +278,7 @@ async function main() {
       [
         "Usage: node data/webinar-humanity-pace/launch-webinar.mjs [--execute --base <url>] [--allow-prod] [--pack balanced18] [--lightning]",
         "",
-        "Dry-run by default: validates seed-pack.json (the 14 canonical webinar seeds, 30 locales, char limits) and prints payload summary.",
+        "Dry-run by default: validates seed-pack.json (the 14 canonical webinar seeds, 31 locales, char limits) and prints payload summary.",
       ].join("\n"),
     );
     return;
@@ -300,7 +301,7 @@ async function main() {
   console.log("Validation PASSED (dry-run summary):");
   console.log(`  Pack:         ${path.relative(process.cwd(), opts.packPath)}`);
   console.log(`  Mode:         ${opts.lightning && isBackup18 ? "balanced18 lightning (12 seeds)" : `${payload.seedStatements.length} seeds`}`);
-  console.log(`  Locales:      ${Object.keys(payload.seedTranslations).length}/30 canonical locales`);
+  console.log(`  Locales:      ${Object.keys(payload.seedTranslations).length}/${CANONICAL_LOCALES.length} canonical locales`);
   console.log(`  Title (EN):   "${payload.title}" (${validation.stats.titleEnLen} chars <= 100)`);
   console.log(`  Desc (EN):    ${validation.stats.descEnLen} chars (<= 2000)`);
   console.log(`  Seeds:        ${payload.seedStatements.length} statements (max EN ${validation.stats.maxEnStmtLen} <= 180; max any locale ${validation.stats.maxAnyStmtLen} <= 280)`);

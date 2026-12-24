@@ -17,7 +17,7 @@ The Worker's decisions are written in [Bend](https://github.com/bendlang/bend) a
 | `map` | projection, k-means, silhouette, the number of groups | 46 |
 | `chance` | how votes are dealt again at random, and how many groups the real votes support | 20 |
 | `text` | CSV quoting, spreadsheet formulas, published times, the calendar | 53 |
-| `locale` | the 30 languages, text cleaning, cache lifetimes | 26 |
+| `locale` | the 31 languages, text cleaning, cache lifetimes | 26 |
 
 ## Files
 

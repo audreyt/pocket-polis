@@ -203,7 +203,7 @@
   "a.aiModeration": "AI 검토 (Clef + Clairic)",
   "a.aiModOff": "끔 (수동 또는 자동 승인 설정 사용)",
   "a.aiModAssist": "AI 사전 검토 + 사람 검토",
-  "a.aiModAuto": "엄격한 AI 자동 검토 + 30개 언어 자동 번역",
+  "a.aiModAuto": "엄격한 AI 자동 검토 + 31개 언어 자동 번역",
   "a.saved": "저장되었습니다.",
   "a.saveFail": "저장할 수 없습니다: {msg}",
   "a.pendingTitle": "승인 대기 ({n})",

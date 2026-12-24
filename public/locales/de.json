@@ -203,7 +203,7 @@
   "a.aiModeration": "KI-Moderation (Clef + Clairic)",
   "a.aiModOff": "Aus (gemäß Einstellung für manuelle Freigabe oder automatische Veröffentlichung)",
   "a.aiModAssist": "KI-Vorprüfung + menschliche Prüfung",
-  "a.aiModAuto": "Strenges automatisches KI-Gate + automatische Übersetzung in 30 Sprachen",
+  "a.aiModAuto": "Strenges automatisches KI-Gate + automatische Übersetzung in 31 Sprachen",
   "a.saved": "Gespeichert.",
   "a.saveFail": "Speichern fehlgeschlagen: {msg}",
   "a.pendingTitle": "Warten auf Freigabe ({n})",

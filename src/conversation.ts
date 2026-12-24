@@ -384,7 +384,7 @@ export const SYNTHESIS_PREWARM_IMMEDIATE_COUNT = 8;
 export const SYNTHESIS_PREWARM_TAIL_DELAY_SECONDS = 10;
 const CONVERSATION_ID_RE = /^[a-z0-9]{10}$/;
 
-/** High-traffic webinar locales first, covering all 30 canonical locales. */
+/** High-traffic webinar locales first, covering all 31 canonical locales. */
 export const SYNTHESIS_PREWARM_LOCALE_PRIORITY: readonly CanonicalLocale[] = [
   "zh-TW",
   "en",
@@ -400,6 +400,7 @@ export const SYNTHESIS_PREWARM_LOCALE_PRIORITY: readonly CanonicalLocale[] = [
   "id",
   "it",
   "ru",
+  "sr",
   "vi",
   "th",
   "tr",
@@ -3713,7 +3714,7 @@ export class Conversation extends DurableObject<Env> {
     return this.listSidsForTranslationRefresh(token, requestedSids, force, trusted, now);
   }
 
-  /** Queue 消費者用：批次寫入 29 語系 AI 翻譯，保留既有人工作業翻譯不被覆蓋 */
+  /** Queue 消費者用：批次寫入 30 語系 AI 翻譯，保留既有人工作業翻譯不被覆蓋 */
   async saveAiStatementTranslations(
     sid: number,
     translations: Record<string, string>,

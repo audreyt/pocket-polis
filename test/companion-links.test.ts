@@ -78,7 +78,7 @@ describe("Companion Reading Links", () => {
     vi.restoreAllMocks();
   });
 
-  it("provides localized note and Beyond + Noema links for all 30 canonical locales on mmjan4nhog@polis.tw", () => {
+  it("provides localized note and Beyond + Noema links for all 31 canonical locales on mmjan4nhog@polis.tw", () => {
     for (const loc of CANONICAL_LOCALES) {
       const res = resolveCompanionReading("mmjan4nhog", loc, "polis.tw");
       expect(res).not.toBeNull();

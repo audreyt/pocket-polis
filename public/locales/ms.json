@@ -203,7 +203,7 @@
   "a.aiModeration": "Moderasi AI (Clef + Clairic)",
   "a.aiModOff": "Dimatikan (gunakan tetapan kelulusan manual atau automatik)",
   "a.aiModAssist": "Saringan awal AI + semakan manusia",
-  "a.aiModAuto": "Gerbang automatik AI yang ketat + terjemahan automatik 30 bahasa",
+  "a.aiModAuto": "Gerbang automatik AI yang ketat + terjemahan automatik 31 bahasa",
   "a.saved": "Disimpan.",
   "a.saveFail": "Gagal menyimpan: {msg}",
   "a.pendingTitle": "Menunggu kelulusan ({n})",

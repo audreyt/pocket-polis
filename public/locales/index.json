@@ -25,6 +25,7 @@
   { "code": "pl", "name": "Polish", "nativeName": "Polski", "dir": "ltr" },
   { "code": "uk", "name": "Ukrainian", "nativeName": "Українська", "dir": "ltr" },
   { "code": "ru", "name": "Russian", "nativeName": "Русский", "dir": "ltr" },
+  { "code": "sr", "name": "Serbian", "nativeName": "Српски", "dir": "ltr" },
   { "code": "tr", "name": "Turkish", "nativeName": "Türkçe", "dir": "ltr" },
   { "code": "sv", "name": "Swedish", "nativeName": "Svenska", "dir": "ltr" },
   { "code": "sw", "name": "Swahili", "nativeName": "Kiswahili", "dir": "ltr" },
