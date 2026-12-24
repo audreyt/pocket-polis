@@ -174,7 +174,14 @@ describe("10k+ scale benchmark & mathematical fidelity", () => {
     }
   });
 
-  it("50,000 participants x 20 statements (1,000,000 votes) scales cleanly in < 2000ms", () => {
+  // Four times as many votes as a conversation ever analyses at once (RECOMPUTE_MAX_VOTES), so
+  // the time limit is a relation and does not depend on the machine.
+  it("50,000 participants x 20 statements (1,000,000 votes) take less than ten times as long as a tenth of them", () => {
+    const tenth = buildPlantedDataset(5_000, 20, 998877);
+    const t = performance.now();
+    computeMath({ conversationId: "scale-5k", ...tenth, computedAt: 1700000000, includePidPoints: false });
+    const tenthMs = performance.now() - t;
+
     const { statementIds, votes } = buildPlantedDataset(50_000, 20, 998877);
     const t0 = performance.now();
     const res = computeMath({
@@ -188,10 +195,10 @@ describe("10k+ scale benchmark & mathematical fidelity", () => {
     const jsonBytes = new TextEncoder().encode(JSON.stringify(privacySafeMathResult(res.publicResult))).byteLength;
 
     console.log(
-      `[bench-50k] elapsed=${elapsedMs.toFixed(1)}ms, json=${(jsonBytes / 1024).toFixed(2)}KB, k=${res.publicResult.k}`,
+      `[bench-50k] elapsed=${elapsedMs.toFixed(1)}ms, a tenth=${tenthMs.toFixed(1)}ms, json=${(jsonBytes / 1024).toFixed(2)}KB, k=${res.publicResult.k}`,
     );
 
-    expect(elapsedMs).toBeLessThan(2000);
+    expect(elapsedMs).toBeLessThan(10 * tenthMs);
     expect(jsonBytes).toBeLessThan(100 * 1024);
     expect(res.publicResult.k).toBe(3);
     expect(res.publicResult.pointsTotal).toBe(50_000);
