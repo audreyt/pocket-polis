@@ -105,7 +105,7 @@
   "r.mostlyDisagree": "W większości nie zgadzają się",
   "r.groupsTitle": "Co wyróżnia każdą grupę",
   "r.groupsHint": "Tezy, które najbardziej odróżniają każdą grupę od pozostałych (test statystyczny).",
-  "r.groupsEmpty": "Grupy pojawią się automatycznie, gdy co najmniej 4 osoby oddadzą wystarczająco dużo głosów.",
+  "r.groupsEmpty": "Gdy co najmniej 4 osoby oddadzą wystarczająco dużo głosów, pojawią się grupy, o ile głosy różnią się bardziej, niż wynikałoby to z przypadku.",
   "r.singleGroup": "Nie ukształtowały się jeszcze wyróżniające się grupy opinii. Wszyscy kwalifikujący się uczestnicy są pokazani jako jedna grupa; nie oznacza to jednogłośnej zgody co do każdej tezy.",
   "r.groupLabel": "Grupa {label} · osób: {size}",
   "r.groupChip": "Grupa {label} · {size}",

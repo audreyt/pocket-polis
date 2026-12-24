@@ -105,7 +105,7 @@
   "r.mostlyDisagree": "Majoriti tidak setuju",
   "r.groupsTitle": "Apa yang membezakan setiap kumpulan",
   "r.groupsHint": "Pernyataan yang paling membezakan setiap kumpulan daripada yang lain (diuji secara statistik).",
-  "r.groupsEmpty": "Kumpulan akan muncul secara automatik setelah 4+ orang mengundi secukupnya.",
+  "r.groupsEmpty": "Setelah 4+ orang mengundi secukupnya, kumpulan akan muncul jika perbezaan undi mereka lebih besar daripada sekadar kebetulan.",
   "r.singleGroup": "Tiada kumpulan pendapat yang dapat dibezakan telah terbentuk. Semua peserta yang layak dipaparkan sebagai satu kumpulan; ini tidak bermakna persetujuan sebulat suara terhadap setiap pernyataan.",
   "r.groupLabel": "Kumpulan {label} · {size} orang",
   "r.groupChip": "Kumpulan {label} · {size}",

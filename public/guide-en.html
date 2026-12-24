@@ -42,7 +42,7 @@
     <ul>
       <li>Settings that need named speech or formal votes (everything here is anonymous).</li>
       <li>Adversarial public controversies with ballot-stuffing incentives (use official pol.is or identity-verified tools).</li>
-      <li>Groups of two or three (just talk; clustering starts at 4 participants).</li>
+      <li>Groups of two or three (just talk; comparing starts at 4 participants).</li>
     </ul>
   </div>
 
@@ -71,8 +71,8 @@
   <h2>Numbers and timing</h2>
   <div class="card">
     <ul>
-      <li><strong>From 4 participants</strong> clustering begins (each must vote past the threshold: all statements when there are fewer than 7, otherwise 7).</li>
-      <li><strong>Above ~20</strong> the map stabilizes; <strong>above ~50</strong> the representative and consensus lists become reliable.</li>
+      <li><strong>From 4 participants</strong> comparing begins (each must vote past the threshold: all statements when there are fewer than 7, otherwise 7).</li>
+      <li>Groups appear only if the votes divide people more than luck would: with <strong>about 40</strong> people, clear camps are almost always found; with <strong>fewer than 20</strong>, you will mostly see one group. <strong>Above ~50</strong> the representative and consensus lists become reliable.</li>
       <li>Live workshops: <strong>10–20 minutes of voting</strong> (20–40 statements). Async online: run 3–7 days with one mid-way reminder.</li>
       <li>The system is designed for hundreds to low thousands of participants and hundreds of statements.</li>
     </ul>
@@ -97,6 +97,7 @@
   <h2 id="how-it-works">How the map is computed</h2>
   <div class="card">
     <p>Imagine laying out each person's full voting record in a row. The more similarly two people voted, the closer they are placed; flattened into a two-dimensional map, people who voted alike sit together, and the system circles the clusters into groups (it tries 2 to 5 groups and keeps the cleanest split).</p>
+    <p>In a small poll, luck alone makes some people look alike. So before drawing groups, the system deals the votes on every statement again, at random, among the people who answered it, 99 times. If one of these deals divides people <strong>as much as the real votes do</strong>, no groups are drawn and everybody is shown together.</p>
     <p>A group's "distinctive statements" are the ones where that group's voting differs <strong>most</strong> from everyone else — with a statistical test guarding against flukes. "Common ground" is the statements <strong>every group</strong> leans toward agreeing with; if even one group doesn't, it stays off the list.</p>
     <p>On the tension side, Pocket Polis complements common ground and bridging rank with a <strong>Diverse tension spectrum</strong>: each contested statement's agree and disagree sides are treated as separate candidate stances, then selected with proportional representation budgets and ε-neighborhood deduplication so the surfaced 4–5 stances cover distinct viewpoints without redundancy (credit: DiverseBJR — Hafid, Berriche &amp; Cointet 2026, arXiv:2602.15439).</p>
     <p class="muted">The method is reimplemented from the published Polis literature and validated against official open conversation data (our clustering closely matches the official runs). For the math: <a href="https://github.com/audreyt/pocket-polis/blob/main/docs/algorithm.md">algorithm notes</a>, <a href="https://github.com/audreyt/pocket-polis/blob/main/docs/validation-opendata.md">validation report</a>.</p>

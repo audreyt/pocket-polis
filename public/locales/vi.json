@@ -105,7 +105,7 @@
   "r.mostlyDisagree": "Đa số không đồng ý",
   "r.groupsTitle": "Điều làm nên nét riêng của từng nhóm",
   "r.groupsHint": "Những ý kiến phân biệt rõ nhất mỗi nhóm với các nhóm khác (đã kiểm định thống kê).",
-  "r.groupsEmpty": "Các nhóm sẽ tự động xuất hiện khi từ 4 người trở lên đã bỏ đủ phiếu.",
+  "r.groupsEmpty": "Khi từ 4 người trở lên đã bỏ đủ phiếu, các nhóm sẽ xuất hiện nếu phiếu của họ khác nhau nhiều hơn mức ngẫu nhiên.",
   "r.singleGroup": "Chưa hình thành các nhóm ý kiến có thể phân biệt được. Tất cả người tham gia đủ điều kiện được hiển thị trong một nhóm; điều này không có nghĩa là mọi ý kiến đều được đồng thuận.",
   "r.groupLabel": "Nhóm {label} · {size} người",
   "r.groupChip": "Nhóm {label} · {size}",

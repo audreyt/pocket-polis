@@ -105,7 +105,7 @@
   "r.mostlyDisagree": "Håller mestadels inte med",
   "r.groupsTitle": "Det som kännetecknar varje grupp",
   "r.groupsHint": "De utsagor som mest skiljer varje grupp från de övriga (statistiskt testade).",
-  "r.groupsEmpty": "Grupper visas automatiskt när 4+ personer har röstat tillräckligt mycket.",
+  "r.groupsEmpty": "När 4+ personer har röstat tillräckligt mycket visas grupper om rösterna skiljer dem åt mer än slumpen skulle göra.",
   "r.singleGroup": "Inga särskiljbara åsiktsgrupper har bildats. Alla kvalificerade deltagare visas som en enda grupp; detta innebär inte att alla är eniga om varje utsaga.",
   "r.groupLabel": "Grupp {label} · {size} personer",
   "r.groupChip": "Grupp {label} · {size}",

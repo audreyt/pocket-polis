@@ -105,7 +105,7 @@
   "r.mostlyDisagree": "Majoritariamente discordam",
   "r.groupsTitle": "O que distingue cada grupo",
   "r.groupsHint": "As afirmações que mais diferenciam cada grupo dos demais (testadas estatisticamente).",
-  "r.groupsEmpty": "Os grupos aparecem automaticamente quando 4 ou mais pessoas tiverem votado o suficiente.",
+  "r.groupsEmpty": "Quando 4 ou mais pessoas tiverem votado o suficiente, os grupos aparecem se os votos as dividirem mais do que o acaso dividiria.",
   "r.singleGroup": "Ainda não se formaram grupos de opinião distinguíveis. Todos os participantes elegíveis aparecem como um único grupo; isso não implica concordância unânime em todas as afirmações.",
   "r.groupLabel": "Grupo {label} · {size} pessoas",
   "r.groupChip": "Grupo {label} · {size}",
