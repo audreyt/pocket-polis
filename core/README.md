@@ -39,7 +39,17 @@ npm run core:check     # prove again and compare with the committed files
 npm test               # a contract test refuses a stale module or a wrong declaration
 ```
 
-Both need Bend 2.0.41 on the `PATH`. `npm run check` and a deployment need only the committed files.
+Both need Bend 2.0.41 on the `PATH`, and the first run needs Lean 4.34.0, with which Bend builds its proof kernel. `npm run check` and a deployment need only the committed files. CI proves every kernel again on each push, and [its workflow](../.github/workflows/ci.yml) shows how to set up both.
+
+## Are the laws worth something?
+
+```bash
+npm run core:faults    # break the kernels in 26 ways, about 10 seconds
+```
+
+Each fault is a mistake that somebody could make: a changed vote that no longer takes the old answer back, a group of two that publishes its votes, an AI that publishes what a host should decide on. For each one the script checks an example. The law holds on the real kernel, and on the broken one what it promises is false. Then Bend refuses the proofs. All 26 faults are caught, two in every kernel.
+
+## A second checker
 
 The same kernels can be proved a second time in [Rattle](https://github.com/anthropics/rattle), from a translation by [bend2rattle](https://github.com/audreyt/bend2rattle):
 
@@ -50,12 +60,26 @@ node scripts/core.mjs roundtrip /tmp/crates       # one Rattle crate per kernel,
 
 The roundtrip turns every crate back into Bend, where a proof shows for every input that its functions and laws mean the same as the kernel's. That concerns the specifications in the crate. Rattle then proves that the Rust code meets them, and proves the laws again. It finds the proofs by itself and uses no axioms. Rattle runs on x86-64 Linux only.
 
+On December 24, 2026, Rattle proved all 13 kernels with their 514 laws, in 4 to 8 seconds each. It refused all 26 broken kernels, and each time the planted law was among those that it named. For the two broken versions of `map` only that law was translated.
+
 ## What the laws do not cover
 
 - **Bend's JavaScript.** The laws hold for the kernel. That the emitted code does the same is tested against the TypeScript it replaced, not proved.
 - **The adapters.** Reading a row, rounding a fraction and picking the right statement happen in TypeScript.
 - **Floating point.** Laws about `axes` concern the sums over the votes, and laws about `map` counting, grouping and choosing. How exact a coordinate is was measured: at most 0.0001 away from the 64-bit code.
 - **The bridging scores.** The alternating least squares in `src/math/bridging.ts` stay in TypeScript, because Bend needs a second for a million votes.
+
+## What the proofs cost
+
+The kernels replaced TypeScript that did the same work faster. Time for one full analysis, median of seven runs on an Apple M5 Max:
+
+| Public dataset | Votes | Before, at `cdce690` | Proved |
+|---|---:|---:|---:|
+| `american-assembly.bowling-green` | 225,040 | 123 ms | 382 ms |
+| `vtaiwan.uberx` | 49,348 | 61 ms | 132 ms |
+| `brexit-consensus` | 5,303 | 17 ms | 38 ms |
+
+[docs/whole-service.md](../docs/whole-service.md) says why this has to become as fast as before.
 
 ## Traps
 

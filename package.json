@@ -26,6 +26,7 @@
     "types": "wrangler types",
     "core:build": "node scripts/core.mjs build",
     "core:check": "node scripts/core.mjs check",
+    "core:faults": "node scripts/core-faults.mjs",
     "validate:opendata": "tsx scripts/validate-opendata.ts",
     "test": "vitest run",
     "check": "npm run typecheck && npm test && npm run deploy:dry"
