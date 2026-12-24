@@ -603,10 +603,20 @@ def align(pass: Bool, xs: List<&2, Sample>, links: List<&2, Nat>, k: Nat, sil: F
 def floor_met(sil: F32) -> Bool:
   F32.is_ge(sil, 0.25)
 
-def assess(+run: Run, xs: List<&2, Sample>, b: BaseSet, k: Nat) -> Choice:
+# Every base centre counts once here, however many people it stands for. Counted
+# by people, a centre sits at distance zero from its own copies, and the open
+# Polis data then splits into more groups than the official runs find.
+def level(xs: List<&2, Sample>) -> List<&2, Sample>:
+  match xs:
+    case Nil{}:
+      []
+    case Con{Sample{p, w}, rest}:
+      Sample{p, 1.0} <> level(rest)
+
+def assess(+run: Run, xs: List<&2, Sample>, b: BaseSet, +k: Nat) -> Choice:
   match run b:
-    case Run{Fit{ids, cs, ss, moved}, loss} BaseSet{+ps, links}:
-      +sil = silhouettes(ps, ids, ps, ids, ss, Average{0.0, 0.0})
+    case Run{Fit{+ids, cs, +ss, moved}, loss} BaseSet{ps, links}:
+      +sil = silhouette(level(ps), ids, k)
       align(floor_met(sil) && populated(ss), xs, links, k, sil, Fit{ids, cs, ss, moved})
 
 def candidate(xs: List<&2, Sample>, +b: BaseSet, k: Nat, rounds: List<&2, List<&2, F32>>) -> Choice:

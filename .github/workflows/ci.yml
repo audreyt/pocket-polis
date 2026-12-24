@@ -39,3 +39,78 @@ jobs:
 
       - name: Verify generated Wrangler types are in sync
         run: npx wrangler types --check
+
+  proofs:
+    name: Proofs, planted faults and open data
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      BEND_VERSION: "2.0.41" # as in core/core.lock.json
+      BEND_SHA256: dd76436bd4f9fca944ca3a9afe5c4bfeb1d0049ec82186f174da470ffb73e25b
+      BEND_NO_TELEMETRY: "1"
+      LEAN_SHA256: caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+
+      - name: Install the pinned Bend
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o bend.tar.gz "https://github.com/bendlang/bend/releases/download/v$BEND_VERSION/bend-$BEND_VERSION-linux-x64.tar.gz"
+          echo "$BEND_SHA256  bend.tar.gz" | sha256sum --check
+          mkdir -p ~/.bend
+          tar -xzf bend.tar.gz -C ~/.bend --strip-components 1
+          echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
+
+      # Bend checks its proofs once more with a kernel written in Lean, and builds it on first use.
+      - name: Keep the proof kernel between runs
+        id: kernel
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.bend/bendtt
+          key: bendtt-${{ runner.os }}-${{ env.BEND_VERSION }}
+
+      - name: Fetch Lean to build the proof kernel
+        if: steps.kernel.outputs.cache-hit != 'true'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o lean.tar.zst https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst
+          echo "$LEAN_SHA256  lean.tar.zst" | sha256sum --check
+          tar --zstd -xf lean.tar.zst
+          echo "$PWD/lean-4.34.0-linux/bin" >> "$GITHUB_PATH"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prove every rule and compare the emitted code
+        run: npm run core:check
+
+      - name: Break the core in 26 ways
+        run: npm run core:faults
+
+      - name: Compare the groups with the official ones on open data
+        run: npm run validate:opendata
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: audreyt/bend2rattle
+          ref: cfb891bf3388b00dc41b820646a98569050d9b3b
+          path: .bend2rattle
+          persist-credentials: false
+
+      - name: Translate the core for the second checker and prove that it means the same
+        run: |
+          (cd .bend2rattle && bun install --frozen-lockfile && bun run setup)
+          BEND2RATTLE_ROOT="$PWD/.bend2rattle" node scripts/core.mjs roundtrip "$RUNNER_TEMP/crates"

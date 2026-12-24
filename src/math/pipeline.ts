@@ -95,6 +95,11 @@ export function computeMath(input: PipelineInput): PipelineOutput {
     }
   }
 
+  // 純雜訊的第一主成分最多解釋 (1+√(陳述數/人數))²/陳述數 的變異（Marchenko–Pastur 上緣）。
+  // 陳述越多，真實陣營占的比例也越低：Bowling Green 有 607 句，官方的兩群只解釋 5.7%，
+  // 仍是雜訊的 13 倍。門檻因此取一成與「雜訊的三倍」之中較低者；30 句以下的討論一律是一成。
+  const noiseShare = (1 + Math.sqrt(nS / matrix.pids.length)) ** 2 / nS;
+
   const passesFullSpaceGuard = (candidateAssignments: number[], kGroups: number): boolean => {
     if (totalFullSpaceVar <= 1e-10 || nFullSpaceCells === 0) return false;
     const sums = new Float64Array(kGroups * nS);
@@ -124,7 +129,7 @@ export function computeMath(input: PipelineInput): PipelineOutput {
     }
 
     return !(
-      between / totalFullSpaceVar < 0.1 ||
+      between / totalFullSpaceVar < Math.min(0.1, 3 * noiseShare * Math.min(kGroups - 1, 2)) ||
       (totalFullSpaceVar / nFullSpaceCells < 0.15 && between / nFullSpaceCells < 0.08)
     );
   };

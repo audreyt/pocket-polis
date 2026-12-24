@@ -378,7 +378,7 @@ function synthesisCitesUnapprovedStatements(synthesis: SensemakingSynthesis, app
 }
 /** 已為此 revision 送過 Queue 訊息（送件失敗時清除）。防止逾時任務被同一 revision 重複送件。 */
 const SYNTHESIS_ENQUEUED_REVISION_KEY = "synthesis_enqueued_revision";
-const MATH_CACHE_SCHEMA_VERSION = 7;
+const MATH_CACHE_SCHEMA_VERSION = 8;
 const SYNTHESIS_PREWARM_BATCH_SIZE = 25;
 export const SYNTHESIS_PREWARM_IMMEDIATE_COUNT = 8;
 export const SYNTHESIS_PREWARM_TAIL_DELAY_SECONDS = 10;

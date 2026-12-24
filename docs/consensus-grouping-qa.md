@@ -1,5 +1,7 @@
 # Consensus grouping verification
 
+> A record of the change of November 30, 2026. The thresholds below have changed since. The current ones are in [algorithm.md](algorithm.md), section 3.
+
 This branch starts at audreyt/pocket-polis main
 `f4d56c5783a2d0cefe8aed517a462860b9431c31`.
 

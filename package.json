@@ -2,7 +2,7 @@
   "name": "@audreyt/pocket-polis",
   "version": "0.1.0",
   "private": true,
-  "description": "Pocket Polis (口袋審議): a lightweight Polis, designed and deployable in one step by AI agents — a complete wikisurvey round on a single Cloudflare Worker, no server to host",
+  "description": "Pocket Polis (口袋審議): a lightweight Polis, designed and deployable in one step by AI agents — a complete wikisurvey round on a single Cloudflare Worker, with proved decisions and no server to host",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -26,7 +26,10 @@
     "types": "wrangler types",
     "core:build": "node scripts/core.mjs build",
     "core:check": "node scripts/core.mjs check",
-    "test": "vitest run",
+    "core:faults": "node scripts/core-faults.mjs",
+    "validate:opendata": "tsx scripts/validate-opendata.ts",
+    "test": "vitest run --exclude test/math-scale-10k.test.ts && npm run test:speed",
+    "test:speed": "vitest run test/math-scale-10k.test.ts",
     "check": "npm run typecheck && npm test && npm run deploy:dry"
   },
   "devDependencies": {
