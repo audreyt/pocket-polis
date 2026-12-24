@@ -55,7 +55,7 @@ Each fault is a mistake that somebody could make: a changed vote that no longer 
 The same kernels can be proved a second time in [Rattle](https://github.com/anthropics/rattle), from a translation by [bend2rattle](https://github.com/audreyt/bend2rattle):
 
 ```bash
-export BEND2RATTLE_ROOT=/path/to/bend2rattle      # baa6f3f or later
+export BEND2RATTLE_ROOT=/path/to/bend2rattle      # 052285d or later
 node scripts/core.mjs roundtrip /tmp/crates       # one Rattle crate per kernel, laws included
 ```
 

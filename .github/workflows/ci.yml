@@ -106,7 +106,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: audreyt/bend2rattle
-          ref: cfb891bf3388b00dc41b820646a98569050d9b3b
+          ref: 052285d25a8c45e9f06d9b6b6396781b3ef4b741
           path: .bend2rattle
           persist-credentials: false
 
