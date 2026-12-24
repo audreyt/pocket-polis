@@ -28,7 +28,8 @@
     "core:check": "node scripts/core.mjs check",
     "core:faults": "node scripts/core-faults.mjs",
     "validate:opendata": "tsx scripts/validate-opendata.ts",
-    "test": "vitest run",
+    "test": "vitest run --exclude test/math-scale-10k.test.ts && npm run test:speed",
+    "test:speed": "vitest run test/math-scale-10k.test.ts",
     "check": "npm run typecheck && npm test && npm run deploy:dry"
   },
   "devDependencies": {
