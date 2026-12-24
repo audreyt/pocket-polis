@@ -203,7 +203,7 @@
   "a.aiModeration": "Kiểm duyệt bằng AI (Clef + Clairic)",
   "a.aiModOff": "Tắt (dùng cài đặt duyệt tự động hoặc thủ công)",
   "a.aiModAssist": "Sàng lọc trước bằng AI + xem xét của con người",
-  "a.aiModAuto": "Kiểm duyệt tự động nghiêm ngặt bằng AI + tự động dịch 30 ngôn ngữ",
+  "a.aiModAuto": "Kiểm duyệt tự động nghiêm ngặt bằng AI + tự động dịch 31 ngôn ngữ",
   "a.saved": "Đã lưu.",
   "a.saveFail": "Không thể lưu: {msg}",
   "a.pendingTitle": "Chờ duyệt ({n})",

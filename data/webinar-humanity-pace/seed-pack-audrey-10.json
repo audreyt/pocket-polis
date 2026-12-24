@@ -31,6 +31,7 @@
     "pl",
     "uk",
     "ru",
+    "sr",
     "tr",
     "sv",
     "sw",
@@ -71,6 +72,7 @@
     "sv": "Låt mänskligheten sätta takten för AI",
     "uk": "Нехай людство задає темп ШІ",
     "ru": "Пусть человечество задаёт темп ИИ",
+    "sr": "Нека човечанство одреди темпо вештачке интелигенције",
     "tr": "Yapay Zekânın Temposunu İnsanlık Belirlesin",
     "sw": "Binadamu Waweke Mwendo wa AI",
     "am": "ሰው ልጅ የAIን ፍጥነት ይወስን"
@@ -103,6 +105,7 @@
     "sv": "Välkommen till deliberationswebbinariet \"Låt mänskligheten sätta takten för AI\", om hur människor världen över kan hjälpa till att forma AI-styrning. Deltagandet är anonymt, och röster, uttalanden och åsiktskartan publiceras som anonymiserade öppna data i CSV och JSON.",
     "uk": "Вітаємо вас у вебінарі-деліберації «Нехай людство задає темп ШІ» про те, як люди в усьому світі можуть допомагати формувати управління ШІ. Участь анонімна, а голоси, висловлювання та мапа думок публікуються як анонімізовані відкриті дані у форматах CSV і JSON.",
     "ru": "Добро пожаловать на вебинар-делиберацию «Пусть человечество задаёт темп ИИ» о том, как люди по всему миру могут помогать формировать управление ИИ. Участие анонимно, а голоса, высказывания и карта мнений публикуются как анонимизированные открытые данные в CSV и JSON.",
+    "sr": "Добро дошли на вебинар-расправу „Нека човечанство одреди темпо вештачке интелигенције“ о томе како људи широм света могу да помогну у обликовању управљања вештачком интелигенцијом. Учешће је анонимно, а гласови, изјаве и мапа мишљења објављују се као анонимизовани отворени подаци у CSV и JSON формату.",
     "tr": "\"Yapay Zekânın Temposunu İnsanlık Belirlesin\" webinar müzakeresine hoş geldiniz: dünyadaki insanlar yapay zekâ yönetişimini şekillendirmeye nasıl yardımcı olabilir. Katılım anonimdir; oylar, ifadeler ve görüş haritası anonimleştirilmiş açık veri olarak CSV ve JSON'da yayımlanır.",
     "sw": "Karibu kwenye mdahalo wa wavuti wa \"Binadamu Waweke Mwendo wa AI\" kuhusu jinsi watu duniani kote wanavyoweza kusaidia kuunda utawala wa AI. Ushiriki ni usio na majina, na kura, matamko na ramani ya maoni huchapishwa kama data wazi iliyoondolewa utambulisho katika CSV na JSON.",
     "am": "እንኳን ወደ «ሰው ልጅ የAIን ፍጥነት ይወስን» የዌቢናር ምክክር በደህና መጡ። ይህ ምክክር በዓለም ዙሪያ ያሉ ሰዎች የAI አስተዳደርን ለመቅረጽ እንዴት ሊረዱ እንደሚችሉ ይመለከታል። ተሳትፎ ስም-አልባ ነው፤ ድምፆች፣ አባባሎችና የአስተያየት ካርታ በስም-አልባ ክፍት መረጃ በCSV እና በJSON ይታተማሉ።"
@@ -140,6 +143,7 @@
         "sv": "Att sätta tydliga röda linjer för frontier-AI bör vara församlingens högsta prioritet.",
         "uk": "Встановлення чітких червоних ліній для фронтирного ШІ має бути головним пріоритетом Асамблеї.",
         "ru": "Главным приоритетом Ассамблеи следует сделать установление чётких красных линий для фронтирного ИИ.",
+        "sr": "Постављање јасних црвених линија за најнапреднију вештачку интелигенцију требало би да буде највиши приоритет Скупштине.",
         "tr": "Öncü yapay zekâ için net kırmızı çizgilerin belirlenmesi, Meclis'in en önemli önceliği olmalıdır.",
         "sw": "Kuweka mistari myekundu iliyo wazi kwa AI ya mstari wa mbele kunapaswa kuwa kipaumbele cha kwanza cha Baraza.",
         "am": "ለፍሮንቲየር AI ግልጽ ቀይ መስመሮችን ማስቀመጥ የጉባኤው ከፍተኛ ቅድሚያ መሆን አለበት።"
@@ -177,6 +181,7 @@
         "sv": "Församlingen bör ägna lika mycket uppmärksamhet åt vad samhällen vill att AI ska göra som åt vad AI aldrig får göra.",
         "uk": "Асамблея має приділяти стільки ж уваги тому, що суспільства хочуть, щоб ШІ робив, скільки й тому, чого ШІ ніколи не повинен робити.",
         "ru": "Ассамблее следует уделять столько же внимания тому, что общества хотят, чтобы ИИ делал, сколько и тому, чего ИИ никогда не должен делать.",
+        "sr": "Скупштина би требало подједнако да се усредсреди на оно што друштва желе да вештачка интелигенција ради и на оно што вештачка интелигенција никада не сме да ради.",
         "tr": "Meclis, yapay zekânın hiç yapmaması gereken şeyler kadar, toplumların yapay zekâdan ne yapmasını istediğine de odaklanmalıdır.",
         "sw": "Baraza linapaswa kuzingatia kwa usawa kile jamii zinachotaka AI ifanye, na kile ambacho AI hairuhusiwi kamwe kufanya.",
         "am": "ጉባኤው ማኅበረሰቦች AI ምን እንዲያደርግ እንደሚፈልጉ ላይም፣ AI በጭራሽ ማድረግ የሌለበት ነገር ላይም እኩል ትኩረት ማድረግ አለበት።"
@@ -214,6 +219,7 @@
         "sv": "Att be frontier-AI-företag om offentliga åtaganden är för närvarande mer praktiskt än att vänta på ett globalt fördrag.",
         "uk": "Просити компанії фронтирного ШІ про публічні зобов'язання зараз практичніше, ніж чекати на глобальний договір.",
         "ru": "Просить компании фронтирного ИИ о публичных обязательствах сейчас практичнее, чем ждать глобального договора.",
+        "sr": "Тражење јавних обавеза од компанија које развијају најнапреднију вештачку интелигенцију тренутно је практичније него чекање глобалног споразума.",
         "tr": "Küresel bir antlaşma beklemek yerine, öncü yapay zekâ şirketlerinden kamusal taahhütler istemek şu anda daha pratiktir.",
         "sw": "Kuomba ahadi za umma kutoka kwa makampuni ya AI ya mstari wa mbele ni jambo la vitendo zaidi sasa kuliko kusubiri mkataba wa kimataifa.",
         "am": "ከፍሮንቲየር AI ኩባንያዎች የሕዝብ ቃል ኪዳኖችን መጠየቅ አሁን ዓለም አቀፍ ስምምነትን ከመጠበቅ ይልቅ ተግባራዊ ነው።"
@@ -251,6 +257,7 @@
         "sv": "Regeringar och tillsynsmyndigheter måste åläggas att svara församlingen – inte bara AI-företagen.",
         "uk": "Уряди та регулятори, а не лише компанії ШІ, повинні бути зобов'язані відповідати Асамблеї.",
         "ru": "Отвечать Ассамблее должны быть обязаны правительства и регуляторы, а не только компании ИИ.",
+        "sr": "Владе и регулатори морају бити обавезни да одговоре Скупштини, а не само компаније за вештачку интелигенцију.",
         "tr": "Hükümetler ve düzenleyiciler Meclis'e yanıt vermek zorunda tutulmalıdır; bu yükümlülük yalnızca yapay zekâ şirketlerine bırakılmamalıdır.",
         "sw": "Serikali na wadhibiti lazima walazimishwe kujibu Baraza, si makampuni ya AI pekee.",
         "am": "መንግሥታትና ተቆጣጣሪዎች ለጉባኤው ምላሽ እንዲሰጡ መገደድ አለባቸው፤ ይህ የAI ኩባንያዎች ብቻ ግዴታ መሆን የለበትም።"
@@ -288,6 +295,7 @@
         "sv": "AI-företag bör få en offentlig tidsfrist för att förklara vilka rekommendationer de accepterar eller förkastar, och varför.",
         "uk": "Компанії ШІ мають постати перед публічним строком, щоб пояснити, які рекомендації вони приймають чи відхиляють і чому.",
         "ru": "Компаниям ИИ следует назначить публичный срок, чтобы объяснить, какие рекомендации они принимают или отклоняют и почему.",
+        "sr": "Компаније за вештачку интелигенцију требало би да добију јавни рок да објасне које препоруке прихватају или одбијају, и зашто.",
         "tr": "Yapay zekâ şirketlerine, hangi önerileri kabul veya reddettiklerini ve nedenlerini açıklamaları için kamusal bir son tarih konulmalıdır.",
         "sw": "Makampuni ya AI yanapaswa kukabiliwa na tarehe ya mwisho ya umma ili yaeleze ni mapendekezo gani yanayokubali au yanayokataa, na kwa nini.",
         "am": "የAI ኩባንያዎች የትኞቹን ምክሮች እንደሚቀበሉ ወይም ውድቅ እንደሚያደርጉ፣ እና ለምን እንደሆነ፣ ለማብራራት ይፋዊ ቀነ-ገደብ ሊገጥማቸው ይገባል።"
@@ -325,6 +333,7 @@
         "sv": "Oberoende utvärderare som församlingen har granskat bör inspektera frontier-modeller före lansering.",
         "uk": "Незалежні оцінювачі, перевірені Асамблеєю, мають інспектувати фронтирні моделі до їх випуску.",
         "ru": "Независимым оценщикам, проверенным Ассамблеей, следует инспектировать фронтирные модели до их выпуска.",
+        "sr": "Независни проценитељи које је Скупштина проверила требало би да прегледају најнапредније моделе пре објављивања.",
         "tr": "Meclisçe uygunluğu doğrulanmış bağımsız değerlendiriciler, öncü modelleri yayımlanmadan önce incelemelidir.",
         "sw": "Watathmini huru waliokaguliwa na Baraza wanapaswa kukagua modeli za AI ya mstari wa mbele kabla ya kutolewa.",
         "am": "በጉባኤው ብቁነታቸው የተረጋገጠ ገለልተኛ ገምጋሚዎች የፍሮንቲየር ሞዴሎችን ከመልቀቃቸው በፊት መመርመር አለባቸው።"
@@ -362,6 +371,7 @@
         "sv": "AI-företag bör förbjudas att finansiera församlingen, även med strikta skiljeväggar.",
         "uk": "Компаніям ШІ має бути заборонено фінансувати Асамблею, навіть за наявності суворих розмежувальних бар'єрів.",
         "ru": "Компаниям ИИ следует запретить финансировать Ассамблею, даже при строгих разделительных барьерах.",
+        "sr": "Компанијама за вештачку интелигенцију требало би забранити финансирање Скупштине, чак и уз строге заштитне зидове.",
         "tr": "Yapay zekâ şirketlerinin Meclis'i finanse etmesi, sıkı ayrım duvarları olsa bile yasaklanmalıdır.",
         "sw": "Makampuni ya AI yanapaswa kuzuiwa kufadhili Baraza, hata pamoja na vizuizi vikali vya mgawanyo.",
         "am": "የAI ኩባንያዎች ጉባኤውን ከመደገፍ መታገድ አለባቸው፤ ጥብቅ የመለያየት ግድግዳዎች ቢኖሩም እንኳ።"
@@ -399,6 +409,7 @@
         "sv": "Vi bör starta en pilotförsamling med 100 till 300 personer nu, i stället för att vänta med att finansiera ett organ med 1 000 personer.",
         "uk": "Ми маємо запустити пілотну асамблею з 100–300 людей зараз, а не чекати, щоб профінансувати орган з 1 000 осіб.",
         "ru": "Нам следует запустить пилотную ассамблею из 100–300 человек сейчас, а не ждать, пока мы профинансируем орган из 1 000 человек.",
+        "sr": "Требало би сада да покренемо пилот-скупштину од 100 до 300 људи, уместо да чекамо финансирање тела од 1.000 људи.",
         "tr": "1.000 kişilik bir organı finanse etmeyi beklemek yerine, 100 ila 300 kişilik bir pilot meclisi şimdi başlatmalıyız.",
         "sw": "Tunapaswa kuzindua Baraza la majaribio la watu 100 hadi 300 sasa, badala ya kusubiri kufadhili taasisi ya watu 1,000.",
         "am": "የ1,000 ሰዎች አካልን ለመደገፍ ከመጠበቅ ይልቅ፣ አሁን ከ100 እስከ 300 ሰዎች ያሉትን የሙከራ ጉባኤ ማስጀመር አለብን።"
@@ -436,6 +447,7 @@
         "sv": "Lokala samhällsdeliberationer om AI:s effekter i verkligheten bör matas direkt in i den globala församlingens agenda.",
         "uk": "Деліберації місцевих громад про впливи ШІ в реальному світі мають безпосередньо живити порядок денний Глобальної Асамблеї.",
         "ru": "Делиберациям местных сообществ о воздействиях ИИ в реальном мире следует напрямую входить в повестку Глобальной Ассамблеи.",
+        "sr": "Локалне расправе заједница о стварним утицајима вештачке интелигенције требало би директно да уђу у агенду Глобалне скупштине.",
         "tr": "Gerçek dünyadaki yapay zekâ etkilerine ilişkin yerel toplum müzakereleri Küresel Meclis'in gündemine doğrudan aktarılmalıdır.",
         "sw": "Midahalo ya jamii za kienyeji kuhusu athari za AI katika dunia halisi inapaswa kuingia moja kwa moja kwenye ajenda ya Baraza la Ulimwengu.",
         "am": "ስለ AI ተጨባጭ ተጽዕኖዎች የአካባቢ ማኅበረሰብ ምክክሮች በቀጥታ ወደ ዓለም አቀፍ ጉባኤ አጀንዳ መግባት አለባቸው።"
@@ -473,6 +485,7 @@
         "sv": "Betalda arvoden, översättning och offlineåtkomst är avgörande så att människor i alla regioner och inkomstnivåer kan delta på lika villkor.",
         "uk": "Оплачувані стипендії за участь, переклад та офлайн-доступ є необхідними, щоб люди всіх регіонів і рівнів доходів могли брати участь нарівні.",
         "ru": "Оплачиваемые стипендии, перевод и офлайн-доступ необходимы, чтобы люди всех регионов и уровней дохода могли участвовать на равных.",
+        "sr": "Плаћене накнаде, превођење и приступ ван мреже неопходни су како би људи из свих региона и са свих нивоа прихода могли равноправно да учествују.",
         "tr": "Ücretli katılım ödenekleri, çeviri ve çevrimdışı erişim, her bölgeden ve her gelir düzeyinden insanların eşit katılabilmesi için vazgeçilmezdir.",
         "sw": "Posho zinazolipwa, tafsiri na ufikiaji bila mtandao ni lazima ili watu wa mikoa yote na viwango vyote vya kipato waweze kushiriki kwa usawa.",
         "am": "የሚከፈሉ አበሎች፣ ትርጉም እና ከመስመር ውጭ መዳረሻ አስፈላጊ ናቸው፤ በሁሉም ክልሎችና በሁሉም የገቢ ደረጃዎች ያሉ ሰዎች በእኩልነት እንዲሳተፉ።"

@@ -148,12 +148,12 @@ function createHarness(overrides: Partial<Env> = {}) {
   };
 }
 
-describe("Contract A: Canonical 30 locales", () => {
-  it("contains exact 26 LTR + 4 RTL locales and normalizes aliases", () => {
-    expect(LTR_LOCALES).toHaveLength(26);
+describe("Contract A: Canonical 31 locales", () => {
+  it("contains exact 27 LTR + 4 RTL locales and normalizes aliases", () => {
+    expect(LTR_LOCALES).toHaveLength(27);
     expect(RTL_LOCALES).toHaveLength(4);
-    expect(CANONICAL_LOCALES).toHaveLength(30);
-    expect(new Set(CANONICAL_LOCALES).size).toBe(30);
+    expect(CANONICAL_LOCALES).toHaveLength(31);
+    expect(new Set(CANONICAL_LOCALES).size).toBe(31);
 
     expect(canonicalizeLocale("zh")).toBe("zh-TW");
     expect(canonicalizeLocale("zh-Hant-TW")).toBe("zh-TW");
@@ -163,13 +163,15 @@ describe("Contract A: Canonical 30 locales", () => {
     expect(canonicalizeLocale("pt")).toBe("pt-BR");
     expect(canonicalizeLocale("pt_br")).toBe("pt-BR");
     expect(canonicalizeLocale("es-419")).toBe("es");
+    expect(canonicalizeLocale("sr-RS")).toBe("sr");
+    expect(canonicalizeLocale("sr-Latn")).toBe("sr");
     expect(canonicalizeLocale("AR-eg")).toBe("ar");
     expect(canonicalizeLocale("unknown-xx")).toBeNull();
 
     for (const rtl of ["ar", "fa", "he", "ur"]) {
       expect(isRtlLocale(rtl)).toBe(true);
     }
-    for (const ltr of ["en", "zh-TW", "ja", "hi", "sw", "am"]) {
+    for (const ltr of ["en", "zh-TW", "ja", "hi", "sw", "am", "sr"]) {
       expect(isRtlLocale(ltr)).toBe(false);
     }
   });
@@ -1032,7 +1034,7 @@ describe("Multilingual APIs, rate limiting, caps, duplicate rejection, and admin
     expect(await collectInReverse(20)).toEqual(sampled.slice(0, 20));
   });
 
-  it("Live Vote-Only transition: POST /admin/settings(allowSubmissions:false) purges all 30-locale caches and returns structured codes", async () => {
+  it("Live Vote-Only transition: POST /admin/settings(allowSubmissions:false) purges all 31-locale caches and returns structured codes", async () => {
     const h = createHarness();
     const deleteSpy = vi.fn().mockResolvedValue(true);
     const matchSpy = vi.fn().mockResolvedValue(null);

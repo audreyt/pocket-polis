@@ -1,4 +1,4 @@
-// 多語系系統：zh-TW 與 en 內嵌於 STRINGS 以便零閃爍啟動，其餘 28 語依需要非同步載入 /locales/<lang>.json。
+// 多語系系統：zh-TW 與 en 內嵌於 STRINGS 以便零閃爍啟動，其餘 29 語依需要非同步載入 /locales/<lang>.json。
 // 語言優先序：?lang= → localStorage → 瀏覽器語言（BCP-47 智慧比對，zh → zh-TW）。
 const STORAGE_KEY = "polis-serverless:lang";
 
@@ -29,6 +29,7 @@ export const LOCALES = [
   { code: "pl", name: "Polish", nativeName: "Polski", dir: "ltr" },
   { code: "uk", name: "Ukrainian", nativeName: "Українська", dir: "ltr" },
   { code: "ru", name: "Russian", nativeName: "Русский", dir: "ltr" },
+  { code: "sr", name: "Serbian", nativeName: "Српски", dir: "ltr" },
   { code: "tr", name: "Turkish", nativeName: "Türkçe", dir: "ltr" },
   { code: "sv", name: "Swedish", nativeName: "Svenska", dir: "ltr" },
   { code: "sw", name: "Swahili", nativeName: "Kiswahili", dir: "ltr" },
@@ -353,7 +354,7 @@ export const STRINGS = {
   "a.aiModeration": ["AI 審核（Clef + Clairic）", "AI moderation (Clef + Clairic)"],
   "a.aiModOff": ["關閉（依自動或人工核准設定）", "Off (use manual or auto-approve setting)"],
   "a.aiModAssist": ["AI 預檢 + 人工審查", "AI pre-screen + human review"],
-  "a.aiModAuto": ["嚴格 AI 自動把關 + 30 語系自動翻譯", "Strict AI auto-gate + 30-lang auto-translate"],
+  "a.aiModAuto": ["嚴格 AI 自動把關 + 31 語系自動翻譯", "Strict AI auto-gate + 31-lang auto-translate"],
   "a.saved": ["已儲存。", "Saved."],
   "a.saveFail": ["儲存失敗：{msg}", "Couldn't save: {msg}"],
   "a.pendingTitle": ["待核准意見（{n}）", "Waiting for approval ({n})"],

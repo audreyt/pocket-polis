@@ -34,7 +34,7 @@ jobs:
       - name: Typecheck, unit tests, and Wrangler dry-run
         run: npm run check
 
-      - name: Validate 30-locale i18n bundles
+      - name: Validate 31-locale i18n bundles
         run: node scripts/validate-i18n.mjs
 
       - name: Verify generated Wrangler types are in sync

@@ -1839,12 +1839,12 @@ describe("Per-conversation AI claim and deployment coordinator", () => {
     expect(res).toEqual({ ok: true });
 
     // Source synthesis is zh (seedSynthesisReady uses Chinese title/desc) -> skips zh-TW,
-    // enqueues 29 locales in 2 priority tiers: 8 immediate (no delaySeconds) + 21 delayed (delaySeconds: 10)
+    // enqueues 30 locales in 2 priority tiers: 8 immediate (no delaySeconds) + 22 delayed (delaySeconds: 10)
     expect(sendBatch).toHaveBeenCalledTimes(2);
     const immediateBatch = sendBatch.mock.calls[0]![0];
     const delayedBatch = sendBatch.mock.calls[1]![0];
     expect(immediateBatch).toHaveLength(SYNTHESIS_PREWARM_IMMEDIATE_COUNT);
-    expect(delayedBatch).toHaveLength(29 - SYNTHESIS_PREWARM_IMMEDIATE_COUNT);
+    expect(delayedBatch).toHaveLength(30 - SYNTHESIS_PREWARM_IMMEDIATE_COUNT);
     for (const item of immediateBatch) {
       expect(item.delaySeconds).toBeUndefined();
       expect("delaySeconds" in item).toBe(false);
@@ -1856,7 +1856,7 @@ describe("Per-conversation AI claim and deployment coordinator", () => {
       ...immediateBatch.map((m: any) => m.body),
       ...delayedBatch.map((m: any) => m.body),
     ];
-    expect(allBodies).toHaveLength(29);
+    expect(allBodies).toHaveLength(30);
     expect(allBodies.map((b: any) => b.lang)).toEqual(orderedSynthesisPrewarmLocales("zh"));
     expect(immediateBatch.map((m: any) => m.body.lang)).toEqual([
       "en",
@@ -1880,7 +1880,7 @@ describe("Per-conversation AI claim and deployment coordinator", () => {
 
     // English synthesis skips "en" and puts "zh-TW" first in the immediate 8-locale tier
     const enOrder = orderedSynthesisPrewarmLocales("en");
-    expect(enOrder).toHaveLength(29);
+    expect(enOrder).toHaveLength(30);
     expect(enOrder).not.toContain("en");
     expect(enOrder.slice(0, SYNTHESIS_PREWARM_IMMEDIATE_COUNT)).toEqual([
       "zh-TW",
@@ -1906,11 +1906,11 @@ describe("Per-conversation AI claim and deployment coordinator", () => {
     seedSynthesisReady(sendConv, sendCtx, 1500);
     const sendRes = await sendConv.processSensemakingJob(42, "job-1", 1500);
     expect(sendRes).toEqual({ ok: true });
-    expect(send).toHaveBeenCalledTimes(29);
+    expect(send).toHaveBeenCalledTimes(30);
     for (let i = 0; i < SYNTHESIS_PREWARM_IMMEDIATE_COUNT; i++) {
       expect(send.mock.calls[i]!).toHaveLength(1);
     }
-    for (let i = SYNTHESIS_PREWARM_IMMEDIATE_COUNT; i < 29; i++) {
+    for (let i = SYNTHESIS_PREWARM_IMMEDIATE_COUNT; i < 30; i++) {
       expect(send.mock.calls[i]![1]).toEqual({ delaySeconds: SYNTHESIS_PREWARM_TAIL_DELAY_SECONDS });
     }
   });
@@ -1983,7 +1983,7 @@ describe("Per-conversation AI claim and deployment coordinator", () => {
     expect(aiRun).not.toHaveBeenCalled();
   });
 
-  it("processSensemakingJob skips 29-locale prewarm when falling back to deterministic synthesis", async () => {
+  it("processSensemakingJob skips 30-locale prewarm when falling back to deterministic synthesis", async () => {
     const { ctx } = convCtx();
     const coord = makeCoordinator();
     const sendBatch = vi.fn().mockResolvedValue(undefined);

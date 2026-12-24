@@ -670,7 +670,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     expect(rGemma.translations).toEqual({ ko: "이 입장은 공개되어야 한다." });
   });
 
-  it("runs Option B moderation on POST /statements and fans out all 29 target locales through SENSEMAKING_QUEUE without clobbering manual seeds", async () => {
+  it("runs Option B moderation on POST /statements and fans out all 30 target locales through SENSEMAKING_QUEUE without clobbering manual seeds", async () => {
     const aiRun = vi.fn(async (model: string, inputs: any) => {
       if (model === GEMINI_DECISION_MODEL) {
         const parsedState = JSON.parse(String(inputs?.input || "{}"));
@@ -760,7 +760,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
     expect(spamRes.status).toBe(422);
     expect(await spamRes.json()).toMatchObject({ code: "moderation_pii_or_promo" });
 
-    // 2. Clean French statement -> auto-approved (Option B), lang detected 'fr', queued for 29-locale translation
+    // 2. Clean French statement -> auto-approved (Option B), lang detected 'fr', queued for 30-locale translation
     const pidGood = crypto.randomUUID();
     const goodRes = await worker.fetch(
       new Request(`https://example.test/api/conversations/${cid}/statements`, {
@@ -790,7 +790,7 @@ describe("4-tier Resilient Translation (Muse Ember 1.1 Max -> Gemini 4 Hydrogen 
       origin: "https://example.test",
     });
 
-    // 3. Process queue job -> fans out 29 non-'fr' locales via Muse Ember 1.1
+    // 3. Process queue job -> fans out 30 non-'fr' locales via Muse Ember 1.1
     const ack = vi.fn();
     const retry = vi.fn();
     await worker.queue(

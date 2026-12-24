@@ -203,7 +203,7 @@
   "a.aiModeration": "Moderación con IA (Clef + Clairic)",
   "a.aiModOff": "Desactivada (según el ajuste de aprobación manual o automática)",
   "a.aiModAssist": "Revisión previa con IA + revisión humana",
-  "a.aiModAuto": "Filtro automático estricto con IA + traducción automática a 30 idiomas",
+  "a.aiModAuto": "Filtro automático estricto con IA + traducción automática a 31 idiomas",
   "a.saved": "Guardado.",
   "a.saveFail": "No se pudo guardar: {msg}",
   "a.pendingTitle": "Pendientes de aprobación ({n})",

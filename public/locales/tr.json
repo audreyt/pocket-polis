@@ -203,7 +203,7 @@
   "a.aiModeration": "AI moderasyonu (Clef + Clairic)",
   "a.aiModOff": "Kapalı (manuel veya otomatik onay ayarına göre)",
   "a.aiModAssist": "AI ön tarama + insan incelemesi",
-  "a.aiModAuto": "Katı AI otomatik filtreleme + 30 dile otomatik çeviri",
+  "a.aiModAuto": "Katı AI otomatik filtreleme + 31 dile otomatik çeviri",
   "a.saved": "Kaydedildi.",
   "a.saveFail": "Kaydedilemedi: {msg}",
   "a.pendingTitle": "Onay bekleyenler ({n})",

@@ -203,7 +203,7 @@
   "a.aiModeration": "AI-moderering (Clef + Clairic)",
   "a.aiModOff": "Av (använder inställningen för manuell eller automatisk godkännande)",
   "a.aiModAssist": "AI-förkontroll + granskning av en person",
-  "a.aiModAuto": "Strikt AI-automatisk granskning + automatisk översättning till 30 språk",
+  "a.aiModAuto": "Strikt AI-automatisk granskning + automatisk översättning till 31 språk",
   "a.saved": "Sparat.",
   "a.saveFail": "Kunde inte spara: {msg}",
   "a.pendingTitle": "Väntar på godkännande ({n})",

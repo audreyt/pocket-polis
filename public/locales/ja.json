@@ -203,7 +203,7 @@
   "a.aiModeration": "AI モデレーション（Clef + Clairic）",
   "a.aiModOff": "オフ（手動または自動承認の設定に従う）",
   "a.aiModAssist": "AI 事前スクリーニング + 人間による审查",
-  "a.aiModAuto": "厳格な AI 自動審査 + 30 言語への自動翻訳",
+  "a.aiModAuto": "厳格な AI 自動審査 + 31 言語への自動翻訳",
   "a.saved": "保存しました。",
   "a.saveFail": "保存できませんでした：{msg}",
   "a.pendingTitle": "承認待ちの意見（{n}）",

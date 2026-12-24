@@ -203,7 +203,7 @@
   "a.aiModeration": "Pag-momoderate ng AI (Clef + Clairic)",
   "a.aiModOff": "Naka-off (gamit ang setting ng manu-manong o awtomatikong pag-apruba)",
   "a.aiModAssist": "Paunang pagsala ng AI + pagrerebyu ng tao",
-  "a.aiModAuto": "Mahigpit na awtomatikong pagsala ng AI + awtomatikong pagsasalin sa 30 wika",
+  "a.aiModAuto": "Mahigpit na awtomatikong pagsala ng AI + awtomatikong pagsasalin sa 31 wika",
   "a.saved": "Na-save.",
   "a.saveFail": "Hindi na-save: {msg}",
   "a.pendingTitle": "Naghihintay ng pag-apruba ({n})",

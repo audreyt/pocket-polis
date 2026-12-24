@@ -29,6 +29,7 @@ def L.canonical_tags_are_fixed(loc):
         case K.Pl{}: {==}
         case K.Uk{}: {==}
         case K.Ru{}: {==}
+        case K.Sr{}: {==}
         case K.Tr{}: {==}
         case K.Sv{}: {==}
         case K.Sw{}: {==}
@@ -65,6 +66,7 @@ def L.only_public_codes(loc):
         case K.Pl{}: {==}
         case K.Uk{}: {==}
         case K.Ru{}: {==}
+        case K.Sr{}: {==}
         case K.Tr{}: {==}
         case K.Sv{}: {==}
         case K.Sw{}: {==}
@@ -99,6 +101,7 @@ def L.region_preserves_language(lang, suffix):
     case K.Pl{}: {==}
     case K.Uk{}: {==}
     case K.Ru{}: {==}
+    case K.Sr{}: {==}
     case K.Tr{}: {==}
     case K.Sv{}: {==}
     case K.Sw{}: {==}
@@ -135,6 +138,7 @@ def L.exactly_four_read_right_to_left(loc):
         case K.Pl{}: {==}
         case K.Uk{}: {==}
         case K.Ru{}: {==}
+        case K.Sr{}: {==}
         case K.Tr{}: {==}
         case K.Sv{}: {==}
         case K.Sw{}: {==}

@@ -10,7 +10,7 @@ const ROOT = resolve(__dirname, "..");
 export const EXPECTED_LOCALES = [
   "en", "zh-TW", "zh-CN", "ja", "ko", "vi", "th", "id", "ms", "tl",
   "hi", "bn", "ta", "ur", "ar", "fa", "he", "es", "pt-BR", "fr",
-  "de", "it", "nl", "pl", "uk", "ru", "tr", "sv", "sw", "am",
+  "de", "it", "nl", "pl", "uk", "ru", "sr", "tr", "sv", "sw", "am",
 ];
 
 export const EXPECTED_RTL = new Set(["ar", "fa", "he", "ur"]);
@@ -41,7 +41,7 @@ const COGNATE_ALLOWLIST = {
 const PROPER_NOUN_KEYS = new Set(["r.exportTttcLink"]);
 
 const NON_LATIN_LOCALES = new Set([
-  "zh-CN", "ja", "ko", "th", "hi", "bn", "ta", "ur", "ar", "fa", "he", "uk", "ru", "am",
+  "zh-CN", "ja", "ko", "th", "hi", "bn", "ta", "ur", "ar", "fa", "he", "uk", "ru", "sr", "am",
 ]);
 
 function extractPlaceholders(str) {

@@ -22,6 +22,7 @@ type Language is Data:
   Pl{}
   Uk{}
   Ru{}
+  Sr{}
   Tr{}
   Sv{}
   Sw{}
@@ -59,6 +60,7 @@ def base(lang: Language) -> String:
     case Pl{}: "pl"
     case Uk{}: "uk"
     case Ru{}: "ru"
+    case Sr{}: "sr"
     case Tr{}: "tr"
     case Sv{}: "sv"
     case Sw{}: "sw"
@@ -81,8 +83,8 @@ def left() -> List<Locale>:
   [Local{En{}}, Taiwan{}, Mainland{}, Local{Ja{}}, Local{Ko{}}, Local{Vi{}},
    Local{Th{}}, Local{Id{}}, Local{Ms{}}, Local{Tl{}}, Local{Hi{}}, Local{Bn{}},
    Local{Ta{}}, Local{Es{}}, Local{Pt{}}, Local{Fr{}}, Local{De{}}, Local{It{}},
-   Local{Nl{}}, Local{Pl{}}, Local{Uk{}}, Local{Ru{}}, Local{Tr{}}, Local{Sv{}},
-   Local{Sw{}}, Local{Am{}}]
+   Local{Nl{}}, Local{Pl{}}, Local{Uk{}}, Local{Ru{}}, Local{Sr{}}, Local{Tr{}},
+   Local{Sv{}}, Local{Sw{}}, Local{Am{}}]
 
 def right() -> List<Locale>:
   [Local{Ar{}}, Local{Fa{}}, Local{He{}}, Local{Ur{}}]

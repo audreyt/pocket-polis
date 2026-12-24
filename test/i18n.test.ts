@@ -41,19 +41,19 @@ afterEach(() => {
 });
 
 describe("i18n pack validation", () => {
-  it("passes validateI18n across all 30 canonical locales with 100% key and placeholder parity", () => {
+  it("passes validateI18n across all 31 canonical locales with 100% key and placeholder parity", () => {
     const res = validateI18n();
     expect(res.errors).toEqual([]);
     expect(res.ok).toBe(true);
-    expect(res.localeCount).toBe(30);
-    expect(SUPPORTED_LOCALES).toHaveLength(30);
-    expect(LOCALES).toHaveLength(30);
+    expect(res.localeCount).toBe(31);
+    expect(SUPPORTED_LOCALES).toHaveLength(31);
+    expect(LOCALES).toHaveLength(31);
     for (const code of EXPECTED_LOCALES) {
       expect(SUPPORTED_LOCALES).toContain(code);
     }
   });
 
-  it("sets RTL strictly for ar, fa, he, ur and LTR for the other 26 locales", () => {
+  it("sets RTL strictly for ar, fa, he, ur and LTR for the other 27 locales", () => {
     for (const code of EXPECTED_LOCALES) {
       expect(isRtl(code)).toBe(EXPECTED_RTL.has(code));
     }
@@ -89,6 +89,9 @@ describe("BCP-47 locale matching", () => {
     expect(normalizeLocale("fr-CA")).toBe("fr");
     expect(normalizeLocale("ar-SA")).toBe("ar");
     expect(normalizeLocale("en-GB")).toBe("en");
+    expect(normalizeLocale("sr-RS")).toBe("sr");
+    expect(normalizeLocale("sr-Latn")).toBe("sr");
+    expect(normalizeLocale("sr-Cyrl")).toBe("sr");
     expect(normalizeLocale("fil-PH")).toBe("tl");
     expect(normalizeLocale("iw")).toBe("he");
     expect(normalizeLocale("in")).toBe("id");
@@ -216,7 +219,7 @@ describe("initI18n, t(), applyI18n, and mountLangSwitch", () => {
     expect(doc.documentElement.lang).toBe("zh-TW");
   });
 
-  it("mountLangSwitch renders all 30 native autonyms in an accessible <select>", async () => {
+  it("mountLangSwitch renders all 31 native autonyms in an accessible <select>", async () => {
     const doc = makeMockDoc();
     (globalThis as Record<string, unknown>).document = doc;
     await initI18n("en");
@@ -226,13 +229,14 @@ describe("initI18n, t(), applyI18n, and mountLangSwitch", () => {
     const select = host.children[0] as ReturnType<typeof doc.createElement>;
     expect(select.tagName).toBe("select");
     expect(select.attrs["aria-label"]).toBe(STRINGS["app.switchLang"][1]);
-    expect(select.children).toHaveLength(30);
+    expect(select.children).toHaveLength(31);
     const nativeNames = (select.children as Array<ReturnType<typeof doc.createElement>>).map((o) => o.textContent);
     expect(nativeNames).toContain("臺灣華文");
     expect(nativeNames).toContain("English");
     expect(nativeNames).toContain("العربية");
     expect(nativeNames).toContain("Kiswahili");
     expect(nativeNames).toContain("አማርኛ");
+    expect(nativeNames).toContain("Српски");
   });
 
   it("does not expand $-replacement patterns such as $& or $$ in t() interpolation (M-67)", async () => {

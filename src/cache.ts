@@ -238,6 +238,7 @@ export const LOCALE_ENGLISH_NAMES: Record<CanonicalLocale, string> = {
   pl: "Polish",
   uk: "Ukrainian",
   ru: "Russian",
+  sr: "Serbian",
   tr: "Turkish",
   sv: "Swedish",
   sw: "Swahili",
@@ -279,7 +280,7 @@ export async function invalidateDirectoryPublicCache(origin: string): Promise<vo
 /**
  * Best-effort invalidation for public responses whose content can become unsafe, closed,
  * or stale after moderation, settings changes, or translation updates.
- * Always purges base endpoints plus all 30 canonical `?lang=` variants for conversation info,
+ * Always purges base endpoints plus all 31 canonical `?lang=` variants for conversation info,
  * `statements-public`, and `synthesis/translate` (including known `?rev=` keys), plus
  * original-language and bulk `/translate` pairs.
  */

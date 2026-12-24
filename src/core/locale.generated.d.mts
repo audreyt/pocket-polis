@@ -3,14 +3,14 @@ import type { BendList } from "./host";
 // Tuple types preserve the public API. The ordered values come from Bend.
 export type Left = readonly [
   "en", "zh-TW", "zh-CN", "ja", "ko", "vi", "th", "id", "ms", "tl", "hi", "bn", "ta",
-  "es", "pt-BR", "fr", "de", "it", "nl", "pl", "uk", "ru", "tr", "sv", "sw", "am",
+  "es", "pt-BR", "fr", "de", "it", "nl", "pl", "uk", "ru", "sr", "tr", "sv", "sw", "am",
 ];
 export type Right = readonly ["ar", "fa", "he", "ur"];
 type Code = Left[number] | Right[number];
 type Tag<T extends string> = { readonly $: T };
 type LtrLanguage = Tag<
   "En" | "Ja" | "Ko" | "Vi" | "Th" | "Id" | "Ms" | "Tl" | "Hi" | "Bn" | "Ta" | "Es" |
-  "Pt" | "Fr" | "De" | "It" | "Nl" | "Pl" | "Uk" | "Ru" | "Tr" | "Sv" | "Sw" | "Am"
+  "Pt" | "Fr" | "De" | "It" | "Nl" | "Pl" | "Uk" | "Ru" | "Sr" | "Tr" | "Sv" | "Sw" | "Am"
 >;
 type RtlLanguage = Tag<"Ar" | "Fa" | "He" | "Ur">;
 type Ltr = Tag<"Taiwan" | "Mainland"> | (Tag<"Local"> & { readonly lang: LtrLanguage });
