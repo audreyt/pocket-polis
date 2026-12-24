@@ -1,12 +1,43 @@
 # Pocket Polis 口袋審議
 
-**讓你可以隨時發起審議的口袋工具（A pocket tool for deliberation, anytime）——由 AI Agent 設計打造的輕量版 [Polis](https://compdemocracy.org/polis/)，在單一 Cloudflare Worker 上走完完整的一輪意見調查，沒有伺服器要維護。**
+**讓你可以隨時發起審議的口袋工具。大家對彼此的意見投票，即時報告告訴你哪裡有共識、哪裡有分歧。它怎麼做決定，對每一種輸入都有證明。**
 
+口袋審議是輕量版的 [Polis](https://compdemocracy.org/polis/)，由智慧體設計打造。一個 Cloudflare Worker 就能走完一輪完整的意見調查，沒有伺服器要維護。
+
+[![CI](https://github.com/audreyt/pocket-polis/actions/workflows/ci.yml/badge.svg)](https://github.com/audreyt/pocket-polis/actions/workflows/ci.yml)
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/audreyt/pocket-polis)
 
 線上：**<https://polis.tw>** · Demo：[【模擬】國防軍購特別預算公投](https://polis.tw/r/o56v53wbwv)（113 位虛構立委的模擬樣本，見 [docs/demo-legislature-sim.md](docs/demo-legislature-sim.md)）· English: [README.md](README.md)
 
 給審議工作者的實務指南：<https://polis.tw/guide>
+
+## 人人讀得懂的規則
+
+不論服務由誰經營、程式由誰寫，參與的人都應該能信賴結果。口袋審議的每個決定，都由 13 個小程式作出，共有 514 條規則，每一條都有證明，對每一種輸入都成立。例如：
+
+| 規則 | 關於 |
+|---|---|
+| [早投票或晚投票，份量都一樣。](core/ballot/LAWS.bend) | 計票 |
+| [知道別人的參與者代碼，不等於能替對方投票。](core/door/LAWS.bend) | 誰可以投票 |
+| [得票再多的意見，也還有被看見的機會。](core/door/LAWS.bend) | 下一句出現哪一句 |
+| [少於三人的群，不公布任何票數。](core/privacy/LAWS.bend) | 隱私 |
+| [即使每一項審查都通過，AI 助理也無權公開一則意見。](core/screen/LAWS.bend) | AI 能決定什麼 |
+| [備援報告不會引用這場討論以外的意見。](core/evidence/LAWS.bend) | 報告能引用什麼 |
+
+規則以 [Bend](https://github.com/bendlang/bend) 寫成，程式和證明並排放在一起，Worker 執行的就是 Bend 產生的 JavaScript。第二個獨立的檢查器 [Rattle](https://github.com/anthropics/rattle) 會把程式的[譯本](https://github.com/audreyt/bend2rattle)（接近 Rust）連同規則再證明一次。
+
+**自己檢驗：**
+
+```bash
+npm ci
+npm run core:check          # 重新證明 514 條規則，約 10 秒，需要 Bend 2.0.41
+npm run core:faults         # 故意弄壞 26 處，每一處都有一條規則抓到
+npm run validate:opendata   # 以四場公開的 Polis 討論，與官方分群比對
+```
+
+每次推送，CI 都會執行這三項。
+
+**還沒有證明的部分：**儲存、網路、密碼學、浮點數的精確度、AI 模型本身，以及瀏覽器裡的網頁。證明過的版本分析 225,040 票，也還要花先前的三倍時間。[為整個服務提供證明](docs/whole-service.zh-TW.md)說明接下來要做什麼、怎樣算完成；各個程式與規則沒有涵蓋的地方，見 [core/README.md](core/README.md)。
 
 ## 它做什麼
 
@@ -27,6 +58,7 @@ Cloudflare Worker（路由、驗證、安全標頭、Workers Cache、靜態資�
 Durable Object「Conversation」（一場討論一個）
    ├─ 內建 SQLite：statements / votes / participants / 審議綜整快照
    ├─ 數學管線（src/math/*）：變動時重算並快取
+   ├─ 已證明的決定（core/*）：以 Bend 寫成，產生 JavaScript
    └─ AI 佇列消費者：Workers AI（@cf/google/gemma-4-26b-a4b-it）透過 Cloudflare Queues 非同步綜整
 ```
 
@@ -60,7 +92,7 @@ npx --yes github:audreyt/pocket-polis install-skill
 
 ## 演算法忠實度
 
-純數學 Polis 運算管線（PCA、k-means 分群、共識檢定與代表性意見分析）依 Polis 公開文獻（[compdemocracy.org/algorithms](https://compdemocracy.org/algorithms/)、Small et al. 2021）clean-room 重新實作，未使用官方 AGPL 程式碼。原生 AI 審議綜整管線設計概念參考了 [g0v/sensemaker-frontend](https://github.com/g0v/sensemaker-frontend/tree/6303d8)（鎖定 commit `6303d8`）、[bestian/sensemaker-backend](https://github.com/bestian/sensemaker-backend/tree/164a71)（鎖定 commit `164a71`）以及 [bestian/sensemaking-tools](https://github.com/bestian/sensemaking-tools/tree/b5fb897b13c3f25aaffb8fb0d453b4defde1962a)（鎖定 commit `b5fb897b13c3f25aaffb8fb0d453b4defde1962a`），並針對 Serverless 邊緣運行進行了完整重構。已用官方開放資料（CC BY 4.0）驗證（[docs/validation-opendata.md](docs/validation-opendata.md)）：vTaiwan UberX、Brexit、Bowling Green 三個資料集群數全對、ARI 0.78–0.86、purity 0.94–0.96；最大資料集（22.5 萬票、607 句、2,010 人）236ms 算完。已知偏差：[docs/algorithm.md](docs/algorithm.md)。
+純數學 Polis 運算管線（PCA、k-means 分群、共識檢定與代表性意見分析）依 Polis 公開文獻（[compdemocracy.org/algorithms](https://compdemocracy.org/algorithms/)、Small et al. 2021）clean-room 重新實作，未使用官方 AGPL 程式碼。原生 AI 審議綜整管線設計概念參考了 [g0v/sensemaker-frontend](https://github.com/g0v/sensemaker-frontend/tree/6303d8)（鎖定 commit `6303d8`）、[bestian/sensemaker-backend](https://github.com/bestian/sensemaker-backend/tree/164a71)（鎖定 commit `164a71`）以及 [bestian/sensemaking-tools](https://github.com/bestian/sensemaking-tools/tree/b5fb897b13c3f25aaffb8fb0d453b4defde1962a)（鎖定 commit `b5fb897b13c3f25aaffb8fb0d453b4defde1962a`），並針對 Serverless 邊緣運行進行了完整重構。已用官方開放資料（CC BY 4.0）驗證（[docs/validation-opendata.md](docs/validation-opendata.md)）：vTaiwan UberX、Brexit、Bowling Green 三個資料集的群數與官方相同，ARI 0.75–0.88、purity 0.94–0.97；第四個資料集很稀疏，會分得更細。已知偏差：[docs/algorithm.md](docs/algorithm.md)。
 
 ## 授權與命名
 

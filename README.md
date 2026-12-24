@@ -1,12 +1,43 @@
 # Pocket Polis
 
-**A pocket tool for deliberation, anytime — a lightweight [Polis](https://compdemocracy.org/polis/), designed and built by AI agents, running a complete wikisurvey round on a single Cloudflare Worker. No server to maintain.**
+**A pocket tool for public deliberation. People vote on each other's statements, and a live report shows where they agree and where they differ. Its decisions are proved, for every input.**
 
+Pocket Polis is a lightweight [Polis](https://compdemocracy.org/polis/), designed and built by AI agents. One Cloudflare Worker runs the whole round, and there is no server to maintain.
+
+[![CI](https://github.com/audreyt/pocket-polis/actions/workflows/ci.yml/badge.svg)](https://github.com/audreyt/pocket-polis/actions/workflows/ci.yml)
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/audreyt/pocket-polis)
 
 Live site: **<https://polis.tw/en>** · Demo: [a simulated defense-budget referendum](https://polis.tw/r/hc4jr84mya?lang=en) with 113 fictional legislators ([how it was made](docs/demo-legislature-sim.md))
 
 正體中文說明：[README.zh-TW.md](README.zh-TW.md) ·（Pocket Polis 的中文名稱是「口袋審議」——讓你可以隨時發起審議的口袋工具）
+
+## Rules that anyone can read
+
+People who take part should be able to rely on the result, whoever runs the service and whoever wrote the code. The decisions of Pocket Polis are 13 small programs with 514 rules, each proved for every input. Some of them:
+
+| Rule | About |
+|---|---|
+| [Nobody gains weight by voting early or late.](core/ballot/LAWS.bend) | counting |
+| [Knowing somebody else's participant identifier grants no vote.](core/door/LAWS.bend) | who may vote |
+| [No finite vote count removes the last chance to be heard.](core/door/LAWS.bend) | which statement comes next |
+| [A group smaller than k publishes no counts at all, for any statement.](core/privacy/LAWS.bend) (k is 3) | privacy |
+| [Even a perfect screen gives an assistant no authority to publish.](core/screen/LAWS.bend) | what the AI may decide |
+| [The fallback cannot add a statement outside the conversation.](core/evidence/LAWS.bend) | what the report may cite |
+
+The rules are written in [Bend](https://github.com/bendlang/bend), a language in which a program and its proofs stand side by side, and the Worker runs the JavaScript that Bend emits. A second, independent checker, [Rattle](https://github.com/anthropics/rattle), proves the same rules again, about [a translation](https://github.com/audreyt/bend2rattle) into code close to Rust.
+
+**Check it yourself:**
+
+```bash
+npm ci
+npm run core:check          # prove all 514 rules again, about 10 seconds, needs Bend 2.0.41
+npm run core:faults         # break the programs in 26 ways: a named rule catches each
+npm run validate:opendata   # compare four public Polis conversations with the official groups
+```
+
+CI runs all three on every push.
+
+**What is not proved yet:** storage, networking, cryptography, the accuracy of floating point, the AI model itself and the page in the browser. The proved version also takes three times as long as the one before it to analyse 225,040 votes. [Proving the whole service](docs/whole-service.md) sets out the rest of the way and how to tell when it is done. [core/README.md](core/README.md) lists the programs and what their rules leave out.
 
 ## What it does
 
@@ -27,7 +58,7 @@ Cloudflare Worker (routing, validation, security headers, Workers Cache, static 
 Durable Object "Conversation" (one per conversation)
    ├─ built-in SQLite: statements / votes / participants / synthesis cache
    ├─ math pipeline (src/math/*): recomputed on change, cached
-   ├─ verified core (core/*): proved decisions in Bend, emitted as JavaScript
+   ├─ proved decisions (core/*): written in Bend, emitted as JavaScript
    └─ AI queue consumer: Workers AI (@cf/google/gemma-4-26b-a4b-it) via Cloudflare Queues
 ```
 
@@ -65,11 +96,7 @@ npx --yes github:audreyt/pocket-polis install-skill
 
 ## Algorithm fidelity
 
-The mathematical Polis pipeline (PCA, k-means clustering, consensus detection, and representativeness) is a clean-room reimplementation from the published Polis literature ([compdemocracy.org/algorithms](https://compdemocracy.org/algorithms/), Small et al. 2021); no code from the AGPL upstream is used. The native sensemaking pipeline draws design concepts from [g0v/sensemaker-frontend](https://github.com/g0v/sensemaker-frontend/tree/6303d8), [bestian/sensemaker-backend](https://github.com/bestian/sensemaker-backend/tree/164a71), and [bestian/sensemaking-tools](https://github.com/bestian/sensemaking-tools/tree/b5fb897b13c3f25aaffb8fb0d453b4defde1962a), re-architected for serverless execution. Validated against the official Polis open datasets (CC BY 4.0) — see [docs/validation-opendata.md](docs/validation-opendata.md): on vTaiwan UberX, Brexit, and Bowling Green the group count matches the official runs exactly, with Adjusted Rand Index 0.78–0.86 and purity 0.94–0.96; the largest dataset (225k votes, 607 statements, 2,010 participants) computes in 236 ms. Known deviations: [docs/algorithm.md](docs/algorithm.md).
-
-## Verified core
-
-The decisions of the Worker are written in [Bend](https://github.com/bendlang/bend) and come with 504 laws that a proof checker verifies for every input: how votes are counted, who may vote and administer, what AI may spend and approve, which counts may be published, how people are grouped, and how exports are quoted. The Worker runs the JavaScript that Bend emits. SQL, HTTP, signatures and AI calls stay in TypeScript. [core/README.md](core/README.md) lists the kernels, how to change one, and what the laws do not cover.
+The mathematical Polis pipeline (PCA, k-means clustering, consensus detection, and representativeness) is a clean-room reimplementation from the published Polis literature ([compdemocracy.org/algorithms](https://compdemocracy.org/algorithms/), Small et al. 2021); no code from the AGPL upstream is used. The native sensemaking pipeline draws design concepts from [g0v/sensemaker-frontend](https://github.com/g0v/sensemaker-frontend/tree/6303d8), [bestian/sensemaker-backend](https://github.com/bestian/sensemaker-backend/tree/164a71), and [bestian/sensemaking-tools](https://github.com/bestian/sensemaking-tools/tree/b5fb897b13c3f25aaffb8fb0d453b4defde1962a), re-architected for serverless execution. Validated against the official Polis open datasets (CC BY 4.0): on vTaiwan UberX, Brexit and Bowling Green the number of groups is the official one, with an adjusted Rand index of 0.75 to 0.88 and a purity of 0.94 to 0.97. The sparse fourth dataset splits further. [docs/validation-opendata.md](docs/validation-opendata.md) has the figures and the command that reproduces them. Known deviations: [docs/algorithm.md](docs/algorithm.md).
 
 ## License and naming
 
