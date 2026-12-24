@@ -30,7 +30,7 @@ The command downloads four datasets at a fixed commit, checks their hashes and r
 From November 30 to December 23 the code no longer gave these results, and this page still claimed them. Two causes were found and fixed on December 24:
 
 - The score that picks the number of groups had been weighted by people. Each base cluster now counts once again, as described in [algorithm.md](algorithm.md).
-- A split had to explain a tenth of all differences between voters. In a long poll no split into two can do that. The bar now also takes the number of statements into account.
+- A split had to explain a tenth of all differences between voters. In a long poll no split into two can do that, and in a small one luck alone can. Now the real votes have to divide people more than 99 random deals of the same votes do ([algorithm.md](algorithm.md), section 3b).
 
 The check runs in CI since then, so that the page and the code cannot part again.
 
@@ -41,7 +41,7 @@ The check runs in CI since then, so that the page and the code cannot part again
 - 四場討論中有三場的群數與官方相同，94% 到 97% 的人和同一批人站在一起。
 - `vtaiwan.uberx` 是 2015 年 vTaiwan 的 Uber 案，共識第一名正是當年著名的「安全第一」那一句。
 - `football-concussions` 是已知偏差：每人平均只投了 161 句中的 24 句，我們的四群大多是官方兩群的再細分。
-- 2026 年 11 月 30 日到 12 月 23 日之間，程式其實已經得不到這些結果，文件卻沒有更新。12 月 24 日修正了兩個原因：選群數的輪廓係數改回每個基礎群只算一次；長問卷的變異門檻改為同時考慮陳述數。
+- 2026 年 11 月 30 日到 12 月 23 日之間，程式其實已經得不到這些結果，文件卻沒有更新。12 月 24 日修正了兩個原因：選群數的輪廓係數改回每個基礎群只算一次；原本要求分群解釋一成的差異，長問卷很難達到，小型討論卻靠運氣就能達到，現在改為真實的票必須比隨機重發 99 次的票都更分歧（見 [algorithm.md](algorithm.md) 第 3b 節）。
 
 ## Licence of the data ｜ 資料授權
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { boxesOf, dealAgain, mostGroups, type Strengths } from "../src/core/chance";
 import { chooseGroups } from "../src/math/kmeans";
 import { computeMath } from "../src/math/pipeline";
 import { mulberry32 } from "../src/math/rng";
@@ -218,6 +219,54 @@ describe("consensus grouping", () => {
       const together = Array.from({ length: 600 }, (_, i) => pidPoints[`p${i}`]!.group === pidPoints[`p${i % 2}`]!.group);
       expect(together.filter(Boolean).length).toBeGreaterThan(570);
     }
+  });
+
+  // Ten polls each. Luck may match a real split, or miss a random one, about once in a hundred polls.
+  it.each([
+    [24, 12, 1],
+    [40, 60, 0.3],
+    [80, 20, 1],
+  ])("tells camps from luck among %i people and %i statements, of which each answers %f", (people, statements, share) => {
+    const statementIds = Array.from({ length: statements }, (_, j) => j + 1);
+    const split = (camp: number, seed: number) => {
+      const rng = mulberry32(seed);
+      const votes: VoteRow[] = [];
+      for (let i = 0; i < people; i++) {
+        for (const sid of statementIds) {
+          if (rng() >= share) continue;
+          votes.push({ pid: `p${i}`, sid, value: rng() < 0.5 + ((i + sid) % 2 === 0 ? camp : -camp) ? 1 : -1 });
+        }
+      }
+      return computeMath({ conversationId: `poll-${seed}`, votes, statementIds, computedAt: 0 }).publicResult.k > 1;
+    };
+    const seeds = Array.from({ length: 10 }, (_, i) => i);
+
+    expect(seeds.filter((seed) => split(0, seed)).length).toBeLessThanOrEqual(1);
+    expect(seeds.filter((seed) => split(0.35, seed)).length).toBeGreaterThanOrEqual(9);
+  });
+
+  it("deals the votes on every statement again without changing its counts", () => {
+    const columns = Array.from({ length: 300 }, (_, i) => (i * 7) % 5);
+    const votes = columns.map((column, i) => (i % (column + 2) === 0 ? 1 : i % 3 === 0 ? 0 : -1));
+    const boxes = boxesOf(columns, votes, 6);
+
+    const dealt = dealAgain(columns, boxes, mulberry32(1));
+
+    expect([...dealt]).not.toEqual(votes);
+    expect(boxesOf(columns, dealt, 6)).toEqual(boxes);
+  });
+
+  it.each([
+    [0, 0, 5, 99],
+    [1, 0, 1, 1],
+    [9, 3, 5, 99],
+    [10, 3, 1, 10],
+  ])("after %i matches and with %i groups on the map, allows %i after %i deals", (matches, shown, most, deals) => {
+    let seen = 0;
+    const deal = (): Strengths => (seen++ < matches ? [2, 1] : [1, 0]);
+
+    expect(mostGroups([2, 1], deal, shown)).toBe(most);
+    expect(seen).toBe(deals);
   });
 
   it("preserves k >= 2 across n > 100, 500, and 2,000 participants even when a 2D k=2 outlier split fails the full-space variance guard", () => {

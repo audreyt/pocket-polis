@@ -90,12 +90,13 @@ export function chooseGroups(
   rng: () => number,
   previousK: number | null = null,
   validateCandidate?: (assignments: number[], k: number) => boolean,
+  most = Number.POSITIVE_INFINITY,
 ): GroupingResult {
   const xs = samples(points);
   const plan = kernel.plan(xs);
   const base = kernel.base(plan, rounds(plan.k, kernel.attempts(true), rng));
   const accepted: Choice[] = [];
-  for (const k of itemsOf(kernel.candidates(plan.limit, base))) {
+  for (const k of itemsOf(kernel.candidates(Math.min(plan.limit, most), base))) {
     const candidate = kernel.candidate(xs, base, k, rounds(k, kernel.attempts(false), rng));
     if (candidate.$ === "Split" && (!validateCandidate || validateCandidate(itemsOf(candidate.ids), k))) {
       accepted.push(candidate);

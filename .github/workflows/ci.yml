@@ -97,7 +97,7 @@ jobs:
       - name: Prove every rule and compare the emitted code
         run: npm run core:check
 
-      - name: Break the core in 26 ways
+      - name: Break the core on purpose
         run: npm run core:faults
 
       - name: Compare the groups with the official ones on open data

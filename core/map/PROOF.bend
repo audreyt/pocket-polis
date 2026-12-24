@@ -232,6 +232,38 @@ def no(a):
     case False{}:
       {==}
 
+law nothing_to_choose:
+  for +n: Nat
+  {List.drop(&2, Nat, List.range(1n+Nat.min(5n, Nat.min(1n, n))), 2n) == [] : List<&2, Nat>}
+def nothing_to_choose(n):
+  match n:
+    case 0n:
+      {==}
+    case 1n+p:
+      {==}
+
+def L.one_group_leaves_nothing_to_choose(b):
+  match b:
+    case K.BaseSet{+ps, links}:
+      nothing_to_choose(K.count(ps, 0n))
+
+law only_two:
+  for +n: Nat
+  {L.below_limit(List.drop(&2, Nat, List.range(1n+Nat.min(5n, Nat.min(2n, n))), 2n), 3n) == True{} : Bool}
+def only_two(n):
+  match n:
+    case 0n:
+      {==}
+    case 1n+0n:
+      {==}
+    case 1n+1n+p:
+      {==}
+
+def L.two_groups_are_the_only_choice(b):
+  match b:
+    case K.BaseSet{+ps, links}:
+      only_two(K.count(ps, 0n))
+
 def L.no_qualifying_split_means_united(xs, previous):
   {==}
 

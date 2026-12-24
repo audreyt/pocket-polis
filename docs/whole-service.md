@@ -16,10 +16,10 @@ A person who wants to know what the service promises reads the rules. The proofs
 
 | | December 24, 2026 |
 |---|---|
-| Decisions, in [13 small programs](../core/README.md) | 514 rules, each proved for every input, by both checkers |
+| Decisions, in [14 small programs](../core/README.md) | 536 rules, each proved for every input, by both checkers |
 | Everything around them | about 18,000 lines of TypeScript, tested and not proved |
-| Faults planted in the programs | 26 of 26 caught by the rule that names them |
-| Largest public Polis dataset, 225,040 votes | takes three times as long as before the decisions were proved |
+| Faults planted in the programs | 28 of 28 caught by the rule that names them |
+| Largest public Polis dataset, 225,040 votes | takes two to three times as long as the same work without proofs |
 
 ## What is still outside
 
@@ -52,7 +52,7 @@ After each step the service still runs, passes its tests and gives the same resu
 
 - **Both checkers accept every rule**, without axioms. `npm run core:check` and the roundtrip in [core/README.md](../core/README.md) cover the whole service.
 - **Every planted fault is caught by a named rule.** `npm run core:faults` has faults in every layer, some of them planted by people who did not write the code.
-- **The proved service is as fast as the unproved one**, measured on the 225,040 votes of the Bowling Green dataset against commit `cdce690`, the last one before the proofs.
+- **The proved service is as fast as the unproved one**, measured on the 225,040 votes of the Bowling Green dataset against the same work in plain TypeScript: commit `cdce690`, the last one before the proofs, and the comparison with luck that was added since.
 - **The results stay the same.** `npm run validate:opendata` compares four public conversations with the official groups.
 
 ## What people would still have to trust

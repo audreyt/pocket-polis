@@ -14,7 +14,8 @@ The Worker's decisions are written in [Bend](https://github.com/bendlang/bend) a
 | `evidence` | what the written report may cite, name and rank | 33 |
 | `diverse` | the lines of tension (DiverseBJR) | 54 |
 | `axes` | the two directions in which the votes differ most | 12 |
-| `map` | projection, k-means, silhouette, the number of groups | 44 |
+| `map` | projection, k-means, silhouette, the number of groups | 46 |
+| `chance` | how votes are dealt again at random, and how many groups the real votes support | 20 |
 | `text` | CSV quoting, spreadsheet formulas, published times, the calendar | 53 |
 | `locale` | the 30 languages, text cleaning, cache lifetimes | 26 |
 
@@ -44,10 +45,10 @@ Both need Bend 2.0.41 on the `PATH`, and the first run needs Lean 4.34.0, with w
 ## Are the laws worth something?
 
 ```bash
-npm run core:faults    # break the kernels in 26 ways, about 10 seconds
+npm run core:faults    # break the kernels in 28 ways, about 10 seconds
 ```
 
-Each fault is a mistake that somebody could make: a changed vote that no longer takes the old answer back, a group of two that publishes its votes, an AI that publishes what a host should decide on. For each one the script checks an example. The law holds on the real kernel, and on the broken one what it promises is false. Then Bend refuses the proofs. All 26 faults are caught, two in every kernel.
+Each fault is a mistake that somebody could make: a changed vote that no longer takes the old answer back, a group of two that publishes its votes, an AI that publishes what a host should decide on. For each one the script checks an example. The law holds on the real kernel, and on the broken one what it promises is false. Then Bend refuses the proofs. All 28 faults are caught, two in every kernel.
 
 ## A second checker
 
@@ -60,13 +61,13 @@ node scripts/core.mjs roundtrip /tmp/crates       # one Rattle crate per kernel,
 
 The roundtrip turns every crate back into Bend, where a proof shows for every input that its functions and laws mean the same as the kernel's. That concerns the specifications in the crate. Rattle then proves that the Rust code meets them, and proves the laws again. It finds the proofs by itself and uses no axioms. Rattle runs on x86-64 Linux only.
 
-On December 24, 2026, Rattle proved all 13 kernels with their 514 laws, in 4 to 8 seconds each. It refused all 26 broken kernels, and each time the planted law was among those that it named. For the two broken versions of `map` only that law was translated.
+On December 24, 2026, Rattle proved all 14 kernels with their 536 laws, most of them in 4 to 8 seconds. It refused all 28 broken kernels, and each time the planted law was among those that it named. For the two broken versions of `map` only that law was translated.
 
 ## What the laws do not cover
 
 - **Bend's JavaScript.** The laws hold for the kernel. That the emitted code does the same is tested against the TypeScript it replaced, not proved.
 - **The adapters.** Reading a row, rounding a fraction and picking the right statement happen in TypeScript.
-- **Floating point.** Laws about `axes` concern the sums over the votes, and laws about `map` counting, grouping and choosing. How exact a coordinate is was measured: at most 0.0001 away from the 64-bit code.
+- **Floating point.** Laws about `axes` concern the sums over the votes, and laws about `map` counting, grouping and choosing. How exact a coordinate is was measured: at most 0.0001 away from the 64-bit code. How strongly people differ in a direction, which `chance` compares, is computed in `src/math/chance.ts`.
 - **The bridging scores.** The alternating least squares in `src/math/bridging.ts` stay in TypeScript, because Bend needs a second for a million votes.
 
 ## What the proofs cost
@@ -78,6 +79,8 @@ The kernels replaced TypeScript that did the same work faster. Time for one full
 | `american-assembly.bowling-green` | 225,040 | 123 ms | 382 ms |
 | `vtaiwan.uberx` | 49,348 | 61 ms | 132 ms |
 | `brexit-consensus` | 5,303 | 17 ms | 38 ms |
+
+The table was measured before `chance` existed. Comparing the votes with luck adds about a third of a second of processor time from 20,000 votes on, and less than a tenth for 5,000. That is two to three times as long as the same comparison in plain TypeScript. When luck explains the votes, it is over after about five deals.
 
 [docs/whole-service.md](../docs/whole-service.md) says why this has to become as fast as before.
 
