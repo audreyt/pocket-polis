@@ -917,7 +917,7 @@ def L.step_preserves_soundness(st, ev, h):
             h)
         case L.Deliver{idx}:
           deliver_preserves_sound(store, ver, dirty, alarm_set, cver, ctally, msgs, idx, L.nth_msg(msgs, idx), h, {==})
-        case L.Duplicate{idx}:
+        case L.DuplicateMessage{idx}:
           and3_elim(L.valid_entry(store, ver, cver, ctally), L.valid_msgs(store, ver, msgs), Bool.pick(Bool, dirty, True{}, Nat.is_eq(cver, ver)),
             Bool, L.sound(L.Node{L.ShardState{store, ver, dirty, alarm_set}, K.SlotState{cver, ctally}, L.dup_msg(msgs, idx)}), True{},
             hc => hm => hcl =>
@@ -925,7 +925,7 @@ def L.step_preserves_soundness(st, ev, h):
                 hc,
                 and_intro(L.valid_msgs(store, ver, L.dup_msg(msgs, idx)), Bool.pick(Bool, dirty, True{}, Nat.is_eq(cver, ver)), L.valid_msgs_dup(store, ver, msgs, idx, hm), hcl)),
             h)
-        case L.Drop{idx}:
+        case L.DropMessage{idx}:
           and3_elim(L.valid_entry(store, ver, cver, ctally), L.valid_msgs(store, ver, msgs), Bool.pick(Bool, dirty, True{}, Nat.is_eq(cver, ver)),
             Bool, L.sound(L.Node{L.ShardState{store, ver, dirty, alarm_set}, K.SlotState{cver, ctally}, L.drop_msg(msgs, idx)}), True{},
             hc => hm => hcl =>
@@ -1093,9 +1093,9 @@ def drain_step_preserves_sound(st, ev, hs):
     case L.DrainDeliver{idx}:
       L.step_preserves_soundness(st, L.Deliver{idx}, hs)
     case L.DrainDuplicate{idx}:
-      L.step_preserves_soundness(st, L.Duplicate{idx}, hs)
+      L.step_preserves_soundness(st, L.DuplicateMessage{idx}, hs)
     case L.DrainDrop{idx}:
-      L.step_preserves_soundness(st, L.Drop{idx}, hs)
+      L.step_preserves_soundness(st, L.DropMessage{idx}, hs)
     case L.DrainCrashShard{}:
       L.step_preserves_soundness(st, L.CrashShard{}, hs)
     case L.DrainCrashCoord{}:

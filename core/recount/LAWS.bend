@@ -89,8 +89,8 @@ type StepEvent is Data:
   Cast{pid: Nat, ballot: K.Ballot}
   SendSnapshot{}
   Deliver{idx: Nat}
-  Duplicate{idx: Nat}
-  Drop{idx: Nat}
+  DuplicateMessage{idx: Nat}
+  DropMessage{idx: Nat}
   Ack{acked_ver: Nat}
   CrashShard{}
   CrashCoord{}
@@ -175,9 +175,9 @@ def step(st: NetState, ev: StepEvent) -> NetState:
           Node{ShardState{store, ver, dirty, alarm_set}, K.SlotState{cver, ctally}, MoreMsgs{Summary{ver, recount_store(store)}, msgs}}
         case Deliver{+idx}:
           deliver_opt(ShardState{store, ver, dirty, alarm_set}, K.SlotState{cver, ctally}, msgs, idx, nth_msg(msgs, idx))
-        case Duplicate{idx}:
+        case DuplicateMessage{idx}:
           Node{ShardState{store, ver, dirty, alarm_set}, K.SlotState{cver, ctally}, dup_msg(msgs, idx)}
-        case Drop{idx}:
+        case DropMessage{idx}:
           Node{ShardState{store, ver, dirty, alarm_set}, K.SlotState{cver, ctally}, drop_msg(msgs, idx)}
         case Ack{+acked_ver}:
           can_ack = Nat.is_ge(cver, acked_ver)
@@ -200,9 +200,9 @@ def drain_step(st: NetState, ev: DrainEvent) -> NetState:
     case DrainDeliver{idx}:
       step(st, Deliver{idx})
     case DrainDuplicate{idx}:
-      step(st, Duplicate{idx})
+      step(st, DuplicateMessage{idx})
     case DrainDrop{idx}:
-      step(st, Drop{idx})
+      step(st, DropMessage{idx})
     case DrainCrashShard{}:
       step(st, CrashShard{})
     case DrainCrashCoord{}:
