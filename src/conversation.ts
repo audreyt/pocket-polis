@@ -61,6 +61,7 @@ import {
   voteShardName,
   type DumpVotesBatchOptions,
   type ShardStatementTotal,
+  type ShardSummaryReply,
 } from "./vote-shard";
 
 export type PcaModelShape = PcaModel;
@@ -1532,10 +1533,9 @@ export class Conversation extends DurableObject<Env> {
     participantCount: number,
     now: number,
     summaryVersion?: number,
-  ): Promise<{ ok: true; applied?: boolean; decision?: "Apply" | "Duplicate" | "Stale" }> {
-    if (!this.isInitialized()) return { ok: true, applied: false };
-    this.migrate();
-    let changed = false;
+  ): Promise<ShardSummaryReply> {
+    if (this.getMeta("id") === null) throw new Error("Conversation not initialized for shard summary");
+    let needsAlarm = false;
     let applied = true;
     let decision: "Apply" | "Duplicate" | "Stale" = "Apply";
     this.ctx.storage.transactionSync(() => {
@@ -1543,27 +1543,52 @@ export class Conversation extends DurableObject<Env> {
       const shardKey = String(shardId);
       const accepted = verMap[shardKey] ?? 0;
 
-      if (summaryVersion === undefined) {
-        // Backward compatibility for legacy unversioned callers ONLY when this shard has
-        // never accepted a versioned summary; once versioned, missing version cannot override.
-        if (accepted > 0) {
-          decision = "Stale";
+      if (summaryVersion === undefined && accepted > 0) {
+        // Legacy senders clear dirty on any fulfilled RPC, even a negative reply.
+        throw new Error(`Unversioned shard summary rejected for shard ${shardId} after version ${accepted}`);
+      }
+      if (summaryVersion !== undefined) {
+        decision = summaryVersion === 0 ? "Stale" : acceptShardSummary(accepted, summaryVersion);
+        if (decision === "Stale") {
           applied = false;
           return;
         }
-      } else {
-        decision = acceptShardSummary(accepted, summaryVersion);
-        if (decision !== "Apply") {
-          applied = false;
-          return;
-        }
-        verMap[shardKey] = summaryVersion;
-        this.setMeta("shardSummaryVersions", JSON.stringify(verMap));
       }
 
       const prevRows = this.sql()
         .exec(`SELECT sid, agrees, disagrees, passes FROM shard_totals WHERE shard_id = ?`, shardId)
         .toArray();
+      const rawMap = this.getMeta("shardParticipants");
+      let map: Record<string, number> = {};
+      if (rawMap) {
+        try {
+          const parsed = JSON.parse(rawMap) as Record<string, number>;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) map = parsed;
+        } catch {
+          map = {};
+        }
+      }
+
+      if (decision === "Duplicate") {
+        const incoming = new Map(totals.map((t) => [t.sid, t]));
+        const same = map[shardKey] === participantCount &&
+          totals.length === prevRows.length && incoming.size === prevRows.length &&
+          prevRows.every((row) => {
+            const total = incoming.get(Number(row.sid));
+            return total !== undefined && total.agrees === Number(row.agrees) &&
+              total.disagrees === Number(row.disagrees) && total.passes === Number(row.passes);
+          });
+        if (!same) throw new Error(`Shard ${shardId} summary version ${accepted} conflicts with committed snapshot`);
+        applied = false;
+        // A previous delivery may have committed before its alarm write failed.
+        needsAlarm = this.dirty || this.readMathCache()?.revision !== this.revision();
+        return;
+      }
+      if (summaryVersion !== undefined) {
+        verMap[shardKey] = summaryVersion;
+        this.setMeta("shardSummaryVersions", JSON.stringify(verMap));
+      }
+
       const affectedSids = new Set<number>();
       for (const r of prevRows) affectedSids.add(Number(r.sid));
       for (const t of totals) affectedSids.add(t.sid);
@@ -1596,24 +1621,14 @@ export class Conversation extends DurableObject<Env> {
         );
       }
 
-      const rawMap = this.getMeta("shardParticipants");
-      let map: Record<string, number> = {};
-      if (rawMap) {
-        try {
-          const parsed = JSON.parse(rawMap) as Record<string, number>;
-          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) map = parsed;
-        } catch {
-          map = {};
-        }
-      }
-      if (map[String(shardId)] !== participantCount || affectedSids.size > 0) {
-        map[String(shardId)] = participantCount;
+      if (map[shardKey] !== participantCount || affectedSids.size > 0) {
+        map[shardKey] = participantCount;
         this.setMeta("shardParticipants", JSON.stringify(map));
         this.markDirty(now, true);
-        changed = true;
+        needsAlarm = true;
       }
     });
-    if (changed) {
+    if (needsAlarm) {
       await this.scheduleMathAlarmIfNeeded(now);
     }
     return { ok: true, applied, decision };

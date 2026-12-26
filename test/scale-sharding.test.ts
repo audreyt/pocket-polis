@@ -257,13 +257,14 @@ describe("Sharding, zero-coordinator hot votes, idempotent alarms, & SQLITE_TOOB
     expect(hotMetaSpy).toHaveBeenCalledTimes(1);
     expect(castVoteSpy).not.toHaveBeenCalled();
 
-    // Flush shard alarms TWICE -> idempotent totals, zero double-counting!
+    // A clean flush or a rejected legacy replay cannot double-count the flushed votes.
     await h.flushAllShards();
     for (const shard of h.shardInstances.values()) {
-      // Force dirty re-sync simulation: flushToCoordinator when clean is no-op, and direct syncShardSummary is idempotent
       const { totals, participantCount } = shard.collectSummary();
-      const shardId = Number((shard as any).getMeta("shardId"));
-      await convStub.syncShardSummary(shardId, totals, participantCount, Date.now());
+      const { shardId } = await shard.getShardStats();
+      if (shardId === null) throw new Error("Expected an initialized shard");
+      expect(await shard.flushToCoordinator()).toBe(false);
+      await expect(convStub.syncShardSummary(shardId, totals, participantCount, Date.now())).rejects.toThrow(/unversioned/i);
     }
 
     const infoRes = await worker.fetch(

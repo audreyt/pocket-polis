@@ -39,6 +39,170 @@ class MemorySqlite {
   }
 }
 
+function makeReleaseHarness() {
+  const convDb = new MemorySqlite();
+  const shardDb = new MemorySqlite();
+  const makeCtx = (db: MemorySqlite, setAlarm: (at: number) => Promise<void>) => ({
+    storage: {
+      sql: db,
+      getAlarm: async () => null,
+      setAlarm,
+      transactionSync: <T>(fn: () => T): T => {
+        db.db.exec("BEGIN");
+        try {
+          const result = fn();
+          db.db.exec("COMMIT");
+          return result;
+        } catch (error) {
+          db.db.exec("ROLLBACK");
+          throw error;
+        }
+      },
+    },
+  }) as DurableObjectState;
+  const setMathAlarm = vi.fn(async (_at: number) => {});
+  const conv = new Conversation(makeCtx(convDb, setMathAlarm), {} as Env);
+  let sync: Conversation["syncShardSummary"] = (...args) => conv.syncShardSummary(...args);
+  const makeShard = () =>
+    new VoteShard(makeCtx(shardDb, async () => {}), {
+      CONVERSATION: { getByName: () => ({ syncShardSummary: sync }) },
+    } as Env);
+  const now = 1_700_000_000_000;
+  const cid = "release-recount";
+  return {
+    conv, convDb, shardDb, makeShard, setMathAlarm,
+    setSink: (sink: typeof sync) => { sync = sink; },
+    init: () => conv.initConversation(cid, {
+      title: "Release recount", description: "", status: "open",
+      allowSubmissions: false, autoApprove: true, openData: false,
+    }, ["S1"], "synthetic-hash", now),
+    cast: (shard: VoteShard, value: -1 | 0 | 1) =>
+      shard.castVote({ conversationId: cid, shardId: 0, pid: "p1", sid: 1, value, now, skipNext: true }),
+    tally: () => convDb.exec(`SELECT agrees, disagrees, passes FROM statements WHERE sid = 1`).one(),
+    counts: async () => (await conv.publicInfo())?.counts,
+  };
+}
+
+describe("Recount release compatibility", () => {
+  it.each([null, "0"])("publishes a dirty pre-version shard with persisted version %s", async (stored) => {
+    const h = makeReleaseHarness();
+    await h.init();
+    const shard = h.makeShard();
+    await h.cast(shard, 1);
+    if (stored === null) h.shardDb.exec(`DELETE FROM meta WHERE key = 'writeVersion'`);
+    else h.shardDb.exec(`UPDATE meta SET value = ? WHERE key = 'writeVersion'`, stored);
+
+    const restarted = h.makeShard();
+    expect(await restarted.flushToCoordinator()).toBe(true);
+
+    expect(await h.counts()).toEqual({ participants: 1, votes: 1, statements: 1 });
+    expect((await restarted.getShardStats()).dirty).toBe(false);
+  });
+
+  it("accepts a legacy coordinator's success receipt when it ignores the fifth argument", async () => {
+    const h = makeReleaseHarness();
+    await h.init();
+    h.setSink(async (id, totals, count, now) => {
+      await h.conv.syncShardSummary(id, totals, count, now);
+      return { ok: true };
+    });
+    const shard = h.makeShard();
+    await h.cast(shard, -1);
+
+    await shard.flushToCoordinator();
+
+    expect(h.tally()).toEqual({ agrees: 0, disagrees: 1, passes: 0 });
+    expect((await shard.getShardStats()).dirty).toBe(false);
+  });
+
+  it("rejects a divergent legacy push after cutover without letting a fulfillment-only sender clear dirty", async () => {
+    const h = makeReleaseHarness();
+    await h.init();
+    const shard = h.makeShard();
+    await h.cast(shard, 1);
+    await shard.flushToCoordinator();
+
+    // Rollback fixture: legacy ballot write leaves the new counter untouched.
+    h.shardDb.exec(`UPDATE votes SET value = -1 WHERE pid = 'p1' AND sid = 1`);
+    h.shardDb.exec(`UPDATE meta SET value = '1' WHERE key = 'dirty'`);
+    const { totals, participantCount } = shard.collectSummary();
+    const legacyFlush = async () => {
+      await h.conv.syncShardSummary(0, totals, participantCount, 1_700_000_001_000);
+      h.shardDb.exec(`UPDATE meta SET value = '0' WHERE key = 'dirty'`);
+    };
+
+    await expect(legacyFlush()).rejects.toThrow(/unversioned/i);
+    expect((await shard.getShardStats()).dirty).toBe(true);
+    expect(h.tally()).toEqual({ agrees: 1, disagrees: 0, passes: 0 });
+  });
+
+  it.each([null, "0", "2"])("does not acknowledge a divergent snapshot after restart with version %s", async (stored) => {
+    const h = makeReleaseHarness();
+    await h.init();
+    const shard = h.makeShard();
+    await h.cast(shard, -1);
+    await h.cast(shard, 1);
+    await shard.flushToCoordinator(); // accept v2
+    h.shardDb.exec(`UPDATE votes SET value = -1 WHERE pid = 'p1' AND sid = 1`);
+    h.shardDb.exec(`UPDATE meta SET value = '1' WHERE key = 'dirty'`);
+    if (stored === null) h.shardDb.exec(`DELETE FROM meta WHERE key = 'writeVersion'`);
+    else h.shardDb.exec(`UPDATE meta SET value = ? WHERE key = 'writeVersion'`, stored);
+
+    const restarted = h.makeShard();
+    await expect(restarted.flushToCoordinator()).rejects.toThrow(/not acknowledged|conflict/i);
+
+    expect((await restarted.getShardStats()).dirty).toBe(true);
+    expect(h.tally()).toEqual({ agrees: 1, disagrees: 0, passes: 0 });
+  });
+
+  it("keeps the snapshot pending while a replacement coordinator is uninitialized", async () => {
+    const h = makeReleaseHarness();
+    const shard = h.makeShard();
+    await h.cast(shard, 1);
+
+    await expect(shard.flushToCoordinator()).rejects.toThrow(/not initialized/i);
+    expect((await shard.getShardStats()).dirty).toBe(true);
+    expect(await h.counts()).toBeUndefined();
+
+    await h.init();
+    expect(await shard.flushToCoordinator()).toBe(true);
+    expect(await h.counts()).toEqual({ participants: 1, votes: 1, statements: 1 });
+  });
+
+  it("publishes a repaired participant row without requiring a different ballot", async () => {
+    const h = makeReleaseHarness();
+    await h.init();
+    const shard = h.makeShard();
+    await h.cast(shard, 1);
+    // Partial legacy data: the stored ballot survives but its participant row does not.
+    h.shardDb.exec(`DELETE FROM participants WHERE pid = 'p1'`);
+    h.shardDb.exec(`UPDATE meta SET value = '0' WHERE key = 'participantCount'`);
+    await shard.flushToCoordinator();
+    expect(await h.counts()).toEqual({ participants: 0, votes: 1, statements: 1 });
+
+    const restarted = h.makeShard();
+    expect(await h.cast(restarted, 1)).toMatchObject({ ok: true });
+    expect(await restarted.flushToCoordinator()).toBe(true);
+
+    expect(await h.counts()).toEqual({ participants: 1, votes: 1, statements: 1 });
+  });
+
+  it("schedules recompute when an identical retry follows a committed summary and failed alarm", async () => {
+    const h = makeReleaseHarness();
+    await h.init();
+    const shard = h.makeShard();
+    await h.cast(shard, 1);
+    h.setMathAlarm.mockRejectedValueOnce(new Error("math alarm unavailable"));
+    await expect(shard.flushToCoordinator()).rejects.toThrow("math alarm unavailable");
+    expect(h.tally()).toEqual({ agrees: 1, disagrees: 0, passes: 0 });
+
+    expect(await shard.flushToCoordinator()).toBe(true);
+
+    expect(h.setMathAlarm).toHaveBeenCalledTimes(2);
+    expect((await shard.getShardStats()).dirty).toBe(false);
+  });
+});
+
 describe("Track B: Recount convergence (core/recount + VoteShard/Conversation)", () => {
   it("enforces core/recount monotonic version, dirty-clear, and stale-rejection decisions", () => {
     expect(nextWriteVersion(0, false)).toBe(0);
@@ -255,8 +419,9 @@ describe("Track B: Recount convergence (core/recount + VoteShard/Conversation)",
     expect(rVer).toEqual({ ok: true, applied: true, decision: "Apply" });
 
     // Legacy missing summaryVersion (undefined) cannot override versioned shard 0
-    const rLegacyAfterVer = await conv.syncShardSummary(0, [{ sid: 1, agrees: 1, disagrees: 99, passes: 0 }], 1, 1004);
-    expect(rLegacyAfterVer).toEqual({ ok: true, applied: false, decision: "Stale" });
+    await expect(
+      conv.syncShardSummary(0, [{ sid: 1, agrees: 1, disagrees: 99, passes: 0 }], 1, 1004),
+    ).rejects.toThrow(/unversioned/i);
 
     // Invalid summaryVersion cannot override versioned shard 0
     for (const bad of [0, -5, Number.NaN, 3.5, Number.POSITIVE_INFINITY, "9" as any, null as any]) {

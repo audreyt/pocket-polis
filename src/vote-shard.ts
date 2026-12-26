@@ -98,7 +98,13 @@ interface ShardSummarySink {
     participantCount: number,
     now: number,
     summaryVersion?: number,
-  ): Promise<unknown>;
+  ): Promise<ShardSummaryReply>;
+}
+
+export interface ShardSummaryReply {
+  readonly ok: true;
+  readonly applied?: boolean;
+  readonly decision?: "Apply" | "Duplicate" | "Stale";
 }
 
 type EnvWithConversation = Env & { CONVERSATION: { getByName(name: string): ShardSummarySink } };
@@ -243,9 +249,13 @@ export class VoteShard extends DurableObject<Env> {
     return count;
   }
 
-  private touchParticipant(pid: string, now: number): { ok: true } | { ok: false; error: string } {
+  private touchParticipant(pid: string, now: number):
+    | { ok: true; kind: "Cached" | "Touched" | "Created" }
+    | { ok: false; error: string } {
     const cached = this.touchCache.get(pid);
-    if (cached !== undefined && now - cached < PARTICIPANT_TOUCH_INTERVAL_MS) return { ok: true };
+    if (cached !== undefined && now - cached < PARTICIPANT_TOUCH_INTERVAL_MS) {
+      return { ok: true, kind: "Cached" };
+    }
     const rows = this.sql().exec(`SELECT last_seen FROM participants WHERE pid = ?`, pid).toArray();
     if (rows.length === 0) {
       const currentCount = this.participantCount();
@@ -264,8 +274,7 @@ export class VoteShard extends DurableObject<Env> {
     } else if (now - Number(rows[0]!.last_seen) > PARTICIPANT_TOUCH_INTERVAL_MS) {
       this.sql().exec(`UPDATE participants SET last_seen = ? WHERE pid = ?`, now, pid);
     }
-    this.setTouchCache(pid, now);
-    return { ok: true };
+    return { ok: true, kind: rows.length === 0 ? "Created" : "Touched" };
   }
 
   private votedSids(pid: string): number[] {
@@ -354,37 +363,47 @@ export class VoteShard extends DurableObject<Env> {
       };
     }
 
-    const touch = this.touchParticipant(pid, now);
-    if (!touch.ok) {
+    const ballotChanged = voteChange(prev, value) !== null;
+    const write = this.ctx.storage.transactionSync(() => {
+      const touch = this.touchParticipant(pid, now);
+      if (!touch.ok) return touch;
+      const summaryChanged = ballotChanged || touch.kind === "Created";
+      if (summaryChanged) {
+        const nextVer = nextWriteVersion(this.writeVersion(), true);
+        if (ballotChanged) {
+          this.sql().exec(
+            `INSERT INTO votes (pid, sid, value, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(pid, sid) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+            pid,
+            sid,
+            value,
+            now,
+            now,
+          );
+          if (prev === null) {
+            this.setMeta("voteCount", String(this.storedVoteCount() + 1));
+          }
+        }
+        this.setMeta("writeVersion", String(nextVer));
+        this.setMeta("dirty", "1");
+      }
+      return { ...touch, summaryChanged };
+    });
+    if (!write.ok) {
       return {
         ok: false,
-        error: touch.error,
+        error: write.error,
         code: "participant_limit",
         status: 400,
       };
     }
 
-    const changed = voteChange(prev, value) !== null;
-    if (changed) {
-      const nextVer = nextWriteVersion(this.writeVersion(), true);
-      this.sql().exec(
-        `INSERT INTO votes (pid, sid, value, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(pid, sid) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-        pid,
-        sid,
-        value,
-        now,
-        now,
-      );
-      if (prev === null) {
-        this.setMeta("voteCount", String(this.storedVoteCount() + 1));
-      }
-      this.setMeta("writeVersion", String(nextVer));
-      this.setMeta("dirty", "1");
-    }
+    if (write.kind !== "Cached") this.setTouchCache(pid, now);
     const votedSids = input.skipNext ? undefined : this.votedSids(pid);
 
-    if (this.needsFlush(changed) && !this.alarmScheduled && typeof this.ctx.storage?.setAlarm === "function") {
+    if (
+      this.needsFlush(write.summaryChanged) && !this.alarmScheduled && typeof this.ctx.storage?.setAlarm === "function"
+    ) {
       this.alarmScheduled = true;
       try {
         const existing =
@@ -520,22 +539,37 @@ export class VoteShard extends DurableObject<Env> {
     }
     const summary = this.collectSummary();
     const conversation = (this.env as EnvWithConversation).CONVERSATION.getByName(`conv:${conversationId}`);
-    await conversation.syncShardSummary(shardId, summary.totals, summary.participantCount, Date.now(), verAtSnapshot);
+    const reply = await conversation.syncShardSummary(
+      shardId, summary.totals, summary.participantCount, Date.now(), verAtSnapshot,
+    );
 
     if (flushEffect(this.writeVersion(), verAtSnapshot) === "ClearDirty") {
+      // An older coordinator may return just { ok: true }. A negative receipt from
+      // a versioned coordinator is not evidence that this snapshot was committed.
+      if (reply?.ok !== true || (reply.applied === false && reply.decision !== "Duplicate")) {
+        throw new Error(
+          `Shard ${shardId} summary version ${verAtSnapshot} not acknowledged (${reply?.decision ?? "no apply"})`,
+        );
+      }
       this.setMeta("dirty", "0");
       return true;
     }
-    if (!this.alarmScheduled && typeof this.ctx.storage?.setAlarm === "function") {
-      this.alarmScheduled = true;
-      try {
-        await this.ctx.storage.setAlarm(Date.now() + SHARD_FLUSH_INTERVAL_MS);
-      } catch (error) {
-        this.alarmScheduled = false;
-        throw error;
-      }
+    if (!this.alarmScheduled) {
+      await this.scheduleFlushAlarm(Date.now() + SHARD_FLUSH_INTERVAL_MS);
     }
     return true;
+  }
+
+  private async scheduleFlushAlarm(at: number): Promise<void> {
+    if (typeof this.ctx.storage?.setAlarm !== "function") return;
+    this.alarmScheduled = true;
+    try {
+      await this.ctx.storage.setAlarm(at);
+    } catch (error) {
+      this.alarmScheduled = false;
+      // If called by alarm(), reject so the runtime can retry the consumed alarm.
+      throw error;
+    }
   }
 
   async alarm(): Promise<void> {
@@ -544,12 +578,7 @@ export class VoteShard extends DurableObject<Env> {
     const now = Date.now();
     const circuitUntil = Number(this.getMeta("alarmCircuitOpenUntil") ?? "0");
     if (gate.circuit_open(nat(now), nat(circuitUntil))) {
-      if (typeof this.ctx.storage?.setAlarm === "function") {
-        this.alarmScheduled = true;
-        await this.ctx.storage.setAlarm(circuitUntil).catch(() => {
-          this.alarmScheduled = false;
-        });
-      }
+      await this.scheduleFlushAlarm(circuitUntil);
       return;
     }
     try {
@@ -570,12 +599,7 @@ export class VoteShard extends DurableObject<Env> {
       if (trip) {
         this.setMeta("alarmCircuitOpenUntil", String(now + delayMs));
       }
-      if (typeof this.ctx.storage?.setAlarm === "function") {
-        this.alarmScheduled = true;
-        await this.ctx.storage.setAlarm(now + delayMs).catch(() => {
-          this.alarmScheduled = false;
-        });
-      }
+      await this.scheduleFlushAlarm(now + delayMs);
     }
   }
 

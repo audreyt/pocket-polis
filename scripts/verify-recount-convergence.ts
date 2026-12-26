@@ -9,6 +9,7 @@
  *
  * Run: bun scripts/verify-recount-convergence.ts
  */
+import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { mock } from "bun:test";
 
@@ -256,14 +257,15 @@ function makeHarness(opts: { shardCount?: number; mutant?: MutantMode; holdMessa
     convInst = null;
   };
 
-  const deliverIndex = async (cid: string, idx: number) => {
+  const deliverIndex = async (cid: string, idx: number, loseReply = false) => {
     if (idx < 0 || idx >= inflight.length) return false;
     const msg = inflight.splice(idx, 1)[0]!;
     const conv = getConv(`conv:${cid}`);
     const res = await applySummaryToConv(conv, msg);
     if (!msg.settled && msg.resolve) {
       msg.settled = true;
-      msg.resolve(res);
+      if (loseReply) msg.reject?.(new Error("simulated_lost_reply"));
+      else msg.resolve(res);
     }
     return true;
   };
@@ -438,6 +440,8 @@ function makeHarness(opts: { shardCount?: number; mutant?: MutantMode; holdMessa
     deliverIndex,
     duplicateIndex,
     dropIndex,
+    takeShardAlarm: (cid: string, shardId: number) =>
+      shardAlarms.delete(voteShardName(cid, shardId)),
     independentRecount,
     publishedCounts,
     assertMatchesRecount,
@@ -563,7 +567,15 @@ async function scenarioPostRestartMonotonicVersion(mutant: MutantMode = "none") 
 
   // One revote after restart -> must advance version to 3 (not 1!), so coordinator accepts it!
   await h.castSharded(cid, "p-res", 1, -1, t0 + 10);
-  await h.syncAllDirtyShards(cid);
+  try {
+    await h.syncAllDirtyShards(cid);
+  } catch (error) {
+    if (mutant !== "crash_resets_version" ||
+      !(error instanceof Error) || !/summary version 1 not acknowledged \(Stale\)/.test(error.message)) throw error;
+    if (!(await h.getShard(voteShardName(cid, s0)).getShardStats()).dirty) {
+      throw new Error("A reset shard must retain dirty when its summary is not acknowledged");
+    }
+  }
   h.assertMatchesRecount(cid, sids, `post-crash-revote(${mutant})`);
 }
 
@@ -588,6 +600,58 @@ async function scenarioSetAlarmCrashAndRecovery() {
   // SQLite ballot & dirty=1 survived! Recovery flush converges.
   await h.syncAllDirtyShards(cid);
   h.assertMatchesRecount(cid, sids, "setAlarm-crash-recovery");
+}
+
+async function scenarioAlarmRetrySurvivesFailedReschedule() {
+  const h = makeHarness({ holdMessages: true });
+  const cid = "s-alarm-retry";
+  const sids = await initPoll(h, cid, 1);
+  const shardId = await h.castSharded(cid, "p-retry", 1, 1, 1_700_000_006_000);
+  const shardName = voteShardName(cid, shardId);
+  const shard = h.getShard(shardName);
+
+  // The runtime consumes the scheduled alarm when it calls the handler.
+  assert.ok(h.takeShardAlarm(cid, shardId));
+  const run = shard.alarm();
+  assert.equal(h.inflight.length, 1);
+  h.setFailNextSetAlarm(true);
+  h.dropIndex(0);
+  await assert.rejects(run, /simulated_setAlarm_crash/);
+  assert.equal(h.takeShardAlarm(cid, shardId), false);
+
+  // Only a rejected handler gets a runtime retry when no replacement alarm was set.
+  h.crashShard(cid, shardId);
+  h.setHold(false);
+  await h.getShard(shardName).alarm();
+  h.assertMatchesRecount(cid, sids, "alarm-runtime-retry");
+  assert.equal((await h.getShard(shardName).getShardStats()).dirty, false);
+}
+
+async function scenarioCoordinatorCommitWithLostReply() {
+  const h = makeHarness({ holdMessages: true });
+  const cid = "s-lost-reply";
+  const sids = await initPoll(h, cid, 1);
+  const shardId = await h.castSharded(cid, "p-ack", 1, -1, 1_700_000_007_000);
+  const shardName = voteShardName(cid, shardId);
+  const shard = h.getShard(shardName);
+
+  const flush = shard.flushToCoordinator();
+  const lostReply = assert.rejects(flush, /simulated_lost_reply/);
+  assert.equal(h.inflight[0]?.summaryVersion, 1);
+  assert.ok(await h.deliverIndex(cid, 0, true));
+  await lostReply;
+  h.assertMatchesRecount(cid, sids, "before-retry-lost-reply");
+  assert.equal((await shard.getShardStats()).dirty, true);
+
+  h.crashConv();
+  h.crashShard(cid, shardId);
+  assert.ok(h.takeShardAlarm(cid, shardId));
+  const retryAlarm = h.getShard(shardName).alarm();
+  assert.equal(h.inflight[0]?.summaryVersion, 1);
+  assert.ok(await h.deliverIndex(cid, 0));
+  await retryAlarm;
+  h.assertMatchesRecount(cid, sids, "after-retry-lost-reply");
+  assert.equal((await h.getShard(shardName).getShardStats()).dirty, false);
 }
 
 async function scenarioLocalNonShardedArbitraryHistory() {
@@ -725,15 +789,11 @@ async function scenarioLegacyAndInvalidVersionGuards() {
   }
 
   // 4. Legacy missing summaryVersion (undefined) MUST NOT override newer versioned state (accepted = 2 > 0)
-  const rLegacyAfterVer = await conv.syncShardSummary(
-    0,
-    [{ sid: 1, agrees: 1, disagrees: 99, passes: 0 }],
-    1,
-    t0 + 4,
-    undefined,
-  );
-  if (rLegacyAfterVer.applied !== false || rLegacyAfterVer.decision !== "Stale") {
-    throw new Error(`Legacy missing summaryVersion overrode versioned shard: ${JSON.stringify(rLegacyAfterVer)}`);
+  try {
+    await conv.syncShardSummary(0, [{ sid: 1, agrees: 1, disagrees: 99, passes: 0 }], 1, t0 + 4);
+    throw new Error("Legacy missing summaryVersion got a fulfilled receipt after cutover");
+  } catch (error) {
+    if (!(error instanceof Error) || !/unversioned/i.test(error.message)) throw error;
   }
 
   // 5. Invalid summaryVersion MUST NOT override versioned state either
@@ -830,7 +890,13 @@ async function main() {
   console.log("PASS  post-restart durable writeVersion advances monotonically");
 
   await scenarioSetAlarmCrashAndRecovery();
-  console.log("PASS  crash after SQLite commit before setAlarm recovers cleanly");
+  console.log("PASS  manual sync recovers a persisted vote after setAlarm failure");
+
+  await scenarioAlarmRetrySurvivesFailedReschedule();
+  console.log("PASS  failed alarm reschedule rejects the handler; runtime retry converges");
+
+  await scenarioCoordinatorCommitWithLostReply();
+  console.log("PASS  lost reply after coordinator commit leaves dirty until an idempotent retry");
 
   await scenarioLocalNonShardedArbitraryHistory();
   console.log("PASS  local non-sharded delta store matches recount at all 200 steps");
@@ -866,7 +932,7 @@ async function main() {
       console.log(`CAUGHT ${m.name} -> ${err.message}`);
     }
   }
-  console.log(`\nSummary: 9/9 real-execution replay suites PASSED, ${caught}/${mutants.length} semantic mutants CAUGHT.`);
+  console.log(`\nSummary: 11/11 real-execution replay suites PASSED, ${caught}/${mutants.length} semantic mutants CAUGHT.`);
 }
 
 await main();
