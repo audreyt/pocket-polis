@@ -56,13 +56,32 @@ Each fault is a mistake that somebody could make: a changed vote that no longer 
 The same kernels can be proved a second time in [Rattle](https://github.com/anthropics/rattle), from a translation by [bend2rattle](https://github.com/audreyt/bend2rattle):
 
 ```bash
-export BEND2RATTLE_ROOT=/path/to/bend2rattle      # 052285d or later
-node scripts/core.mjs roundtrip /tmp/crates       # one Rattle crate per kernel, laws included
+export BEND2RATTLE_ROOT=/path/to/bend2rattle      # CI revision 052285d
+OUT=$(mktemp -d)/crates
+node scripts/core.mjs roundtrip "$OUT"           # one Rattle crate per kernel, laws included
 ```
 
 The roundtrip turns every crate back into Bend to check the translated functions and laws against their sources. CI stops there. Running Rattle on the crate to prove its code meets those specifications is a separate operation.
 
 On December 24, 2026, Rattle proved all 14 kernels with their 536 laws, most of them in 4 to 8 seconds. It refused all 28 broken kernels, and each time the planted law was among those that it named. For the two broken versions of `map` only that law was translated.
+
+### Rechecking the recount crate
+
+The new `recount` crate also passed the independent x86-64 Rattle
+theorem and typing checks. Five generated proof bodies need guidance.
+Starting with the fresh `052285d` roundtrip above, run:
+
+```sh
+node scripts/recount-proofs.mjs "$OUT/recount"
+b2r prove "$OUT/recount" --no-cache
+```
+
+Here `OUT` is the directory passed to `roundtrip`. The first command
+checks the unmodified specification and proof module fingerprints and
+keeps all 49 statements intact. The second checks the resulting AnTT
+module (tested with b2r 0.3.0). To check the translated code as well,
+build the `polis_recount` Rattle library from that directory and require
+both a theorem and a typing artifact. This extra check is not part of CI.
 
 ## What the laws do not cover
 

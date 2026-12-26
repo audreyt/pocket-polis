@@ -1,0 +1,110 @@
+@@ imports
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from native.Nat use add_comm, add_left_comm, add-sub_cancel_left, sub-zero
+@@ upsert_revote_matches_recount
+unfolding specs.plus specs.k_zero
+law-upsert_revote_matches_recount specs.Empty pid old now given = grind (default_tactic)
+law-upsert_revote_matches_recount (specs.Entry head ballot rest) pid old now given =
+  grind (default_tactic, law-upsert_revote_matches_recount rest pid old now)
+@@ run_cluster_preserves_sound
+unfolding specs.run_cluster
+law-run_cluster_preserves_sound cs specs.NoClusterEvents given = given
+law-run_cluster_preserves_sound cs (specs.ClusterStep idx ev rest) given =
+  law-run_cluster_preserves_sound (specs.update_shard cs idx ev) rest
+    (law-update_shard_preserves_sound cs idx ev given)
+@@ run_cluster_drain_preserves_sound
+unfolding specs.run_cluster_drain
+law-run_cluster_drain_preserves_sound cs specs.NoClusterDrain given = given
+law-run_cluster_drain_preserves_sound cs (specs.ClusterDrainStep idx ev rest) given =
+  law-run_cluster_drain_preserves_sound (specs.drain_shard cs idx ev) rest
+    (law-drain_shard_preserves_sound cs idx ev given)
+@@ run_cluster_drain_preserves_clean
+unfolding specs.run_cluster_drain
+law-run_cluster_drain_preserves_clean cs specs.NoClusterDrain given = given
+law-run_cluster_drain_preserves_clean cs (specs.ClusterDrainStep idx ev rest) given =
+  law-run_cluster_drain_preserves_clean (specs.drain_shard cs idx ev) rest
+    (law-drain_shard_preserves_clean cs idx ev given)
+@@ helpers
+b2r_law_step_local_preserves__plus_comm : (x y : specs.Tally) → specs.plus x y ≡ specs.plus y x
+unfolding specs.plus
+b2r_law_step_local_preserves__plus_comm (specs.Count a d p) (specs.Count b e q) =
+  λ i. specs.Count (add_comm a b i) (add_comm d e i) (add_comm p q i)
+
+b2r_law_step_local_preserves__plus_swap : (x y r : specs.Tally) → specs.plus x (specs.plus y r) ≡ specs.plus y (specs.plus x r)
+unfolding specs.plus
+b2r_law_step_local_preserves__plus_swap (specs.Count a d p) (specs.Count b e q) (specs.Count c f s) =
+  λ i. specs.Count (add_left_comm a b c i) (add_left_comm d e f i) (add_left_comm p q s i)
+
+b2r_law_step_local_preserves__minus_zero : (x : specs.Tally) → specs.minus x specs.k_zero ≡ x
+unfolding specs.minus specs.k_zero
+b2r_law_step_local_preserves__minus_zero (specs.Count a d p) =
+  λ i. specs.Count (sub-zero a i) (sub-zero d i) (sub-zero p i)
+
+b2r_law_step_local_preserves__cancel : (x r : specs.Tally) → specs.minus (specs.plus x r) x ≡ r
+unfolding specs.plus specs.minus
+b2r_law_step_local_preserves__cancel (specs.Count a d p) (specs.Count b e q) =
+  λ i. specs.Count (add-sub_cancel_left a b i) (add-sub_cancel_left d e i) (add-sub_cancel_left p q i)
+
+-- The first matching entry is the only one that upsert replaces. Both
+-- recounts therefore consist of that entry's ballot and the same remainder.
+b2r_law_step_local_preserves__recount_parts :
+  (store : specs.Store) → (pid : ℕ) → (old now : specs.Ballot) →
+  specs.lookup store pid ≡ specs.HasBallot old →
+  (r : specs.Tally) × ((specs.recount_store store ≡ specs.plus (specs.one old) r) ×
+    (specs.recount_store (specs.upsert store pid now) ≡ specs.plus (specs.one now) r))
+b2r_law_step_local_preserves__recount_parts specs.Empty pid old now h = grind (default_tactic)
+b2r_law_step_local_preserves__recount_parts (specs.Entry key ballot rest) pid old now h =
+  (elim (eqb key pid) as (λ hit.
+    cond hit (specs.HasBallot ballot) (specs.lookup rest pid) ≡ specs.HasBallot old →
+    (r : specs.Tally) × ((specs.recount_store (specs.Entry key ballot rest) ≡ specs.plus (specs.one old) r) ×
+      (specs.recount_store (cond hit (specs.Entry key now rest)
+        (specs.Entry key ballot (specs.upsert rest pid now))) ≡ specs.plus (specs.one now) r))) [
+    false ↦ λ found.
+      let parts = b2r_law_step_local_preserves__recount_parts rest pid old now found in
+      (specs.plus (specs.one ballot) parts.0,
+        (ap (specs.plus (specs.one ballot)) parts.1.0 ∙
+          b2r_law_step_local_preserves__plus_swap (specs.one ballot) (specs.one old) parts.0,
+         ap (specs.plus (specs.one ballot)) parts.1.1 ∙
+          b2r_law_step_local_preserves__plus_swap (specs.one ballot) (specs.one now) parts.0))
+  | true ↦ λ found.
+      (specs.recount_store rest,
+        (ap (λ opt. specs.plus (specs.one (elim opt [ specs.NoBallot ↦ old | specs.HasBallot b ↦ b ]))
+          (specs.recount_store rest)) found, refl))
+  ]) h
+
+b2r_law_step_local_preserves__revote :
+  (store : specs.Store) → (published : specs.Tally) → (pid : ℕ) → (old now : specs.Ballot) →
+  (changed : Bool) → published ≡ specs.recount_store store →
+  specs.lookup store pid ≡ specs.HasBallot old →
+  specs.local_published (specs.step_local_opt changed store published pid now (specs.HasBallot old)) ≡
+  specs.recount_store (specs.local_store (specs.step_local_opt changed store published pid now (specs.HasBallot old)))
+unfolding specs.step_local_opt specs.local_published specs.local_store specs.loss
+b2r_law_step_local_preserves__revote store published pid old now false hpub hlookup = hpub
+b2r_law_step_local_preserves__revote store published pid old now true hpub hlookup =
+  let parts = b2r_law_step_local_preserves__recount_parts store pid old now hlookup in
+  let loss = specs.one old in
+  let gain = specs.one now in
+  ap (λ t. specs.minus (specs.plus t gain) loss) (hpub ∙ parts.1.0) ∙
+  ap (λ t. specs.minus t loss)
+    (b2r_law_step_local_preserves__plus_comm (specs.plus loss parts.0) gain ∙
+     b2r_law_step_local_preserves__plus_swap gain loss parts.0) ∙
+  b2r_law_step_local_preserves__cancel loss (specs.plus gain parts.0) ∙
+  sym parts.1.1
+
+b2r_law_step_local_preserves__lookup_case :
+  (store : specs.Store) → (published : specs.Tally) → (pid : ℕ) → (now : specs.Ballot) →
+  (prev : specs.OptBallot) → published ≡ specs.recount_store store → specs.lookup store pid ≡ prev →
+  specs.local_published (specs.step_local_opt (specs.changes (specs.to_maybe prev) now) store published pid now prev) ≡
+  specs.recount_store (specs.local_store (specs.step_local_opt (specs.changes (specs.to_maybe prev) now) store published pid now prev))
+unfolding specs.step_local_opt specs.local_published specs.local_store specs.loss specs.k_zero
+b2r_law_step_local_preserves__lookup_case store published pid now specs.NoBallot hpub hlookup =
+  b2r_law_step_local_preserves__minus_zero (specs.plus published (specs.one now)) ∙
+  ap (λ t. specs.plus t (specs.one now)) hpub ∙
+  b2r_law_step_local_preserves__plus_comm (specs.recount_store store) (specs.one now) ∙
+  sym (law-upsert_new_matches_recount store pid now hlookup)
+b2r_law_step_local_preserves__lookup_case store published pid now (specs.HasBallot old) hpub hlookup =
+  b2r_law_step_local_preserves__revote store published pid old now (not (specs.same old now)) hpub hlookup
+@@ step_local_preserves
+unfolding specs.local_published specs.local_store
+law-step_local_preserves (specs.Local store published) pid now given =
+  b2r_law_step_local_preserves__lookup_case store published pid now (specs.lookup store pid) given refl
