@@ -13,11 +13,12 @@ Live site: **<https://polis.tw/en>** · Demo: [a simulated defense-budget refere
 
 ## Rules that anyone can read
 
-People who take part should be able to rely on the result, whoever runs the service and whoever wrote the code. The decisions of Pocket Polis are 14 small programs with 536 rules, each proved for every input. Some of them:
+People who take part should be able to check how their votes count. Pocket Polis has 15 small decision programs with 585 rules proved in Bend. For example:
 
 | Rule | About |
 |---|---|
 | [Nobody gains weight by voting early or late.](core/ballot/LAWS.bend) | counting |
+| [After voting stops and every shard delivers its latest summary, draining older messages cannot change the recount.](core/recount/LAWS.bend) | retries |
 | [Knowing somebody else's participant identifier grants no vote.](core/door/LAWS.bend) | who may vote |
 | [No finite vote count removes the last chance to be heard.](core/door/LAWS.bend) | which statement comes next |
 | [A group smaller than k publishes no counts at all, for any statement.](core/privacy/LAWS.bend) (k is 3) | privacy |
@@ -25,14 +26,14 @@ People who take part should be able to rely on the result, whoever runs the serv
 | [Even a perfect screen gives an assistant no authority to publish.](core/screen/LAWS.bend) | what the AI may decide |
 | [The fallback cannot add a statement outside the conversation.](core/evidence/LAWS.bend) | what the report may cite |
 
-The rules are written in [Bend](https://github.com/bendlang/bend), a language in which a program and its proofs stand side by side, and the Worker runs the JavaScript that Bend emits. A second, independent checker, [Rattle](https://github.com/anthropics/rattle), proves the same rules again, about [a translation](https://github.com/audreyt/bend2rattle) into code close to Rust.
+The Worker runs JavaScript generated from [Bend](https://github.com/bendlang/bend). CI checks that [b2r](https://github.com/audreyt/bend2rattle) translates the rules faithfully. See [the verification record](core/README.md) for independent Rattle checks and the [upgrade guide](docs/recount-release.md) for the storage and delivery assumptions behind the recount.
 
 **Check it yourself:**
 
 ```bash
 npm ci
-npm run core:check          # prove all 536 rules again, about 10 seconds, needs Bend 2.0.41
-npm run core:faults         # break the programs in 28 ways: a named rule catches each
+npm run core:check          # prove all 585 rules again with Bend 2.0.41
+npm run core:faults         # break the programs in 31 ways: a named rule catches each
 npm run validate:opendata   # compare four public Polis conversations with the official groups
 ```
 

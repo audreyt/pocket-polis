@@ -14,6 +14,13 @@ A person who wants to know what the service promises reads the rules. The proofs
 
 ## Where it stands
 
+The table below records the December 24 baseline. The [recount
+kernel](../core/recount/LAWS.bend) adds 49 Bend laws and three fault
+checks. They cover histories of ballot changes and summary deliveries
+through a successful synchronization and subsequent delayed messages.
+The [release guide](recount-release.md) lists the assumptions that remain
+outside the model. CI checks translation by read-back, not by running Rattle.
+
 | | December 24, 2026 |
 |---|---|
 | Decisions, in [14 small programs](../core/README.md) | 536 rules, each proved for every input, by both checkers |
@@ -39,7 +46,7 @@ The hard part is to have all of them in one architecture that stays sound while 
 
 ## Order of work
 
-1. **Storage.** The stored ballots are the truth and every total is a copy of it. The rule [`counters_match_a_recount`](../core/ballot/LAWS.bend) already holds for one changed vote. It has to hold for the tables, for every order of writes, crashes and restarts.
+1. **Storage.** The stored ballots are the truth and every total is a copy of it. The model now covers arbitrary finite histories. The remaining step is to connect the SQLite implementation and platform delivery guarantees to that model.
 2. **Messages** between the shards and the conversation. These need the storage rules on both sides.
 3. **The door**, so that the ballots in storage are the ones that people cast.
 4. **Statistics**, with a proved bound on rounding, at full speed.

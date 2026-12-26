@@ -133,13 +133,17 @@ In **Manage Account → Notifications → Add → Audit Log / Security**, config
 
 ### 3.3 Emergency Rollback & Takedown Playbook
 
+For the [versioned recount](recount-release.md), use a known-good build
+that preserves the shard protocol. A code rollback does not restore SQLite.
+Drain writes first; an unversioned receiver cannot fence off a late summary.
+
 **If a bad or unauthorized deployment reaches production:**
 ```bash
 # 1. Inspect recent deployed versions
 npx wrangler versions list --env production
 
-# 2. Immediately roll back to the last known-good version
-npx wrangler rollback --env production
+# 2. Select the verified protocol-compatible version explicitly
+npx wrangler rollback "$KNOWN_GOOD_VERSION_ID" --env production
 
 # 3. Rotate MCP_ADMIN_TOKEN, ADMISSION_SECRET, TURNSTILE_SECRET_KEY, and revoke suspect API tokens
 ```

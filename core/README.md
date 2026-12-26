@@ -5,6 +5,7 @@ The Worker's decisions are written in [Bend](https://github.com/bendlang/bend) a
 | Kernel | Decides | Laws |
 |---|---|---:|
 | `ballot` | what a new or changed vote does to the counters | 5 |
+| `recount` | when to accept a shard summary, advance its version and clear a pending write | 49 |
 | `random` | FNV-1a hashes, the shard of a participant, the seeded generator | 5 |
 | `gate` | closed and reopened polls, rate windows, caps, alarm backoff, the status of a new statement | 46 |
 | `ledger` | neuron prices, daily and per-poll ceilings, prompt sizes | 45 |
@@ -45,10 +46,10 @@ Both need Bend 2.0.41 on the `PATH`, and the first run needs Lean 4.34.0, with w
 ## Are the laws worth something?
 
 ```bash
-npm run core:faults    # break the kernels in 28 ways, about 10 seconds
+npm run core:faults    # break the kernels in 31 ways
 ```
 
-Each fault is a mistake that somebody could make: a changed vote that no longer takes the old answer back, a group of two that publishes its votes, an AI that publishes what a host should decide on. For each one the script checks an example. The law holds on the real kernel, and on the broken one what it promises is false. Then Bend refuses the proofs. All 28 faults are caught, two in every kernel.
+Each fault is a mistake that somebody could make: a changed vote that no longer takes the old answer back, a group of two that publishes its votes, an AI that publishes what a host should decide on. For each one the script checks an example. The law holds on the real kernel, and on the broken one what it promises is false. Then Bend refuses the proofs. The first 14 kernels have two faults each. `recount` adds three: stale overwrite, clearing a newer write and failing to advance a version.
 
 ## A second checker
 
@@ -59,7 +60,7 @@ export BEND2RATTLE_ROOT=/path/to/bend2rattle      # 052285d or later
 node scripts/core.mjs roundtrip /tmp/crates       # one Rattle crate per kernel, laws included
 ```
 
-The roundtrip turns every crate back into Bend, where a proof shows for every input that its functions and laws mean the same as the kernel's. That concerns the specifications in the crate. Rattle then proves that the Rust code meets them, and proves the laws again. It finds the proofs by itself and uses no axioms. Rattle runs on x86-64 Linux only.
+The roundtrip turns every crate back into Bend to check the translated functions and laws against their sources. CI stops there. Running Rattle on the crate to prove its code meets those specifications is a separate operation.
 
 On December 24, 2026, Rattle proved all 14 kernels with their 536 laws, most of them in 4 to 8 seconds. It refused all 28 broken kernels, and each time the planted law was among those that it named. For the two broken versions of `map` only that law was translated.
 

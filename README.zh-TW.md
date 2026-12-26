@@ -13,11 +13,12 @@
 
 ## 人人讀得懂的規則
 
-不論服務由誰經營、程式由誰寫，參與的人都應該能信賴結果。口袋審議的每個決定，都由 14 個小程式作出，共有 536 條規則，每一條都有證明，對每一種輸入都成立。例如：
+參與的人應該能查清楚，自己投的票怎麼算。口袋審議用 15 個小程式做決定，585 條規則都已用 Bend 證明。例如：
 
 | 規則 | 關於 |
 |---|---|
 | [早投票或晚投票，份量都一樣。](core/ballot/LAWS.bend) | 計票 |
+| [投票停止、各分片送達最新小計後，遲到的舊訊息不會改變重計結果。](core/recount/LAWS.bend) | 重送 |
 | [知道別人的參與者代碼，不等於能替對方投票。](core/door/LAWS.bend) | 誰可以投票 |
 | [得票再多的意見，也還有被看見的機會。](core/door/LAWS.bend) | 下一句出現哪一句 |
 | [少於三人的群，不公布任何票數。](core/privacy/LAWS.bend) | 隱私 |
@@ -25,14 +26,14 @@
 | [即使每一項審查都通過，AI 助理也無權公開一則意見。](core/screen/LAWS.bend) | AI 能決定什麼 |
 | [備援報告不會引用這場討論以外的意見。](core/evidence/LAWS.bend) | 報告能引用什麼 |
 
-規則以 [Bend](https://github.com/bendlang/bend) 寫成，程式和證明並排放在一起，Worker 執行的就是 Bend 產生的 JavaScript。第二個獨立的檢查器 [Rattle](https://github.com/anthropics/rattle) 會把程式的[譯本](https://github.com/audreyt/bend2rattle)（接近 Rust）連同規則再證明一次。
+Worker 執行 [Bend](https://github.com/bendlang/bend) 產生的 JavaScript。CI 會檢查 [b2r](https://github.com/audreyt/bend2rattle) 有沒有忠實轉譯規則。[驗證紀錄](core/README.md) 列出 Rattle 獨立檢查的範圍；[升級指南](docs/recount-release.md) 說明重計結果成立所需的儲存與傳遞條件。
 
 **自己檢驗：**
 
 ```bash
 npm ci
-npm run core:check          # 重新證明 536 條規則，約 10 秒，需要 Bend 2.0.41
-npm run core:faults         # 故意弄壞 28 處，每一處都有一條規則抓到
+npm run core:check          # 用 Bend 2.0.41 重新證明 585 條規則
+npm run core:faults         # 故意弄壞 31 處，每一處都有一條規則抓到
 npm run validate:opendata   # 以四場公開的 Polis 討論，與官方分群比對
 ```
 
