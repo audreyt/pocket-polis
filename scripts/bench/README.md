@@ -65,7 +65,7 @@ bun scripts/bench/run-bench.ts --runs 7 --warmups 1 --out .night/bench-results.j
 ### 4. Cache, Build Directory, and Environment Overrides
 
 - **Stale-artifact protection:** Every `b2r` Wasm emit, `-O3 LTO` Wasm build, and Native Rust binary is fingerprinted by SHA-256 of its Bend/Rust sources and compiler versions (`b2r --version`, `rustc --version`). Whenever a kernel or toolchain changes, previous outputs are deleted and rebuilt automatically. Pass `--rebuild` (or `--no-cache`) to force a full clean rebuild.
-- **Working directory:** Intermediate builds and binary fixtures default to `.night/tmp/bench-work` (override with `--work-dir <dir>` or `POLIS_BENCH_WORK_DIR`).
+- **Working directory:** `--work-dir <dir>` or `POLIS_BENCH_WORK_DIR` selects the parent (default `.night/tmp/bench-work`). Only the tool-owned `polis-math-cache-v1` child is used for builds and binary fixtures. Use a different parent for concurrent runs. Older unmarked caches are left alone.
 - **Environment:** Subprocesses inherit the caller's environment (`PATH`, `HOME`, `TMPDIR`, `RUSTUP_HOME`, `CARGO_HOME`, `XDG_CACHE_HOME`). In restricted environments where `os.tmpdir()` or `~/.bend` is not writable, pass `--isolate-home` (or `POLIS_BENCH_ISOLATE_HOME=1`) and/or `POLIS_BENCH_TMPDIR=<dir>`; the script also detects non-writable `TMPDIR`/`~/.bend` automatically without hard-coding user paths.
 
 ## Limitations & Equal-Footing Disclosures

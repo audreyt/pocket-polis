@@ -33,6 +33,7 @@ import randomJs from "../../src/core/random.generated.mjs";
 import { buildMatrix, inclusionThreshold } from "../../src/math/matrix";
 import type { MathResult, OpinionPoint } from "../../src/math/types";
 import { loadDefaultDatasets, type BenchDataset } from "./datasets";
+import { benchWorkspace } from "./workspace";
 import { computeMathWithBundle, type KernelBundle } from "./pipelines";
 import { computeMathPlainTS, type StageTimings } from "./ts-baseline";
 import { compileOptimizedWasms, loadB2rWasmBundle } from "./wasm-opt";
@@ -160,7 +161,7 @@ function isDirWritable(dir: string): boolean {
   const probe = join(dir, `.polis-bench-probe-${process.pid}-${Date.now()}`);
   try {
     mkdirSync(dir, { recursive: true });
-    writeFileSync(probe, "");
+    writeFileSync(probe, "", { flag: "wx" });
     rmSync(probe, { force: true });
     return true;
   } catch {
@@ -481,7 +482,7 @@ async function main() {
     runs,
     warmups,
     outFile,
-    workDir,
+    workDir: parent,
     originalDir,
     originalDirExplicit,
     forceRebuild,
@@ -495,6 +496,7 @@ async function main() {
     console.log("No --opendata-dir supplied: running non-public demo + synthetic scale-matched suite.");
   }
 
+  const workDir = benchWorkspace(parent);
   const probeDir = join(workDir, "b2r-probe");
   const nativeDir = join(workDir, "native-rust-bin");
   const fixtureDir = join(workDir, "fixtures");
