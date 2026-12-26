@@ -3,6 +3,7 @@ import { fnv1a, shardIndexForPid, voteShardName } from "./ai-budget";
 import { voteChange } from "./core/ballot";
 import { gate, install, reserve, retry, revoked, voteGate } from "./core/gate";
 import { nat } from "./core/host";
+import { flushEffect, isSummaryVersion, nextWriteVersion } from "./core/recount";
 import { coarsenVoteTimestamp } from "./export";
 import { logEvent } from "./log";
 import type { VoteValue } from "./math/types";
@@ -96,6 +97,7 @@ interface ShardSummarySink {
     totals: ShardStatementTotal[],
     participantCount: number,
     now: number,
+    summaryVersion?: number,
   ): Promise<unknown>;
 }
 
@@ -105,8 +107,6 @@ const DUMP_LIMIT_MAX = 10_000;
 
 export class VoteShard extends DurableObject<Env> {
   private migrated = false;
-  /** Number of vote writes since this object woke. Used to detect writes that land during a flush. */
-  private writeSeq = 0;
   /** True while an alarm is believed to be pending, so a vote needs no storage read. */
   private alarmScheduled = false;
   private touchCache = new Map<string, number>();
@@ -216,6 +216,19 @@ export class VoteShard extends DurableObject<Env> {
 
   private participantCount(): number {
     return Number(this.getMeta("participantCount") ?? "0");
+  }
+
+  private writeVersion(): number {
+    const raw = this.getMeta("writeVersion");
+    if (raw === null) return 0;
+    if (!/^\d+$/.test(raw)) {
+      throw new Error(`Corrupt persisted writeVersion: ${JSON.stringify(raw)}`);
+    }
+    const n = Number(raw);
+    if (!isSummaryVersion(n)) {
+      throw new Error(`Corrupt persisted writeVersion: ${JSON.stringify(raw)}`);
+    }
+    return n;
   }
 
   private storedVoteCount(): number {
@@ -353,6 +366,7 @@ export class VoteShard extends DurableObject<Env> {
 
     const changed = voteChange(prev, value) !== null;
     if (changed) {
+      const nextVer = nextWriteVersion(this.writeVersion(), true);
       this.sql().exec(
         `INSERT INTO votes (pid, sid, value, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(pid, sid) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
@@ -365,7 +379,7 @@ export class VoteShard extends DurableObject<Env> {
       if (prev === null) {
         this.setMeta("voteCount", String(this.storedVoteCount() + 1));
       }
-      this.writeSeq += 1;
+      this.setMeta("writeVersion", String(nextVer));
       this.setMeta("dirty", "1");
     }
     const votedSids = input.skipNext ? undefined : this.votedSids(pid);
@@ -498,12 +512,17 @@ export class VoteShard extends DurableObject<Env> {
     if (this.getMeta("dirty") !== "1") return false;
     const shardId = Number(shardIdRaw);
 
-    const seqAtSnapshot = this.writeSeq;
+    // Ensure pre-upgrade dirty shards without a durable writeVersion still carry a positive version.
+    let verAtSnapshot = this.writeVersion();
+    if (verAtSnapshot === 0) {
+      verAtSnapshot = nextWriteVersion(0, true);
+      this.setMeta("writeVersion", String(verAtSnapshot));
+    }
     const summary = this.collectSummary();
     const conversation = (this.env as EnvWithConversation).CONVERSATION.getByName(`conv:${conversationId}`);
-    await conversation.syncShardSummary(shardId, summary.totals, summary.participantCount, Date.now());
+    await conversation.syncShardSummary(shardId, summary.totals, summary.participantCount, Date.now(), verAtSnapshot);
 
-    if (this.writeSeq === seqAtSnapshot) {
+    if (flushEffect(this.writeVersion(), verAtSnapshot) === "ClearDirty") {
       this.setMeta("dirty", "0");
       return true;
     }

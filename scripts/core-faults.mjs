@@ -104,6 +104,15 @@ const FAULTS = [
   ["locale", "Macao no longer reads Traditional Mandarin", "traditional_regions",
     {},
     "String.eq(tag, \"zh-mo\") || ", ""],
+  ["recount", "a late stale shard summary overwrites newer published counts", "stale_never_overwrites_slot",
+    { v: "1n", gap: "0n", cur: "K.Count{2n, 0n, 0n}", old: "K.Count{1n, 0n, 0n}" },
+    "    case Stale{}:\n      slot", "    case Stale{}:\n      SlotState{incoming_ver, incoming_tally}"],
+  ["recount", "a flush clears dirty even after a newer revote landed mid-flight", "flush_keeps_dirty_after_newer_write",
+    { v: "1n", gap: "0n" },
+    "  Bool.pick(FlushEffect, Nat.is_eq(current, acked), ClearDirty{}, KeepDirty{})", "  ClearDirty{}"],
+  ["recount", "a changed ballot fails to advance the durable write version", "version_bumps_on_change",
+    { v: "1n" },
+    "  Bool.pick(Nat, changed, 1n+stored, stored)", "  stored"],
 ];
 
 /** Splits LAWS.bend into the laws and everything they are written with. */

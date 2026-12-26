@@ -3,6 +3,7 @@ import { computeMath, MIN_GROUP_STATS_SIZE, privacySafeMathResult } from "./math
 import { projectSingleParticipant } from "./math/pca";
 import { SHORT_LIST } from "./math/repness";
 import { voteChange } from "./core/ballot";
+import { acceptShardSummary, isSummaryVersion } from "./core/recount";
 import { pickNextStatementLocally } from "./core/door";
 import { settled } from "./core/privacy";
 import { admissionLimit, cooling, decision, gate, mode, reserve, retry, revoked, statusText, type Status } from "./core/gate";
@@ -1496,20 +1497,70 @@ export class Conversation extends DurableObject<Env> {
     this.setTouchCache(pid, now);
   }
 
+  private readShardSummaryVersions(): Record<string, number> {
+    const raw = this.getMeta("shardSummaryVersions");
+    if (raw === null) return {};
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (cause) {
+      throw new Error(
+        `Corrupt persisted shardSummaryVersions JSON: ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      throw new Error("Corrupt persisted shardSummaryVersions: expected JSON object");
+    }
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!/^(0|[1-9]\d*)$/.test(k) || !isSummaryVersion(v)) {
+        throw new Error(`Corrupt persisted shardSummaryVersions entry for shard ${JSON.stringify(k)}`);
+      }
+      out[k] = v;
+    }
+    return out;
+  }
+
   /**
    * 冪等接收單一 VoteShard 送來的完整陳述統計與該分片參與者數，
-   * 絕不使用增量 delta，確保重試或重排永遠不會重複計算。
+   * 絕不使用增量 delta，並以單調遞增版本號（定律見 core/recount）拒絕遲到舊快照，
+   * 確保重試、重複或亂序送達永遠不會重複計算或倒退覆寫。
    */
   async syncShardSummary(
     shardId: number,
     totals: ShardStatementTotal[],
     participantCount: number,
     now: number,
-  ): Promise<{ ok: true }> {
-    if (!this.isInitialized()) return { ok: true };
+    summaryVersion?: number,
+  ): Promise<{ ok: true; applied?: boolean; decision?: "Apply" | "Duplicate" | "Stale" }> {
+    if (!this.isInitialized()) return { ok: true, applied: false };
     this.migrate();
     let changed = false;
+    let applied = true;
+    let decision: "Apply" | "Duplicate" | "Stale" = "Apply";
     this.ctx.storage.transactionSync(() => {
+      const verMap = this.readShardSummaryVersions();
+      const shardKey = String(shardId);
+      const accepted = verMap[shardKey] ?? 0;
+
+      if (summaryVersion === undefined) {
+        // Backward compatibility for legacy unversioned callers ONLY when this shard has
+        // never accepted a versioned summary; once versioned, missing version cannot override.
+        if (accepted > 0) {
+          decision = "Stale";
+          applied = false;
+          return;
+        }
+      } else {
+        decision = acceptShardSummary(accepted, summaryVersion);
+        if (decision !== "Apply") {
+          applied = false;
+          return;
+        }
+        verMap[shardKey] = summaryVersion;
+        this.setMeta("shardSummaryVersions", JSON.stringify(verMap));
+      }
+
       const prevRows = this.sql()
         .exec(`SELECT sid, agrees, disagrees, passes FROM shard_totals WHERE shard_id = ?`, shardId)
         .toArray();
@@ -1565,7 +1616,7 @@ export class Conversation extends DurableObject<Env> {
     if (changed) {
       await this.scheduleMathAlarmIfNeeded(now);
     }
-    return { ok: true };
+    return { ok: true, applied, decision };
   }
 
   // ---- participation ----
