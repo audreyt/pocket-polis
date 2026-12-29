@@ -458,6 +458,215 @@ export const STRINGS = {
     "Write a question and a few seed statements — you can be collecting views within a minute.",
   ],
   "x.createButton": ["一鍵發起", "Start in one step"],
+
+  // 首頁與建立討論
+  "h.pageTitle": [
+    "Pocket Polis 口袋審議 — 讓你可以隨時發起審議的口袋工具",
+    "Pocket Polis — a pocket tool for deliberation, anytime",
+  ],
+  "h.metaDescription": [
+    "Pocket Polis（口袋審議）是由 AI Agent 設計打造的輕量版 Polis：大家丟出意見、互相投票，意見地圖即時顯示分歧與共識。一鍵發起，不用註冊、不用架網站。",
+    "Pocket Polis is a lightweight Polis designed and built by AI agents: people share views and vote on each other's, while a live opinion map shows where the group splits — and where it agrees. Start in one step; no sign-ups, no website to run.",
+  ],
+  "h.guide": ["實務指南", "Facilitator guide"],
+  "h.demo": ["示範", "Demo"],
+  "h.selfHost": ["自己架一個", "Host your own"],
+  "h.heroLine1": ["把審議，", "Deliberation,"],
+  "h.heroLine2": ["放進你的口袋", "in your pocket"],
+  "h.tagline": ["讓你可以隨時發起審議的口袋工具", "A pocket tool for starting deliberation, anytime."],
+  "h.lede": [
+    "一句話就可以請 AI Agent 幫你搞定的輕量版 <a1>Polis</a1>，且不需要煩惱伺服器（謝謝 Cloudflare）。自動匯集群眾意見，馬上畫出<strong>意見地圖</strong>。按一下就可以開始。",
+    "A lightweight <a1>Polis</a1> your AI agent can set up from a single prompt, with no servers to worry about (thanks, Cloudflare). It gathers everyone's views and maps them instantly. One click to start.",
+  ],
+  "h.browseTopics": ["看大家的議題", "Browse community topics"],
+  "h.seeDemo": ["先看示範", "See the demo"],
+  "h.check1": ["不用註冊", "No sign-ups"],
+  "h.check2": ["匿名參與、無追蹤", "Anonymous, no tracking"],
+  "h.check3": ["開源 MIT", "Open source (MIT)"],
+  "h.check4": ["資料可整包帶走", "Your data is exportable"],
+  "h.figGroupB": ["B 群 · 39", "Group B · 39"],
+  "h.figGroupA": ["A 群 · 47", "Group A · 47"],
+  "h.figCommon": ["跨群共識 · Common ground", "Common ground"],
+  "h.figStatement": ["重要決定應該提前一週公告", "Announce big decisions a week ahead"],
+  "h.figAgree": ["83% 同意", "83% agree"],
+  "h.usesTitle": ["適合什麼場合", "When to use it"],
+  "h.use1Title": ["社群要做決定", "Community decisions"],
+  "h.use1Text": [
+    "社團、學校、社區、合作社：「接下來一年最該做什麼？」比起投票表決，先看清楚大家的想法分布。",
+    "Clubs, schools, neighborhoods, co-ops: \"what should we focus on next year?\" See the landscape of views before any vote.",
+  ],
+  "h.use2Title": ["開會前先收意見", "Before a meeting"],
+  "h.use2Text": [
+    "把爭點和共識在會前攤開，會議時間直接花在真正有分歧的地方。",
+    "Surface the disagreements and the common ground in advance, so meeting time goes to what actually divides people.",
+  ],
+  "h.use3Title": ["工作坊現場", "Live workshops"],
+  "h.use3Text": [
+    "20–50 人掃 QR code 即投，15 分鐘就能一起看意見地圖，接著分組討論。",
+    "20–50 people scan a QR code and vote; fifteen minutes later you're reading the opinion map together.",
+  ],
+  "h.stepsTitle": ["一場討論怎麼進行", "How a round works"],
+  "h.step1": [
+    "<strong>準備</strong>：訂一個開放式題目，寫 8–15 句「種子意見」，一句一個想法，大家可以同意或不同意。",
+    "<strong>Prepare</strong>: pick an open question and write 8–15 \"seed statements\" (one idea each, something people can agree or disagree with).",
+  ],
+  "h.step2": [
+    "<strong>發連結</strong>：打開連結就能投票，不用註冊，想到什麼也可以隨時丟出來。",
+    "<strong>Share the link</strong>: participants vote without signing up, and can add their own statements at any time.",
+  ],
+  "h.step3": [
+    "<strong>看地圖</strong>：結果頁即時更新，想法相近的人會靠在一起、自動分成幾群；系統也會找出每群的代表意見，還有<strong>大家都同意的部分</strong>。",
+    "<strong>Watch the map</strong>: the report updates live. Similar voters cluster together, and the system surfaces each group's most distinctive statements plus the <strong>statements every group agrees on</strong>.",
+  ],
+  "h.step4": [
+    "<strong>收尾</strong>：和大家一起讀地圖，先看共識、再看分歧；需要的話下載完整資料（匿名化 CSV）。",
+    "<strong>Wrap up</strong>: read the map together (consensus first, then the divides), and export the full anonymized CSV if you need it.",
+  ],
+  "h.stepsMore": [
+    "主持技巧、種子意見怎麼寫、要多少人：都在<a1>實務指南</a1>。",
+    "Seed-writing tips, group sizes, facilitation flow: see the <a1>facilitator guide</a1>.",
+  ],
+  "h.demoTitle": ["示範：【模擬】國防軍購特別預算公投", "Demo: a simulated defense-budget referendum"],
+  "h.demoText": [
+    "113 位<strong>虛構</strong>立法委員（化名取自台灣物種與地景，非真實個人）依政黨席次結構由程式模擬投票。地圖分成 62:51 兩群，在「兩岸對話 vs 軍購嚇阻」上針鋒相對；即使如此，<strong>透明、監督、全民防衛韌性</strong>等五句意見仍然拿到 67–83% 的跨群共識。",
+    "113 <strong>fictional</strong> legislators (pseudonyms from Taiwanese wildlife and landscapes — no real names) were simulated according to Taiwan's actual party-seat structure. The map splits 60:53 along the \"dialogue vs. deterrence\" fault line — yet statements about <strong>transparency, oversight, and civil resilience</strong> reach broad cross-group consensus.",
+  ],
+  "h.demoOpen": [
+    "討論開放中：你的每一票都會即時改變地圖。模擬方法見<a1>案例說明</a1>。",
+    "The conversation is open: your votes change the map in real time. Method notes in the <a1>case write-up</a1>.",
+  ],
+  "h.demoJoin": ["加入投票", "Join the voting"],
+  "h.demoSee": ["看意見地圖與共識", "See the map & consensus"],
+  "h.createIntro": [
+    "直接用這個公用示範站就能開始（想要自己的網址與資料，見下方「<a1>自己架一個</a1>」）。",
+    "You can use this public demo site directly (for your own site and data, see <a1>Host your own</a1>).",
+  ],
+  "h.topic": ["題目", "Topic"],
+  "h.topicPlaceholder": ["例：我們的社群接下來一年最該做什麼？", "e.g., What should our community focus on next year?"],
+  "h.description": ["說明（選填）", "Description (optional)"],
+  "h.descriptionPlaceholder": ["給參與者的背景說明", "Background for participants"],
+  "h.seeds": ["種子意見（一行一句，建議 8–15 句）", "Seed statements (one per line, 8–15 recommended)"],
+  "h.seedsPlaceholder": [
+    "例：\n我們應該優先改善新成員的加入體驗。\n線上聚會比實體聚會更適合我們。",
+    "e.g.,\nWe should prioritize improving the onboarding experience.\nOnline meetups work better for us than in-person ones.",
+  ],
+  "h.defaults": [
+    "預設：參與者可新增意見並立即公開；匿名資料不開放下載。",
+    "Default: participants can add statements and publish them immediately; anonymized data stays private.",
+  ],
+  "h.settings": ["調整審核與資料設定", "Adjust moderation and data settings"],
+  "h.autoApprove": [
+    "參與者提出的新意見直接公開（不勾＝需要你先核准）",
+    "New statements publish immediately (untick to approve each one yourself)",
+  ],
+  "h.allowSubmissions": ["開放參與者提出新意見", "Participants can add statements"],
+  "h.openData": [
+    "公開資料下載（任何人可下載匿名化的投票紀錄，這場討論也會列在<a1>大家的議題</a1>）",
+    "Public data export (anyone can download the anonymized votes, and this conversation is listed under <a1>Community topics</a1>)",
+  ],
+  "h.createButton": ["建立討論", "Create conversation"],
+  "h.createFail": ["建立失敗：{msg}", "Couldn't create: {msg}"],
+  "h.created": ["討論已建立", "Conversation created"],
+  "h.createdParticipate": [
+    "<strong>參與連結</strong>（發給所有參與者）：",
+    "<strong>Participation link</strong> (share with everyone):",
+  ],
+  "h.createdReport": [
+    "<strong>結果頁</strong>（即時意見地圖，任何人可看）：",
+    "<strong>Results page</strong> (live opinion map, public):",
+  ],
+  "h.createdAdmin": [
+    "<strong>管理連結</strong>（只給主持人；<strong>遺失無法找回</strong>，請立刻存到安全的地方）：",
+    "<strong>Admin link</strong> (host only; <strong>cannot be recovered if lost</strong> — save it now):",
+  ],
+  "h.createdKeyNote": [
+    "管理金鑰放在網址「#」之後，不會被送到伺服器、也不會出現在任何紀錄裡。",
+    "The host key sits after the \"#\" in the URL and never reaches the server or any logs.",
+  ],
+  "h.openAdmin": ["前往管理頁", "Open host controls"],
+  "h.voteFirst": ["先去投票", "Vote first"],
+  "h.selfHostIntro": [
+    "想要「自己的網址、自己的資料」時，交給你的 AI 助手，十分鐘內部署到你自己的 Cloudflare 帳號。Cloudflare 是大型網路服務商，<strong>免費方案就夠</strong>跑數百人的討論；資料存在你的帳號裡，隨時可整包下載帶走。",
+    "When you want your own URL and your own data, hand it to your AI assistant and it will be running on your own Cloudflare account within minutes. The <strong>free plan is enough</strong> for conversations with hundreds of participants, and your data stays in your account — fully downloadable at any time.",
+  ],
+  "h.agentTitle": ["交給你的 AI 助手", "Hand it to your AI assistant"],
+  "h.agentStep1": [
+    "還沒有 Cloudflare 帳號的話，先到 <a1>dash.cloudflare.com/sign-up</a1> 免費註冊（只要 email）。",
+    "No Cloudflare account yet? Sign up free at <a1>dash.cloudflare.com/sign-up</a1> (email only).",
+  ],
+  "h.agentStep2": [
+    "把下面這段話貼給 Claude Code、Cursor 等 AI 程式助手。",
+    "Paste the prompt below to Claude Code, Cursor, or any coding assistant.",
+  ],
+  "h.agentStep3": [
+    "過程中它會請你在瀏覽器按一次「登入 Cloudflare」，這是唯一需要你動手的一步。",
+    "It will ask you to complete one browser login to Cloudflare — the only step you do yourself.",
+  ],
+  "h.agentPrompt": [
+    "請照 https://github.com/audreyt/pocket-polis/blob/main/AGENT.md 的說明，把 Pocket Polis 部署到我的 Cloudflare 帳號（wrangler login 那一步我自己完成），部署完成後用 API 幫我建立第一場討論。",
+    "Follow https://github.com/audreyt/pocket-polis/blob/main/AGENT.md to deploy Pocket Polis to my Cloudflare account (I will complete the wrangler login step myself), then create my first conversation via the API.",
+  ],
+  "h.copyPrompt": ["複製這段話", "Copy this prompt"],
+  "h.readAgentMd": ["給 AI 的說明書", "Read AGENT.md"],
+  "h.terminal": ["習慣終端機？六行指令也可以", "Prefer a terminal? Six commands"],
+  "h.copyCommands": ["複製指令", "Copy commands"],
+  "h.faqTitle": ["常見問題", "FAQ"],
+  "h.faqServerQ": ["真的不用架伺服器嗎？", "Really no server?"],
+  "h.faqServerA": [
+    "對。「無伺服器」的意思是：<strong>沒有一台你需要照顧的機器</strong>。不用租主機、不用備份資料庫、不用半夜重開機。程式放在 Cloudflare 的雲端服務上，有人投票才運轉，平常不耗資源也不收費。完整的技術說明（包括我們比較過哪些替代方案）在<a1>這份文件</a1>。",
+    "Really. \"Serverless\" means <strong>no machine you have to look after</strong> — no hosting to rent, no database to back up, nothing to reboot at 3am. The code runs on Cloudflare's cloud, works only when someone votes, and costs nothing at rest. The full technical discussion (including the alternatives we weighed) is in <a1>this document</a1> (zh).",
+  ],
+  "h.faqIdentityQ": ["參與的人會被記名嗎？", "Are participants identified?"],
+  "h.faqIdentityA": [
+    "不會。不用註冊、不填 email；瀏覽器的 <code>localStorage</code> 會保存一個隨機參與代號、本機投票紀錄與尚未同步的離線投票（用來避免重複計票與計算即時地圖位置，你隨時可在參與頁按「清除本機投票紀錄」刪除）。結果頁和下載的資料裡都沒有任何身分資訊。提醒：這種輕量做法適合彼此有基本信任的社群、課堂、工作坊；高對抗性的公共諮詢請用官方 pol.is。",
+    "No. No registration, no email; your browser's <code>localStorage</code> stores a random participant code, your local vote history, and any queued offline votes (to prevent double counting and place you on the live map — you can remove local votes any time via \"Clear local votes\" on the participation page). Neither the report nor the exports contain any identity. Note: this lightweight approach suits communities, classrooms, and workshops with basic trust; for adversarial public consultations, use official pol.is.",
+  ],
+  "h.faqHowManyQ": ["需要多少人參加才有意義？", "How many participants do I need?"],
+  "h.faqHowManyA": [
+    "4 人以上（每人投滿門檻票數）才會開始比對。只有分歧勝過運氣，地圖才會分群：40 人左右，鮮明的陣營幾乎都找得到；20 人以下多半只顯示一群。系統設計上支撐到數百至上千人。",
+    "Comparing starts at 4 participants (each voting past the threshold). Groups appear only if the votes divide people more than luck would: with about 40 people, clear camps are almost always found; with fewer than 20, you will mostly see one group. The system is designed for hundreds to low thousands.",
+  ],
+  "h.faqOfficialQ": ["它和官方 pol.is 有什麼不同？", "How is this different from official pol.is?"],
+  "h.faqOfficialA": [
+    "官方 pol.is 是成熟的大型平台，需要工程團隊自架或申請使用。Pocket Polis 依公開文獻重新實作同一套分群方法（並用官方公開資料驗證過：四場討論中有三場的群數與官方相同，分群一致性 ARI 0.75–0.88），換來「一鍵發起、免費跑」的輕量性。與官方團隊（The Computational Democracy Project）無隸屬關係。",
+    "Official pol.is is a mature large-scale platform that needs an engineering team to self-host. Pocket Polis reimplements the same clustering method from the published literature — validated against official open datasets (the number of groups matches in three of four conversations, with an Adjusted Rand Index of 0.75–0.88) — in exchange for one-step, free deployment. Not affiliated with The Computational Democracy Project.",
+  ],
+  "h.faqDataQ": ["資料存在哪裡？可以帶走嗎？", "Where does the data live? Can I take it with me?"],
+  "h.faqDataA": [
+    "存在部署者的 Cloudflare 帳號裡，每場討論各自獨立。主持人隨時可以下載完整的意見清單與投票紀錄（匿名化 CSV），也可以選擇開放任何人下載。",
+    "In the deployer's own Cloudflare account, each conversation isolated. The host can download the full statement list and anonymized vote records as CSV at any time, or make the export public.",
+  ],
+  "h.faqTopicsQ": ["「大家的議題」列的是什麼？", "What is listed under Community topics?"],
+  "h.faqTopicsA": [
+    "<a1>大家的議題</a1>列出這個公用站上、建立時勾選「公開資料下載」的討論。這些題目由使用者自己發起，<strong>不是站方建立的，也未經站方查證或背書</strong>；違反行為準則的討論會被下架。不想被列出就不要勾選那個選項——不勾的討論一樣可以用連結分享，只是不會被列舉。",
+    "<a1>Community topics</a1> lists conversations on this public site whose creators ticked \"Public data export\". These topics were started by the people who use the site — <strong>they are not created, vetted, or endorsed by the site operator</strong> — and conversations that break the Code of Conduct are taken down. To stay off the list, leave that option unticked; unlisted conversations still work exactly the same when you share their link.",
+  ],
+  "h.faqRulesQ": ["示範站有使用規範嗎？", "Does the demo site have rules?"],
+  "h.faqRulesA": [
+    "有。出現騷擾、仇恨言論、違法內容、洩露個資、灌票操弄等情況時，站方有權下架相關討論、或把它移出<a1>大家的議題</a1>，詳見<a2>行為準則</a2>。自架的站點由部署者自訂規範。",
+    "Yes. Conversations involving harassment, hate speech, illegal content, personal-data exposure, or coordinated manipulation may be taken down — or removed from <a1>Community topics</a1> — by the site operator; see the <a2>Code of Conduct</a2>. Self-hosted instances set their own rules.",
+  ],
+  "h.faqMcpQ": ["Pocket Polis MCP 是什麼？要怎麼用？", "What is Pocket Polis MCP, and how do I use it?"],
+  "h.faqMcpA": [
+    "MCP 是給 Codex、Claude 等 AI 助手使用的連接方式。一般參與或主持討論不需要設定；想讓 AI 直接建立場次、讀取即時結果或協助綜整時，才需要把 Pocket Polis 的 MCP 端點加進 AI 助手。端點不是網頁，不用在瀏覽器打開。",
+    "MCP lets AI assistants such as Codex and Claude connect directly to Pocket Polis. You do not need it to participate in or host an ordinary discussion. Add the MCP endpoint only when you want an AI assistant to create a conversation, read live results, or help synthesize them. The endpoint is not a web page, so do not open it in a browser.",
+  ],
+  "h.faqMcpUse": [
+    "設定一次後，直接告訴 AI 場次網址或 10 碼場次 ID，例如：「讀取這場討論，整理各群立場、跨群共識和主要分歧，並附上意見編號。」讀取指定場次的公開結果不需要金鑰；管理場次或匯出非公開資料時，才需要該場討論的管理金鑰。自架者請把網址換成自己的網域。完整工具與權限說明見 <a1>MCP 文件</a1>。",
+    "After this one-time setup, give the assistant a conversation URL or its 10-character ID and ask naturally — for example: “Summarize each group's positions, cross-group consensus, and major disagreements, citing statement IDs.” Reading the public results of a known conversation needs no token. Managing it or exporting private data requires that conversation's admin token. Self-hosters should replace the URL with their own domain. See the complete <a1>MCP tool and access guide</a1>.",
+  ],
+  "h.footerLinks": [
+    "<a1>大家的議題</a1> · <a2>實務指南</a2> · <a3>原始碼</a3>（MIT）· <a4>行為準則</a4> · <a5>English</a5>",
+    "<a1>Community topics</a1> · <a2>Facilitator guide</a2> · <a3>Source</a3> (MIT) · <a4>Code of Conduct</a4> · <a5>中文</a5>",
+  ],
+  "h.footerNote": [
+    "Pocket Polis（口袋審議）依 Polis 公開文獻重新實作，與 The Computational Democracy Project 的 pol.is 無隸屬關係。驗證資料：compdemocracy openData（CC BY 4.0）。",
+    "Pocket Polis reimplements the clustering method from the published Polis literature; not affiliated with The Computational Democracy Project's pol.is. Validation data: compdemocracy openData (CC BY 4.0).",
+  ],
+  "h.credit": [
+    "Created and maintained by <a1>audreyt</a1> · upstream by <a2>mashbean</a2>",
+    "Created and maintained by <a1>audreyt</a1> · upstream by <a2>mashbean</a2>",
+  ],
 };
 
 export function normalizeLocale(raw) {
@@ -593,6 +802,32 @@ export function t(key, vars = {}) {
   return text;
 }
 
+// 含連結的段落：譯文以 <strong>、<code> 與 <a1>、<a2>⋯ 標記，後者依序對應頁面裡既有的連結，
+// 網址因此只寫在 HTML；全程以 DOM 節點組字，不解析 HTML。
+const RICH_TAG = /<(strong|code|a([1-9]))>([^<]*)<\/\1>/g;
+const richAnchors = new WeakMap();
+
+function renderRich(el, text) {
+  if (!richAnchors.has(el)) richAnchors.set(el, [...el.querySelectorAll("a")]);
+  const anchors = richAnchors.get(el);
+  const nodes = [];
+  let last = 0;
+  for (const match of text.matchAll(RICH_TAG)) {
+    const [whole, tag, anchorIndex, inner] = match;
+    if (match.index > last) nodes.push(text.slice(last, match.index));
+    const node = anchorIndex ? anchors[Number(anchorIndex) - 1] : document.createElement(tag);
+    if (node) {
+      node.textContent = inner;
+      nodes.push(node);
+    } else {
+      nodes.push(inner);
+    }
+    last = match.index + whole.length;
+  }
+  if (last < text.length) nodes.push(text.slice(last));
+  el.replaceChildren(...nodes);
+}
+
 export function applyI18n(root = typeof document !== "undefined" ? document : null) {
   if (typeof document !== "undefined") {
     document.documentElement.lang = lang;
@@ -602,6 +837,12 @@ export function applyI18n(root = typeof document !== "undefined" ? document : nu
   for (const el of root.querySelectorAll("[data-i18n]")) {
     el.textContent = t(el.dataset.i18n);
   }
+  for (const el of root.querySelectorAll("[data-i18n-rich]")) {
+    renderRich(el, t(el.dataset.i18nRich));
+  }
+  for (const el of root.querySelectorAll("[data-i18n-content]")) {
+    el.setAttribute("content", t(el.dataset.i18nContent));
+  }
   for (const el of root.querySelectorAll("[data-i18n-placeholder]")) {
     el.setAttribute("placeholder", t(el.dataset.i18nPlaceholder));
   }
@@ -609,7 +850,14 @@ export function applyI18n(root = typeof document !== "undefined" ? document : nu
     el.setAttribute("aria-label", t(el.dataset.i18nAriaLabel));
   }
   const home = typeof document !== "undefined" ? document.getElementById("home-link") : null;
-  if (home) home.href = lang === "zh-TW" || lang === "zh-CN" ? "/" : "/en";
+  if (home) home.href = homeHref(lang);
+}
+
+/** 各語言的首頁網址：中文首頁在 /，英文在 /en，其餘用同一頁加 ?lang=。 */
+export function homeHref(code) {
+  if (code === "zh-TW") return "/";
+  if (code === "en") return "/en";
+  return `/?lang=${code}`;
 }
 
 /** 在指定節點掛上多語系下拉選單 */
@@ -634,6 +882,8 @@ export function mountLangSwitch(node) {
       /* ignore */
     }
     const url = new URL(location.href);
+    // /en 是固定的英文首頁；換成其他語言時回到共用的首頁
+    if (url.pathname === "/en") url.pathname = "/";
     url.searchParams.set("lang", next);
     location.href = url.toString();
   });

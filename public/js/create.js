@@ -1,4 +1,6 @@
 import { api, copyText, show } from "./common.js";
+import { shareUrls, startHome } from "./home.js";
+import { lang, t } from "./i18n.js";
 
 const form = document.getElementById("create-form");
 const errorNode = document.getElementById("create-error");
@@ -26,12 +28,7 @@ form.addEventListener("submit", async (event) => {
         openData: document.getElementById("open-data").checked,
       },
     });
-    const origin = location.origin;
-    // 從英文版首頁建立時，分享連結帶上 ?lang=en，讓參與者直接看到英文介面
-    const langQuery = document.documentElement.lang === "en" ? "?lang=en" : "";
-    const participate = `${origin}${data.urls.participate}${langQuery}`;
-    const report = `${origin}${data.urls.report}${langQuery}`;
-    const admin = `${origin}${data.urls.admin.replace("#", `${langQuery}#`)}`;
+    const { participate, report, admin } = shareUrls(data.urls, location.origin, lang);
     document.getElementById("participate-url").textContent = participate;
     document.getElementById("report-url").textContent = report;
     document.getElementById("admin-url").textContent = admin;
@@ -41,8 +38,7 @@ form.addEventListener("submit", async (event) => {
     form.classList.add("hidden");
     createdPanel.scrollIntoView({ behavior: "smooth" });
   } catch (error) {
-    const isEn = document.documentElement.lang === "en";
-    errorNode.textContent = (isEn ? "Couldn't create: " : "建立失敗：") + error.message;
+    errorNode.textContent = t("h.createFail", { msg: error.message });
     show(errorNode, true);
     button.disabled = false;
   }
@@ -53,3 +49,6 @@ document.addEventListener("click", (event) => {
   if (!target) return;
   copyText(document.getElementById(target.dataset.copy).textContent.trim(), target);
 });
+
+// 監聽器先掛好才載入語言，語言檔還在下載時送出表單也不會變成整頁跳轉
+startHome();

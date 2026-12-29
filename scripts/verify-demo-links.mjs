@@ -29,6 +29,7 @@ const SCANNED_FILES = [
   "public/en.html",
   "public/guide.html",
   "public/guide-en.html",
+  "public/js/home.js",
   CANONICAL_DOC,
 ];
 

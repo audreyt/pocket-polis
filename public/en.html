@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Pocket Polis — a pocket tool for deliberation, anytime</title>
-  <meta name="description" content="Pocket Polis is a lightweight Polis designed and built by AI agents: people share views and vote on each other's, while a live opinion map shows where the group splits — and where it agrees. Start in one step; no sign-ups, no website to run.">
+  <title data-i18n="h.pageTitle">Pocket Polis — a pocket tool for deliberation, anytime</title>
+  <meta data-i18n-content="h.metaDescription" name="description" content="Pocket Polis is a lightweight Polis designed and built by AI agents: people share views and vote on each other's, while a live opinion map shows where the group splits — and where it agrees. Start in one step; no sign-ups, no website to run.">
   <meta property="og:title" content="Pocket Polis — a pocket tool for deliberation, anytime">
   <meta property="og:description" content="A lightweight Polis designed by AI agents: opinion map, automatic clustering, cross-group consensus. Start in one step.">
   <meta property="og:url" content="https://polis.tw/en">
@@ -20,29 +20,29 @@
 <body>
 <main>
   <nav class="site-nav">
-    <a class="wordmark" href="/en"><img src="/logo.png" alt="Pocket Polis logo">Pocket Polis</a>
-    <a href="/explore?lang=en">Community topics</a>
-    <a href="/en/guide">Facilitator guide</a>
-    <a href="/r/hc4jr84mya?lang=en">Demo</a>
-    <a href="#self-host">Host your own</a>
-    <a class="lang" href="/">中文</a>
+    <a class="wordmark" href="/en" id="home-link"><img src="/logo.png" alt="Pocket Polis logo">Pocket Polis</a>
+    <a href="/explore?lang=en" data-link="explore" data-i18n="x.navLink">Community topics</a>
+    <a href="/en/guide" data-link="guide" data-i18n="h.guide">Facilitator guide</a>
+    <a href="/r/hc4jr84mya?lang=en" data-link="demoReport" data-i18n="h.demo">Demo</a>
+    <a href="#self-host" data-i18n="h.selfHost">Host your own</a>
+    <span class="lang-switch" id="lang-switch"><a class="lang" href="/">中文</a></span>
   </nav>
 
   <div class="hero">
     <div>
-      <h1>Deliberation,<br><span class="grad-text">in your pocket</span></h1>
-      <p class="tagline">A pocket tool for starting deliberation, anytime.</p>
-      <p class="lede">A lightweight <a href="https://compdemocracy.org/polis/">Polis</a> your AI agent can set up from a single prompt, with no servers to worry about (thanks, Cloudflare). It gathers everyone's views and maps them instantly. One click to start.</p>
+      <h1><span data-i18n="h.heroLine1">Deliberation,</span><br><span class="grad-text" data-i18n="h.heroLine2">in your pocket</span></h1>
+      <p class="tagline"><span data-i18n="h.tagline">A pocket tool for starting deliberation, anytime.</span></p>
+      <p class="lede" data-i18n-rich="h.lede">A lightweight <a href="https://compdemocracy.org/polis/">Polis</a> your AI agent can set up from a single prompt, with no servers to worry about (thanks, Cloudflare). It gathers everyone's views and maps them instantly. One click to start.</p>
       <div class="actions hero-actions">
-        <a class="button primary" href="#create">Start in one step</a>
-        <a class="button" href="/explore?lang=en">Browse community topics</a>
-        <a class="button" href="/r/hc4jr84mya?lang=en">See the demo</a>
+        <a class="button primary" href="#create" data-i18n="x.createButton">Start in one step</a>
+        <a class="button" href="/explore?lang=en" data-link="explore" data-i18n="h.browseTopics">Browse community topics</a>
+        <a class="button" href="/r/hc4jr84mya?lang=en" data-link="demoReport" data-i18n="h.seeDemo">See the demo</a>
       </div>
       <div class="check-row">
-        <span>No sign-ups</span>
-        <span>Anonymous, no tracking</span>
-        <span>Open source (MIT)</span>
-        <span>Your data is exportable</span>
+        <span data-i18n="h.check1">No sign-ups</span>
+        <span data-i18n="h.check2">Anonymous, no tracking</span>
+        <span data-i18n="h.check3">Open source (MIT)</span>
+        <span data-i18n="h.check4">Your data is exportable</span>
       </div>
     </div>
     <div class="hero-figure" aria-hidden="true">
@@ -78,116 +78,118 @@
           <circle cx="308" cy="154" r="5"/><circle cx="236" cy="176" r="5"/><circle cx="264" cy="172" r="5"/>
           <circle cx="296" cy="178" r="5"/><circle cx="322" cy="168" r="5"/><circle cx="276" cy="198" r="5"/>
         </g>
-        <rect x="61" y="52" width="78" height="21" rx="10.5" fill="var(--group-1)" fill-opacity="0.12"/>
-        <text x="100" y="66.5" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--group-1)">Group B · 39</text>
-        <rect x="239" y="52" width="78" height="21" rx="10.5" fill="var(--group-0)" fill-opacity="0.12"/>
-        <text x="278" y="66.5" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--group-0)">Group A · 47</text>
-        <rect x="151" y="98" width="34" height="17" rx="8.5" fill="var(--text)"/>
-        <text x="168" y="110" text-anchor="middle" font-size="10" font-weight="700" fill="var(--surface)">You</text>
+        <rect class="pill" x="61" y="52" width="78" height="21" rx="10.5" fill="var(--group-1)" fill-opacity="0.12"/>
+        <text x="100" y="66.5" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--group-1)" data-i18n="h.figGroupB">Group B · 39</text>
+        <rect class="pill" x="239" y="52" width="78" height="21" rx="10.5" fill="var(--group-0)" fill-opacity="0.12"/>
+        <text x="278" y="66.5" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--group-0)" data-i18n="h.figGroupA">Group A · 47</text>
+        <rect class="pill" x="151" y="98" width="34" height="17" rx="8.5" fill="var(--text)"/>
+        <text x="168" y="110" text-anchor="middle" font-size="10" font-weight="700" fill="var(--surface)" data-i18n="r.you">You</text>
         <circle cx="168" cy="130" r="9" fill="none" stroke="var(--text)" stroke-opacity="0.3" stroke-width="1.5"/>
         <circle cx="168" cy="130" r="5" fill="var(--text)" stroke="var(--surface)" stroke-width="2"/>
         <rect x="36" y="266" width="308" height="44" rx="10" fill="var(--surface-2)" stroke="var(--border)"/>
-        <text x="52" y="284" font-size="10" fill="var(--muted)">Common ground</text>
-        <text x="52" y="300" font-size="11" fill="var(--text)">Announce big decisions a week ahead</text>
-        <rect x="266" y="278" width="64" height="20" rx="10" fill="var(--agree)" fill-opacity="0.12" stroke="var(--agree)"/>
-        <text x="298" y="292" text-anchor="middle" font-size="10" font-weight="700" fill="var(--agree)">83% agree</text>
+        <g id="figure-common">
+          <text class="line" x="52" y="284" font-size="10" fill="var(--muted)" data-i18n="h.figCommon">Common ground</text>
+          <text class="line" x="52" y="300" font-size="11" fill="var(--text)" data-i18n="h.figStatement">Announce big decisions a week ahead</text>
+          <rect class="pill" x="266" y="278" width="64" height="20" rx="10" fill="var(--agree)" fill-opacity="0.12" stroke="var(--agree)"/>
+          <text x="298" y="292" text-anchor="middle" font-size="10" font-weight="700" fill="var(--agree)" data-i18n="h.figAgree">83% agree</text>
+        </g>
       </svg>
     </div>
   </div>
 
-  <h2>When to use it</h2>
+  <h2 data-i18n="h.usesTitle">When to use it</h2>
   <div class="cards-3">
     <div class="card">
-      <h3>Community decisions</h3>
-      <p>Clubs, schools, neighborhoods, co-ops: "what should we focus on next year?" See the landscape of views before any vote.</p>
+      <h3 data-i18n="h.use1Title">Community decisions</h3>
+      <p data-i18n="h.use1Text">Clubs, schools, neighborhoods, co-ops: "what should we focus on next year?" See the landscape of views before any vote.</p>
     </div>
     <div class="card">
-      <h3>Before a meeting</h3>
-      <p>Surface the disagreements and the common ground in advance, so meeting time goes to what actually divides people.</p>
+      <h3 data-i18n="h.use2Title">Before a meeting</h3>
+      <p data-i18n="h.use2Text">Surface the disagreements and the common ground in advance, so meeting time goes to what actually divides people.</p>
     </div>
     <div class="card">
-      <h3>Live workshops</h3>
-      <p>20–50 people scan a QR code and vote; fifteen minutes later you're reading the opinion map together.</p>
+      <h3 data-i18n="h.use3Title">Live workshops</h3>
+      <p data-i18n="h.use3Text">20–50 people scan a QR code and vote; fifteen minutes later you're reading the opinion map together.</p>
     </div>
   </div>
 
-  <h2>How a round works</h2>
+  <h2 data-i18n="h.stepsTitle">How a round works</h2>
   <ol class="steps">
-    <li><div><strong>Prepare</strong>: pick an open question and write 8–15 "seed statements" (one idea each, something people can agree or disagree with).</div></li>
-    <li><div><strong>Share the link</strong>: participants vote without signing up, and can add their own statements at any time.</div></li>
-    <li><div><strong>Watch the map</strong>: the report updates live. Similar voters cluster together, and the system surfaces each group's most distinctive statements plus the <strong>statements every group agrees on</strong>.</div></li>
-    <li><div><strong>Wrap up</strong>: read the map together (consensus first, then the divides), and export the full anonymized CSV if you need it.</div></li>
+    <li><div data-i18n-rich="h.step1"><strong>Prepare</strong>: pick an open question and write 8–15 "seed statements" (one idea each, something people can agree or disagree with).</div></li>
+    <li><div data-i18n-rich="h.step2"><strong>Share the link</strong>: participants vote without signing up, and can add their own statements at any time.</div></li>
+    <li><div data-i18n-rich="h.step3"><strong>Watch the map</strong>: the report updates live. Similar voters cluster together, and the system surfaces each group's most distinctive statements plus the <strong>statements every group agrees on</strong>.</div></li>
+    <li><div data-i18n-rich="h.step4"><strong>Wrap up</strong>: read the map together (consensus first, then the divides), and export the full anonymized CSV if you need it.</div></li>
   </ol>
-  <p class="muted">Seed-writing tips, group sizes, facilitation flow: see the <a href="/en/guide">facilitator guide</a>.</p>
+  <p class="muted" data-i18n-rich="h.stepsMore">Seed-writing tips, group sizes, facilitation flow: see the <a href="/en/guide" data-link="guide">facilitator guide</a>.</p>
 
-  <h2>Demo: a simulated defense-budget referendum</h2>
+  <h2 data-i18n="h.demoTitle">Demo: a simulated defense-budget referendum</h2>
   <div class="card">
-    <p>113 <strong>fictional</strong> legislators (pseudonyms from Taiwanese wildlife and landscapes — no real names) were simulated according to Taiwan's actual party-seat structure. The map splits 60:53 along the "dialogue vs. deterrence" fault line — yet statements about <strong>transparency, oversight, and civil resilience</strong> reach broad cross-group consensus.</p>
-    <p class="muted">The conversation is open: your votes change the map in real time. Method notes in the <a href="https://github.com/audreyt/pocket-polis/blob/main/docs/demo-legislature-sim.md">case write-up</a>.</p>
+    <p data-i18n-rich="h.demoText">113 <strong>fictional</strong> legislators (pseudonyms from Taiwanese wildlife and landscapes — no real names) were simulated according to Taiwan's actual party-seat structure. The map splits 60:53 along the "dialogue vs. deterrence" fault line — yet statements about <strong>transparency, oversight, and civil resilience</strong> reach broad cross-group consensus.</p>
+    <p class="muted"><span data-i18n-rich="h.demoOpen">The conversation is open: your votes change the map in real time. Method notes in the <a href="https://github.com/audreyt/pocket-polis/blob/main/docs/demo-legislature-sim.md">case write-up</a>.</span></p>
     <div class="actions">
-      <a class="button primary" href="/c/hc4jr84mya?lang=en">Join the voting</a>
-      <a class="button" href="/r/hc4jr84mya?lang=en">See the map &amp; consensus</a>
+      <a class="button primary" href="/c/hc4jr84mya?lang=en" data-link="demoVote" data-i18n="h.demoJoin">Join the voting</a>
+      <a class="button" href="/r/hc4jr84mya?lang=en" data-link="demoReport" data-i18n="h.demoSee">See the map &amp; consensus</a>
     </div>
   </div>
 
-  <h2 id="create">Start in one step</h2>
-  <p class="muted">You can use this public demo site directly (for your own site and data, see <a href="#self-host">Host your own</a>).</p>
+  <h2 id="create" data-i18n="x.createButton">Start in one step</h2>
+  <p class="muted" data-i18n-rich="h.createIntro">You can use this public demo site directly (for your own site and data, see <a href="#self-host">Host your own</a>).</p>
   <form id="create-form" class="card">
-    <label for="title">Topic</label>
-    <input type="text" id="title" name="title" maxlength="120" required placeholder="e.g., What should our community focus on next year?">
+    <label for="title" data-i18n="h.topic">Topic</label>
+    <input type="text" id="title" name="title" maxlength="120" required data-i18n-placeholder="h.topicPlaceholder" placeholder="e.g., What should our community focus on next year?">
 
-    <label for="description">Description (optional)</label>
-    <textarea id="description" name="description" rows="3" maxlength="2000" placeholder="Background for participants"></textarea>
+    <label for="description" data-i18n="h.description">Description (optional)</label>
+    <textarea id="description" name="description" rows="3" maxlength="2000" data-i18n-placeholder="h.descriptionPlaceholder" placeholder="Background for participants"></textarea>
 
-    <label for="seeds">Seed statements (one per line, 8–15 recommended)</label>
-    <textarea id="seeds" name="seeds" rows="6" placeholder="e.g.,&#10;We should prioritize improving the onboarding experience.&#10;Online meetups work better for us than in-person ones."></textarea>
+    <label for="seeds" data-i18n="h.seeds">Seed statements (one per line, 8–15 recommended)</label>
+    <textarea id="seeds" name="seeds" rows="6" data-i18n-placeholder="h.seedsPlaceholder" placeholder="e.g.,&#10;We should prioritize improving the onboarding experience.&#10;Online meetups work better for us than in-person ones."></textarea>
 
-    <p class="form-defaults">Default: participants can add statements and publish them immediately; anonymized data stays private.</p>
+    <p class="form-defaults" data-i18n="h.defaults">Default: participants can add statements and publish them immediately; anonymized data stays private.</p>
     <details class="plain-box form-advanced">
-      <summary>Adjust moderation and data settings</summary>
-      <label class="checkbox-row"><input type="checkbox" id="auto-approve" checked> New statements publish immediately (untick to approve each one yourself)</label>
-      <label class="checkbox-row"><input type="checkbox" id="allow-submissions" checked> Participants can add statements</label>
-      <label class="checkbox-row"><input type="checkbox" id="open-data"> Public data export (anyone can download the anonymized votes, and this conversation is listed under <a href="/explore?lang=en">Community topics</a>)</label>
+      <summary data-i18n="h.settings">Adjust moderation and data settings</summary>
+      <label class="checkbox-row"><input type="checkbox" id="auto-approve" checked> <span data-i18n="h.autoApprove">New statements publish immediately (untick to approve each one yourself)</span></label>
+      <label class="checkbox-row"><input type="checkbox" id="allow-submissions" checked> <span data-i18n="h.allowSubmissions">Participants can add statements</span></label>
+      <label class="checkbox-row"><input type="checkbox" id="open-data"> <span data-i18n-rich="h.openData">Public data export (anyone can download the anonymized votes, and this conversation is listed under <a href="/explore?lang=en" data-link="explore">Community topics</a>)</span></label>
     </details>
 
     <div class="actions">
-      <button type="submit" class="primary" id="create-button">Create conversation</button>
+      <button type="submit" class="primary" id="create-button" data-i18n="h.createButton">Create conversation</button>
     </div>
     <p id="create-error" class="error hidden"></p>
   </form>
 
   <section id="created" class="card hidden">
-    <h2>Conversation created</h2>
-    <p><strong>Participation link</strong> (share with everyone):</p>
-    <div class="link-row"><code id="participate-url"></code><button type="button" data-copy="participate-url">Copy</button></div>
-    <p><strong>Results page</strong> (live opinion map, public):</p>
-    <div class="link-row"><code id="report-url"></code><button type="button" data-copy="report-url">Copy</button></div>
-    <p><strong>Admin link</strong> (host only; <strong>cannot be recovered if lost</strong> — save it now):</p>
-    <div class="link-row"><code id="admin-url"></code><button type="button" data-copy="admin-url">Copy</button></div>
-    <p class="muted">The host key sits after the "#" in the URL and never reaches the server or any logs.</p>
+    <h2 data-i18n="h.created">Conversation created</h2>
+    <p data-i18n-rich="h.createdParticipate"><strong>Participation link</strong> (share with everyone):</p>
+    <div class="link-row"><code id="participate-url"></code><button type="button" data-copy="participate-url" data-i18n="a.copy">Copy</button></div>
+    <p data-i18n-rich="h.createdReport"><strong>Results page</strong> (live opinion map, public):</p>
+    <div class="link-row"><code id="report-url"></code><button type="button" data-copy="report-url" data-i18n="a.copy">Copy</button></div>
+    <p data-i18n-rich="h.createdAdmin"><strong>Admin link</strong> (host only; <strong>cannot be recovered if lost</strong> — save it now):</p>
+    <div class="link-row"><code id="admin-url"></code><button type="button" data-copy="admin-url" data-i18n="a.copy">Copy</button></div>
+    <p class="muted" data-i18n="h.createdKeyNote">The host key sits after the "#" in the URL and never reaches the server or any logs.</p>
     <div class="actions">
-      <a id="admin-link" class="button primary" href="#">Open host controls</a>
-      <a id="participate-link" class="button" href="#">Vote first</a>
+      <a id="admin-link" class="button primary" href="#" data-i18n="h.openAdmin">Open host controls</a>
+      <a id="participate-link" class="button" href="#" data-i18n="h.voteFirst">Vote first</a>
     </div>
   </section>
 
-  <h2 id="self-host">Host your own</h2>
-  <p>When you want your own URL and your own data, hand it to your AI assistant and it will be running on your own Cloudflare account within minutes. The <strong>free plan is enough</strong> for conversations with hundreds of participants, and your data stays in your account — fully downloadable at any time.</p>
+  <h2 id="self-host" data-i18n="h.selfHost">Host your own</h2>
+  <p data-i18n-rich="h.selfHostIntro">When you want your own URL and your own data, hand it to your AI assistant and it will be running on your own Cloudflare account within minutes. The <strong>free plan is enough</strong> for conversations with hundreds of participants, and your data stays in your account — fully downloadable at any time.</p>
 
   <div class="card">
-    <h3>Hand it to your AI assistant</h3>
+    <h3 data-i18n="h.agentTitle">Hand it to your AI assistant</h3>
     <ol class="steps-plain">
-      <li>No Cloudflare account yet? Sign up free at <a href="https://dash.cloudflare.com/sign-up">dash.cloudflare.com/sign-up</a> (email only).</li>
-      <li>Paste the prompt below to Claude Code, Cursor, or any coding assistant.</li>
-      <li>It will ask you to complete one browser login to Cloudflare — the only step you do yourself.</li>
+      <li data-i18n-rich="h.agentStep1">No Cloudflare account yet? Sign up free at <a href="https://dash.cloudflare.com/sign-up">dash.cloudflare.com/sign-up</a> (email only).</li>
+      <li data-i18n="h.agentStep2">Paste the prompt below to Claude Code, Cursor, or any coding assistant.</li>
+      <li data-i18n="h.agentStep3">It will ask you to complete one browser login to Cloudflare — the only step you do yourself.</li>
     </ol>
-    <pre id="agent-prompt">Follow https://github.com/audreyt/pocket-polis/blob/main/AGENT.md to deploy Pocket Polis to my Cloudflare account (I will complete the wrangler login step myself), then create my first conversation via the API.</pre>
+    <pre id="agent-prompt" data-i18n="h.agentPrompt">Follow https://github.com/audreyt/pocket-polis/blob/main/AGENT.md to deploy Pocket Polis to my Cloudflare account (I will complete the wrangler login step myself), then create my first conversation via the API.</pre>
     <div class="actions">
-      <button type="button" data-copy="agent-prompt">Copy this prompt</button>
-      <a class="button" href="https://github.com/audreyt/pocket-polis/blob/main/AGENT.md">Read AGENT.md</a>
+      <button type="button" data-copy="agent-prompt" data-i18n="h.copyPrompt">Copy this prompt</button>
+      <a class="button" href="https://github.com/audreyt/pocket-polis/blob/main/AGENT.md" data-i18n="h.readAgentMd">Read AGENT.md</a>
     </div>
     <details class="plain-box">
-      <summary>Prefer a terminal? Six commands</summary>
+      <summary data-i18n="h.terminal">Prefer a terminal? Six commands</summary>
       <pre id="manual-steps">git clone https://github.com/audreyt/pocket-polis.git
 cd pocket-polis
 npm install
@@ -195,56 +197,56 @@ npx wrangler login
 npm run check
 npm run deploy</pre>
       <div class="actions">
-        <button type="button" data-copy="manual-steps">Copy commands</button>
+        <button type="button" data-copy="manual-steps" data-i18n="h.copyCommands">Copy commands</button>
       </div>
     </details>
   </div>
 
-  <h2>FAQ</h2>
+  <h2 data-i18n="h.faqTitle">FAQ</h2>
   <details class="faq">
-    <summary>Really no server?</summary>
-    <p>Really. "Serverless" means <strong>no machine you have to look after</strong> — no hosting to rent, no database to back up, nothing to reboot at 3am. The code runs on Cloudflare's cloud, works only when someone votes, and costs nothing at rest. The full technical discussion (including the alternatives we weighed) is in <a href="https://github.com/audreyt/pocket-polis/blob/main/docs/is-this-serverless.md">this document</a> (zh).</p>
+    <summary data-i18n="h.faqServerQ">Really no server?</summary>
+    <p data-i18n-rich="h.faqServerA">Really. "Serverless" means <strong>no machine you have to look after</strong> — no hosting to rent, no database to back up, nothing to reboot at 3am. The code runs on Cloudflare's cloud, works only when someone votes, and costs nothing at rest. The full technical discussion (including the alternatives we weighed) is in <a href="https://github.com/audreyt/pocket-polis/blob/main/docs/is-this-serverless.md">this document</a> (zh).</p>
   </details>
   <details class="faq">
-    <summary>Are participants identified?</summary>
-    <p>No. No registration, no email; your browser's <code>localStorage</code> stores a random participant code, your local vote history, and any queued offline votes (to prevent double counting and place you on the live map — you can remove local votes any time via "Clear local votes" on the participation page). Neither the report nor the exports contain any identity. Note: this lightweight approach suits communities, classrooms, and workshops with basic trust; for adversarial public consultations, use official pol.is.</p>
+    <summary data-i18n="h.faqIdentityQ">Are participants identified?</summary>
+    <p data-i18n-rich="h.faqIdentityA">No. No registration, no email; your browser's <code>localStorage</code> stores a random participant code, your local vote history, and any queued offline votes (to prevent double counting and place you on the live map — you can remove local votes any time via "Clear local votes" on the participation page). Neither the report nor the exports contain any identity. Note: this lightweight approach suits communities, classrooms, and workshops with basic trust; for adversarial public consultations, use official pol.is.</p>
   </details>
   <details class="faq">
-    <summary>How many participants do I need?</summary>
-    <p>Comparing starts at 4 participants (each voting past the threshold). Groups appear only if the votes divide people more than luck would: with about 40 people, clear camps are almost always found; with fewer than 20, you will mostly see one group. The system is designed for hundreds to low thousands.</p>
+    <summary data-i18n="h.faqHowManyQ">How many participants do I need?</summary>
+    <p data-i18n-rich="h.faqHowManyA">Comparing starts at 4 participants (each voting past the threshold). Groups appear only if the votes divide people more than luck would: with about 40 people, clear camps are almost always found; with fewer than 20, you will mostly see one group. The system is designed for hundreds to low thousands.</p>
   </details>
   <details class="faq">
-    <summary>How is this different from official pol.is?</summary>
-    <p>Official pol.is is a mature large-scale platform that needs an engineering team to self-host. Pocket Polis reimplements the same clustering method from the published literature — validated against official open datasets (the number of groups matches in three of four conversations, with an Adjusted Rand Index of 0.75–0.88) — in exchange for one-step, free deployment. Not affiliated with The Computational Democracy Project.</p>
+    <summary data-i18n="h.faqOfficialQ">How is this different from official pol.is?</summary>
+    <p data-i18n-rich="h.faqOfficialA">Official pol.is is a mature large-scale platform that needs an engineering team to self-host. Pocket Polis reimplements the same clustering method from the published literature — validated against official open datasets (the number of groups matches in three of four conversations, with an Adjusted Rand Index of 0.75–0.88) — in exchange for one-step, free deployment. Not affiliated with The Computational Democracy Project.</p>
   </details>
   <details class="faq">
-    <summary>Where does the data live? Can I take it with me?</summary>
-    <p>In the deployer's own Cloudflare account, each conversation isolated. The host can download the full statement list and anonymized vote records as CSV at any time, or make the export public.</p>
+    <summary data-i18n="h.faqDataQ">Where does the data live? Can I take it with me?</summary>
+    <p data-i18n-rich="h.faqDataA">In the deployer's own Cloudflare account, each conversation isolated. The host can download the full statement list and anonymized vote records as CSV at any time, or make the export public.</p>
   </details>
   <details class="faq">
-    <summary>What is listed under Community topics?</summary>
-    <p><a href="/explore?lang=en">Community topics</a> lists conversations on this public site whose creators ticked "Public data export". These topics were started by the people who use the site — <strong>they are not created, vetted, or endorsed by the site operator</strong> — and conversations that break the Code of Conduct are taken down. To stay off the list, leave that option unticked; unlisted conversations still work exactly the same when you share their link.</p>
+    <summary data-i18n="h.faqTopicsQ">What is listed under Community topics?</summary>
+    <p data-i18n-rich="h.faqTopicsA"><a href="/explore?lang=en" data-link="explore">Community topics</a> lists conversations on this public site whose creators ticked "Public data export". These topics were started by the people who use the site — <strong>they are not created, vetted, or endorsed by the site operator</strong> — and conversations that break the Code of Conduct are taken down. To stay off the list, leave that option unticked; unlisted conversations still work exactly the same when you share their link.</p>
   </details>
   <details class="faq">
-    <summary>Does the demo site have rules?</summary>
-    <p>Yes. Conversations involving harassment, hate speech, illegal content, personal-data exposure, or coordinated manipulation may be taken down — or removed from <a href="/explore?lang=en">Community topics</a> — by the site operator; see the <a href="https://github.com/audreyt/pocket-polis/blob/main/CODE_OF_CONDUCT.md">Code of Conduct</a>. Self-hosted instances set their own rules.</p>
+    <summary data-i18n="h.faqRulesQ">Does the demo site have rules?</summary>
+    <p data-i18n-rich="h.faqRulesA">Yes. Conversations involving harassment, hate speech, illegal content, personal-data exposure, or coordinated manipulation may be taken down — or removed from <a href="/explore?lang=en" data-link="explore">Community topics</a> — by the site operator; see the <a href="https://github.com/audreyt/pocket-polis/blob/main/CODE_OF_CONDUCT.md">Code of Conduct</a>. Self-hosted instances set their own rules.</p>
   </details>
   <details class="faq">
-    <summary>What is Pocket Polis MCP, and how do I use it?</summary>
-    <p>MCP lets AI assistants such as Codex and Claude connect directly to Pocket Polis. You do not need it to participate in or host an ordinary discussion. Add the MCP endpoint only when you want an AI assistant to create a conversation, read live results, or help synthesize them. The endpoint is not a web page, so do not open it in a browser.</p>
+    <summary data-i18n="h.faqMcpQ">What is Pocket Polis MCP, and how do I use it?</summary>
+    <p data-i18n-rich="h.faqMcpA">MCP lets AI assistants such as Codex and Claude connect directly to Pocket Polis. You do not need it to participate in or host an ordinary discussion. Add the MCP endpoint only when you want an AI assistant to create a conversation, read live results, or help synthesize them. The endpoint is not a web page, so do not open it in a browser.</p>
     <pre id="mcp-quickstart-en"># Codex
 codex mcp add pocket-polis --url https://polis.tw/mcp
 
 # Claude Code
 claude mcp add --transport http pocket-polis https://polis.tw/mcp</pre>
-    <p>After this one-time setup, give the assistant a conversation URL or its 10-character ID and ask naturally — for example: “Summarize each group's positions, cross-group consensus, and major disagreements, citing statement IDs.” Reading the public results of a known conversation needs no token. Managing it or exporting private data requires that conversation's admin token. Self-hosters should replace the URL with their own domain. See the complete <a href="https://github.com/audreyt/pocket-polis/blob/main/docs/mcp.md">MCP tool and access guide</a>.</p>
+    <p data-i18n-rich="h.faqMcpUse">After this one-time setup, give the assistant a conversation URL or its 10-character ID and ask naturally — for example: “Summarize each group's positions, cross-group consensus, and major disagreements, citing statement IDs.” Reading the public results of a known conversation needs no token. Managing it or exporting private data requires that conversation's admin token. Self-hosters should replace the URL with their own domain. See the complete <a href="https://github.com/audreyt/pocket-polis/blob/main/docs/mcp.md">MCP tool and access guide</a>.</p>
   </details>
 </main>
 <footer>
   <div class="inner">
-    <p><a href="/explore?lang=en">Community topics</a> · <a href="/en/guide">Facilitator guide</a> · <a href="https://github.com/audreyt/pocket-polis">Source</a> (MIT) · <a href="https://github.com/audreyt/pocket-polis/blob/main/CODE_OF_CONDUCT.md">Code of Conduct</a> · <a href="/">中文</a><br>
-    Pocket Polis reimplements the clustering method from the published Polis literature; not affiliated with The Computational Democracy Project's pol.is. Validation data: compdemocracy openData (CC BY 4.0).</p>
-    <p class="credit">Created and maintained by <a href="https://github.com/audreyt/pocket-polis">audreyt</a> · upstream by <a href="https://github.com/mashbean/pocket-polis">mashbean</a></p>
+    <p><span data-i18n-rich="h.footerLinks"><a href="/explore?lang=en" data-link="explore">Community topics</a> · <a href="/en/guide" data-link="guide">Facilitator guide</a> · <a href="https://github.com/audreyt/pocket-polis">Source</a> (MIT) · <a href="https://github.com/audreyt/pocket-polis/blob/main/CODE_OF_CONDUCT.md">Code of Conduct</a> · <a href="/?lang=zh-TW" data-link="otherLanguage">中文</a></span><br>
+    <span data-i18n="h.footerNote">Pocket Polis reimplements the clustering method from the published Polis literature; not affiliated with The Computational Democracy Project's pol.is. Validation data: compdemocracy openData (CC BY 4.0).</span></p>
+    <p class="credit" data-i18n-rich="h.credit">Created and maintained by <a href="https://github.com/audreyt/pocket-polis">audreyt</a> · upstream by <a href="https://github.com/mashbean/pocket-polis">mashbean</a></p>
   </div>
 </footer>
 <script type="module" src="/js/create.js"></script>

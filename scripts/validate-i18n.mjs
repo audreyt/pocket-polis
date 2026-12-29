@@ -17,11 +17,11 @@ export const EXPECTED_RTL = new Set(["ar", "fa", "he", "ur"]);
 
 // Valid single-word cognates that are legitimately spelled identically in a target language and English.
 const COGNATE_ALLOWLIST = {
-  de: new Set(["x.filterLabel"]),
-  fr: new Set(["app.sourceLink", "r.participants", "a.statsParticipants", "r.votes", "a.statsVotes", "x.total"]),
-  sv: new Set(["a.statsShards", "x.filterLabel"]),
-  id: new Set(["r.aiModelTag", "x.filterLabel"]),
-  ms: new Set(["r.aiModelTag", "x.filterLabel"]),
+  de: new Set(["x.filterLabel", "h.demo"]),
+  fr: new Set(["app.sourceLink", "r.participants", "a.statsParticipants", "r.votes", "a.statsVotes", "x.total", "h.check3"]),
+  sv: new Set(["a.statsShards", "x.filterLabel", "h.demo"]),
+  id: new Set(["r.aiModelTag", "x.filterLabel", "h.demo"]),
+  ms: new Set(["r.aiModelTag", "x.filterLabel", "h.demo"]),
   nl: new Set([
     "r.aiModelTag",
     "r.exportComments",
@@ -32,10 +32,14 @@ const COGNATE_ALLOWLIST = {
     "x.filterLabel",
     "x.filterOpen",
     "x.statusOpen",
+    "h.demo",
+    "h.check3",
   ]),
-  pl: new Set(["r.aiModelTag", "x.filterLabel"]),
+  pl: new Set(["r.aiModelTag", "x.filterLabel", "h.demo"]),
   "pt-BR": new Set(["x.filterLabel"]),
   tr: new Set(["r.aiModelTag"]),
+  it: new Set(["h.demo", "h.check3"]),
+  tl: new Set(["h.demo", "h.check3"]),
 };
 
 const PROPER_NOUN_KEYS = new Set(["r.exportTttcLink"]);

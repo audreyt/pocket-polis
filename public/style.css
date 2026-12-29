@@ -3029,6 +3029,26 @@ body.present-mode #bridging-container > .statement-row:nth-child(n+7) {
   text-align: left;
 }
 
+/* 給 AI 的那段話是文章，不是程式碼 */
+[dir="rtl"] #agent-prompt {
+  direction: rtl;
+  text-align: right;
+}
+
+/* 連寫與複合字母的文字不能收緊字距 */
+[dir="rtl"] :is(h1, h2),
+:lang(hi) :is(h1, h2),
+:lang(bn) :is(h1, h2),
+:lang(ta) :is(h1, h2),
+:lang(th) :is(h1, h2) {
+  letter-spacing: 0;
+}
+
+/* 上下伸展較大的文字，漸層標題要多留行高才不會被裁切 */
+.hero h1:is(:lang(ur), :lang(ar), :lang(fa), :lang(hi), :lang(bn), :lang(ta), :lang(th), :lang(am)) {
+  line-height: 1.5;
+}
+
 [dir="rtl"] .eyebrow,
 [lang="ar"] .eyebrow,
 [lang="fa"] .eyebrow,

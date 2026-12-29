@@ -1,5 +1,5 @@
 import { api, el, formatNumber, formatTime, show } from "./common.js";
-import { applyI18n, initI18n, lang, mountLangSwitch, t } from "./i18n.js";
+import { applyI18n, homeHref, initI18n, lang, mountLangSwitch, t } from "./i18n.js";
 
 const listNode = document.getElementById("directory-list");
 const countNode = document.getElementById("result-count");
@@ -149,7 +149,7 @@ moreButton.addEventListener("click", () => load({ append: true }));
   applyI18n();
   document.title = `${t("x.title")} — Pocket Polis`;
   mountLangSwitch(document.getElementById("lang-switch"));
-  document.getElementById("create-link").href = lang === "zh-TW" || lang === "zh-CN" ? "/#create" : "/en#create";
+  document.getElementById("create-link").href = `${homeHref(lang)}#create`;
   readStateFromUrl();
   await load({ append: false });
 })();
