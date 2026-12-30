@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Facilitator guide — Pocket Polis</title>
-  <meta name="description" content="A practical guide for facilitators and hosts: when to use an opinion map, how to write seed statements, how many people you need, how to run the room, how to wrap up.">
+  <title data-i18n="g.pageTitle">Facilitator guide — Pocket Polis</title>
+  <meta data-i18n-content="g.metaDescription" name="description" content="A practical guide for facilitators and hosts: when to use an opinion map, how to write seed statements, how many people you need, how to run the room, how to wrap up.">
   <meta property="og:title" content="Facilitator guide — Pocket Polis">
   <meta property="og:description" content="For facilitators and hosts: when to use an opinion map, how to write seed statements, how many people you need, and how to run the room.">
   <meta property="og:url" content="https://polis.tw/en/guide">
@@ -20,117 +20,119 @@
 <body>
 <main class="narrow">
   <nav class="site-nav">
-    <a class="wordmark" href="/en"><img src="/logo.png" alt="Pocket Polis logo">Pocket Polis</a>
-    <a href="/en#create">Start a conversation</a>
-    <a href="/r/hc4jr84mya?lang=en">Demo</a>
-    <a class="lang" href="/guide">中文</a>
+    <a class="wordmark" href="/en" id="home-link"><img src="/logo.png" alt="Pocket Polis logo">Pocket Polis</a>
+    <a href="/en#create" data-link="create" data-i18n="g.navStart">Start a conversation</a>
+    <a href="/r/hc4jr84mya?lang=en" data-link="demoReport" data-i18n="h.demo">Demo</a>
+    <span class="lang-switch" id="lang-switch"><a class="lang" href="/guide">中文</a></span>
   </nav>
 
-  <h1>Facilitator guide</h1>
-  <p class="tagline">For deliberation practitioners, community hosts, and teachers: how to run a good "opinion map" conversation. No technical background needed.</p>
+  <h1 data-i18n="h.guide">Facilitator guide</h1>
+  <p class="tagline" data-i18n="g.tagline">For deliberation practitioners, community hosts, and teachers: how to run a good "opinion map" conversation. No technical background needed.</p>
 
-  <h2>When it fits</h2>
+  <h2 data-i18n="g.fitHeading">When it fits</h2>
   <div class="card">
-    <p><strong>Good fit:</strong></p>
+    <p><strong data-i18n="g.goodFit">Good fit:</strong></p>
     <ul>
-      <li>The question is open — "where should we go" rather than "A or B".</li>
-      <li>You want the <strong>distribution</strong> of views: how many camps, what each cares about, where the common ground is.</li>
-      <li>Participants share basic trust (communities, classes, neighborhoods, internal teams, workshops).</li>
-      <li>Pre-meeting input: lay out the disagreements before the meeting so the meeting goes straight to them.</li>
+      <li data-i18n="g.good1">The question is open — "where should we go" rather than "A or B".</li>
+      <li data-i18n-rich="g.good2">You want the <strong>distribution</strong> of views: how many camps, what each cares about, where the common ground is.</li>
+      <li data-i18n="g.good3">Participants share basic trust (communities, classes, neighborhoods, internal teams, workshops).</li>
+      <li data-i18n="g.good4">Pre-meeting input: lay out the disagreements before the meeting so the meeting goes straight to them.</li>
     </ul>
-    <p><strong>Poor fit:</strong></p>
+    <p><strong data-i18n="g.poorFit">Poor fit:</strong></p>
     <ul>
-      <li>Settings that need named speech or formal votes (everything here is anonymous).</li>
-      <li>Adversarial public controversies with ballot-stuffing incentives (use official pol.is or identity-verified tools).</li>
-      <li>Groups of two or three (just talk; comparing starts at 4 participants).</li>
+      <li data-i18n="g.poor1">Settings that need named speech or formal votes (everything here is anonymous).</li>
+      <li data-i18n="g.poor2">Adversarial public controversies with ballot-stuffing incentives (use official pol.is or identity-verified tools).</li>
+      <li data-i18n="g.poor3">Groups of two or three (just talk; comparing starts at 4 participants).</li>
     </ul>
   </div>
 
-  <h2>Preparing: topic and seed statements</h2>
+  <h2 data-i18n="g.prepHeading">Preparing: topic and seed statements</h2>
   <div class="card">
-    <p>Frame the <strong>topic</strong> as an open question, e.g. "What should our neighborhood invest in over the next two years?" Avoid yes/no questions.</p>
-    <p><strong>Seed statements</strong> are the 8–15 sentences that exist when the conversation opens, so early participants have something to vote on. Guidelines:</p>
+    <p data-i18n-rich="g.prepTopic">Frame the <strong>topic</strong> as an open question, e.g. "What should our neighborhood invest in over the next two years?" Avoid yes/no questions.</p>
+    <p data-i18n-rich="g.prepSeeds"><strong>Seed statements</strong> are the 8–15 sentences that exist when the conversation opens, so early participants have something to vote on. Guidelines:</p>
     <ul>
-      <li><strong>One idea per statement</strong> — "add bike lanes and improve streetlights" should be two statements.</li>
-      <li><strong>Agreeable or disagreeable</strong> — write positions, not questions or facts.</li>
-      <li><strong>Cover the spectrum</strong> — deliberately include views you disagree with but that exist in your community; the map should show the whole landscape.</li>
-      <li><strong>Include a few likely-consensus statements</strong> — consensus needs to be made visible too; these will surface in the common-ground list.</li>
-      <li>Plain, concrete, under 280 characters. "Improve communication" is too vague; "Major decisions should be announced a week in advance" is votable.</li>
+      <li data-i18n-rich="g.seed1"><strong>One idea per statement</strong> — "add bike lanes and improve streetlights" should be two statements.</li>
+      <li data-i18n-rich="g.seed2"><strong>Agreeable or disagreeable</strong> — write positions, not questions or facts.</li>
+      <li data-i18n-rich="g.seed3"><strong>Cover the spectrum</strong> — deliberately include views you disagree with but that exist in your community; the map should show the whole landscape.</li>
+      <li data-i18n-rich="g.seed4"><strong>Include a few likely-consensus statements</strong> — consensus needs to be made visible too; these will surface in the common-ground list.</li>
+      <li data-i18n="g.seed5">Plain, concrete, under 280 characters. "Improve communication" is too vague; "Major decisions should be announced a week in advance" is votable.</li>
+    </ul>
+    <p class="muted" data-i18n="g.seedExamples">Examples (neighborhood topic): "Shared spaces should go first to children's activities." "Management fees can go up, as long as the accounts are published every month." "Joining a meeting online is as good as being in the room." …</p>
+  </div>
+
+  <h2 data-i18n="g.settingsHeading">Choosing the settings</h2>
+  <div class="card">
+    <ul>
+      <li data-i18n-rich="g.setAutoApprove"><strong>New statements publish immediately</strong>: keep it on inside a trusted circle — it keeps the conversation alive. Turn it off for public links or sensitive topics and approve each statement yourself (works fine from a phone).</li>
+      <li data-i18n-rich="g.setAllow"><strong>Participants can add statements</strong>: this is the soul of the Polis method — keep it on unless you are purely testing fixed options.</li>
+      <li data-i18n-rich="g.setOpenData"><strong>Public data export</strong>: recommended for academic and civic-tech settings so anyone can verify your conclusions; usually off for internal discussions.</li>
     </ul>
   </div>
 
-  <h2>Choosing the settings</h2>
+  <h2 data-i18n="g.numbersHeading">Numbers and timing</h2>
   <div class="card">
     <ul>
-      <li><strong>New statements publish immediately</strong>: keep it on inside a trusted circle — it keeps the conversation alive. Turn it off for public links or sensitive topics and approve each statement yourself (works fine from a phone).</li>
-      <li><strong>Participants can add statements</strong>: this is the soul of the Polis method — keep it on unless you are purely testing fixed options.</li>
-      <li><strong>Public data export</strong>: recommended for academic and civic-tech settings so anyone can verify your conclusions; usually off for internal discussions.</li>
+      <li data-i18n-rich="g.number1"><strong>From 4 participants</strong> comparing begins (each must vote past the threshold: all statements when there are fewer than 7, otherwise 7).</li>
+      <li data-i18n-rich="g.number2">Groups appear only if the votes divide people more than luck would: with <strong>about 40</strong> people, clear camps are almost always found; with <strong>fewer than 20</strong>, you will mostly see one group. <strong>Above ~50</strong> the representative and consensus lists become reliable.</li>
+      <li data-i18n-rich="g.number3">Live workshops: <strong>10–20 minutes of voting</strong> (20–40 statements). Async online: run 3–7 days with one mid-way reminder.</li>
+      <li data-i18n="g.number4">The system is designed for hundreds to low thousands of participants and hundreds of statements.</li>
     </ul>
   </div>
 
-  <h2>Numbers and timing</h2>
-  <div class="card">
-    <ul>
-      <li><strong>From 4 participants</strong> comparing begins (each must vote past the threshold: all statements when there are fewer than 7, otherwise 7).</li>
-      <li>Groups appear only if the votes divide people more than luck would: with <strong>about 40</strong> people, clear camps are almost always found; with <strong>fewer than 20</strong>, you will mostly see one group. <strong>Above ~50</strong> the representative and consensus lists become reliable.</li>
-      <li>Live workshops: <strong>10–20 minutes of voting</strong> (20–40 statements). Async online: run 3–7 days with one mid-way reminder.</li>
-      <li>The system is designed for hundreds to low thousands of participants and hundreds of statements.</li>
-    </ul>
-  </div>
-
-  <h2>Running the room (workshop flow)</h2>
+  <h2 data-i18n="g.runHeading">Running the room (workshop flow)</h2>
   <div class="card">
     <ol class="steps-plain">
-      <li><strong>3-minute opening</strong>: explain anonymity (script below), demo one vote, stress that "Pass" is a legitimate choice.</li>
-      <li><strong>10–20 minutes of voting</strong>: project the participation link as a QR code (any QR generator works). Encourage people to <strong>add their own statements</strong> after voting — new statements get shown to others first.</li>
-      <li><strong>Keep the host page open</strong>: approve new statements (if moderation is on) and unpublish obvious duplicates.</li>
-      <li><strong>Read the map together, 10 minutes</strong>: project the results page. <strong>Common ground first</strong> ("look what we all agree on"), then each group's distinctive statements ("here is where we actually differ"). Don't rush to debate; let the structure sink in.</li>
-      <li><strong>Bridge to next steps</strong>: turn consensus statements into an action list; turn the deepest divides into the agenda for the next (deliberative) session.</li>
+      <li data-i18n-rich="g.run1"><strong>3-minute opening</strong>: explain anonymity (script below), demo one vote, stress that "Pass" is a legitimate choice.</li>
+      <li data-i18n-rich="g.run2"><strong>10–20 minutes of voting</strong>: project the participation link as a QR code (any QR generator works). Encourage people to <strong>add their own statements</strong> after voting — new statements get shown to others first.</li>
+      <li data-i18n-rich="g.run3"><strong>Keep the host page open</strong>: approve new statements (if moderation is on) and unpublish obvious duplicates.</li>
+      <li data-i18n-rich="g.run4"><strong>Read the map together, 10 minutes</strong>: project the results page. <strong>Common ground first</strong> ("look what we all agree on"), then each group's distinctive statements ("here is where we actually differ"). Don't rush to debate; let the structure sink in.</li>
+      <li data-i18n-rich="g.run5"><strong>Bridge to next steps</strong>: turn consensus statements into an action list; turn the deepest divides into the agenda for the next (deliberative) session.</li>
     </ol>
   </div>
 
-  <h2>Explaining privacy to participants</h2>
+  <h2 data-i18n="g.privacyHeading">Explaining privacy to participants</h2>
   <div class="card">
-    <p>"This tool is anonymous: no registration, no name or email. The system keeps one random code in your browser so the same person isn't counted twice. Your votes become statistics only; each dot on the map shows that someone is there, not who they are. Statements you submit are shown publicly but never attributed."</p>
+    <p data-i18n="g.privacyScript">"This tool is anonymous: no registration, no name or email. The system keeps one random code in your browser so the same person isn't counted twice. Your votes become statistics only; each dot on the map shows that someone is there, not who they are. Statements you submit are shown publicly but never attributed."</p>
   </div>
 
-  <h2 id="how-it-works">How the map is computed</h2>
+  <h2 id="how-it-works" data-i18n="g.howHeading">How the map is computed</h2>
   <div class="card">
-    <p>Imagine laying out each person's full voting record in a row. The more similarly two people voted, the closer they are placed; flattened into a two-dimensional map, people who voted alike sit together, and the system circles the clusters into groups (it tries 2 to 5 groups and keeps the cleanest split).</p>
-    <p>In a small poll, luck alone makes some people look alike. So before drawing groups, the system deals the votes on every statement again, at random, among the people who answered it, 99 times. If one of these deals divides people <strong>as much as the real votes do</strong>, no groups are drawn and everybody is shown together.</p>
-    <p>A group's "distinctive statements" are the ones where that group's voting differs <strong>most</strong> from everyone else — with a statistical test guarding against flukes. "Common ground" is the statements <strong>every group</strong> leans toward agreeing with; if even one group doesn't, it stays off the list.</p>
-    <p>On the tension side, Pocket Polis complements common ground and bridging rank with a <strong>Diverse tension spectrum</strong>: each contested statement's agree and disagree sides are treated as separate candidate stances, then selected with proportional representation budgets and ε-neighborhood deduplication so the surfaced 4–5 stances cover distinct viewpoints without redundancy (credit: DiverseBJR — Hafid, Berriche &amp; Cointet 2026, arXiv:2602.15439).</p>
-    <p class="muted">The method is reimplemented from the published Polis literature and validated against official open conversation data (our clustering closely matches the official runs). For the math: <a href="https://github.com/audreyt/pocket-polis/blob/main/docs/algorithm.md">algorithm notes</a>, <a href="https://github.com/audreyt/pocket-polis/blob/main/docs/validation-opendata.md">validation report</a>.</p>
+    <p data-i18n="g.how1">Imagine laying out each person's full voting record in a row. The more similarly two people voted, the closer they are placed; flattened into a two-dimensional map, people who voted alike sit together, and the system circles the clusters into groups (it tries 2 to 5 groups and keeps the cleanest split).</p>
+    <p data-i18n-rich="g.how2">In a small poll, luck alone makes some people look alike. So before drawing groups, the system deals the votes on every statement again, at random, among the people who answered it, 99 times. If one of these deals divides people <strong>as much as the real votes do</strong>, no groups are drawn and everybody is shown together.</p>
+    <p data-i18n-rich="g.how3">A group's "distinctive statements" are the ones where that group's voting differs <strong>most</strong> from everyone else — with a statistical test guarding against flukes. "Common ground" is the statements <strong>every group</strong> leans toward agreeing with; if even one group doesn't, it stays off the list.</p>
+    <p data-i18n-rich="g.how4">On the tension side, Pocket Polis complements common ground and bridging rank with a <strong>Diverse tension spectrum</strong>: each contested statement's agree and disagree sides are treated as separate candidate stances, then selected with proportional representation budgets and ε-neighborhood deduplication so the surfaced 4–5 stances cover distinct viewpoints without redundancy (credit: DiverseBJR — Hafid, Berriche &amp; Cointet 2026, arXiv:2602.15439).</p>
+    <p class="muted" data-i18n-rich="g.how5">The method is reimplemented from the published Polis literature and validated against official open conversation data (our clustering closely matches the official runs). For the math: <a href="https://github.com/audreyt/pocket-polis/blob/main/docs/algorithm.md">algorithm notes</a>, <a href="https://github.com/audreyt/pocket-polis/blob/main/docs/validation-opendata.md">validation report</a>.</p>
   </div>
 
-  <h2>Wrapping up</h2>
+  <h2 data-i18n="g.wrapHeading">Wrapping up</h2>
   <div class="card">
     <ul>
-      <li>Close voting from the host page when done (the results stay viewable) and download both CSVs for the record.</li>
-      <li>Summary order: participation numbers → consensus list → the groups and their distinctive views → next steps. Lead with consensus — it is this method's most valuable output.</li>
-      <li>Turn consensus statements into proposals or action items; carry the deepest divides into the next deliberative session.</li>
+      <li data-i18n-rich="g.wrap1">Close voting from the host page when done (the results stay viewable) and download both CSVs for the record.</li>
+      <li data-i18n="g.wrap2">Summary order: participation numbers → consensus list → the groups and their distinctive views → next steps. Lead with consensus — it is this method's most valuable output.</li>
+      <li data-i18n="g.wrap3">Turn consensus statements into proposals or action items; carry the deepest divides into the next deliberative session.</li>
     </ul>
   </div>
 
-  <h2>Honest limitations</h2>
+  <h2 data-i18n="g.limitsHeading">Honest limitations</h2>
   <div class="card">
     <ul>
-      <li>The anonymous code lives in the browser: a new device means a new identity. It prevents accidents, not determined ballot-stuffing.</li>
-      <li>The map shows the structure of voting behavior — it is not a representative poll; participants are not the population.</li>
-      <li>Groups are an algorithmic summary, not labels. Read the map as "how this group voted", never "who these people are".</li>
+      <li data-i18n="g.limit1">The anonymous code lives in the browser: a new device means a new identity. It prevents accidents, not determined ballot-stuffing.</li>
+      <li data-i18n="g.limit2">The map shows the structure of voting behavior — it is not a representative poll; participants are not the population.</li>
+      <li data-i18n="g.limit3">Groups are an algorithmic summary, not labels. Read the map as "how this group voted", never "who these people are".</li>
     </ul>
   </div>
 
   <div class="actions mt-lg">
-    <a class="button primary" href="/en#create">Start a conversation</a>
-    <a class="button" href="/r/hc4jr84mya?lang=en">See the demo results</a>
+    <a class="button primary" href="/en#create" data-link="create" data-i18n="g.startButton">Start a conversation</a>
+    <a class="button" href="/r/hc4jr84mya?lang=en" data-link="demoReport" data-i18n="g.seeDemo">See the demo results</a>
   </div>
 </main>
 <footer>
   <div class="inner narrow">
-  <p><a href="/en">Home</a> · <a href="https://github.com/audreyt/pocket-polis">Source</a> · <a href="/guide">中文</a></p>
-  <p class="credit">Created and maintained by <a href="https://github.com/audreyt/pocket-polis">audreyt</a> · upstream by <a href="https://github.com/mashbean/pocket-polis">mashbean</a></p>
+  <p data-i18n-rich="g.footerLinks"><a href="/en" data-link="home">Home</a> · <a href="https://github.com/audreyt/pocket-polis">Source</a> · <a href="/guide?lang=zh-TW" data-link="otherLanguage">中文</a></p>
+  <p class="credit" data-i18n-rich="h.credit">Created and maintained by <a href="https://github.com/audreyt/pocket-polis">audreyt</a> · upstream by <a href="https://github.com/mashbean/pocket-polis">mashbean</a></p>
   </div>
 </footer>
+<script type="module" src="/js/guide.js"></script>
 </body>
 </html>

@@ -667,6 +667,191 @@ export const STRINGS = {
     "Created and maintained by <a1>audreyt</a1> · upstream by <a2>mashbean</a2>",
     "Created and maintained by <a1>audreyt</a1> · upstream by <a2>mashbean</a2>",
   ],
+
+  // 實務指南
+  "g.pageTitle": ["實務指南 — Pocket Polis 口袋審議", "Facilitator guide — Pocket Polis"],
+  "g.metaDescription": [
+    "給審議工作者與主持人的實務指南：什麼時候用意見地圖、種子意見怎麼寫、要多少人、現場怎麼帶、怎麼收尾。",
+    "A practical guide for facilitators and hosts: when to use an opinion map, how to write seed statements, how many people you need, how to run the room, how to wrap up.",
+  ],
+  "g.navStart": ["發起討論", "Start a conversation"],
+  "g.tagline": [
+    "給審議工作者、社群主持人、老師：怎麼把一場「意見地圖」討論辦好。全程不需要任何技術背景。",
+    "For deliberation practitioners, community hosts, and teachers: how to run a good \"opinion map\" conversation. No technical background needed.",
+  ],
+  "g.fitHeading": ["什麼時候適合用", "When it fits"],
+  "g.goodFit": ["適合：", "Good fit:"],
+  "g.good1": [
+    "議題是開放的，像「我們該往哪走」，而不是「A 或 B 二選一」。",
+    "The question is open — \"where should we go\" rather than \"A or B\".",
+  ],
+  "g.good2": [
+    "你想知道<strong>意見的分布</strong>：有幾種立場？各自在意什麼？哪裡其實有共識？",
+    "You want the <strong>distribution</strong> of views: how many camps, what each cares about, where the common ground is.",
+  ],
+  "g.good3": [
+    "參與者彼此有基本信任（社群、班級、社區、組織內部、工作坊）。",
+    "Participants share basic trust (communities, classes, neighborhoods, internal teams, workshops).",
+  ],
+  "g.good4": [
+    "會前意見蒐集：把爭點先攤開，開會直接談分歧。",
+    "Pre-meeting input: lay out the disagreements before the meeting so the meeting goes straight to them.",
+  ],
+  "g.poorFit": ["不適合：", "Poor fit:"],
+  "g.poor1": [
+    "需要具名發言或正式表決的場合（這裡一切匿名）。",
+    "Settings that need named speech or formal votes (everything here is anonymous).",
+  ],
+  "g.poor2": [
+    "高對抗、有灌票誘因的公共爭議（請用官方 pol.is 或有身分驗證的工具）。",
+    "Adversarial public controversies with ballot-stuffing incentives (use official pol.is or identity-verified tools).",
+  ],
+  "g.poor3": [
+    "只有兩三個人的小組（直接談就好；4 人以上才會開始比對）。",
+    "Groups of two or three (just talk; comparing starts at 4 participants).",
+  ],
+  "g.prepHeading": ["準備：題目與種子意見", "Preparing: topic and seed statements"],
+  "g.prepTopic": [
+    "<strong>題目</strong>訂成一個開放式問題，例如「我們的社區接下來兩年最該投資什麼？」。避免是非題。",
+    "Frame the <strong>topic</strong> as an open question, e.g. \"What should our neighborhood invest in over the next two years?\" Avoid yes/no questions.",
+  ],
+  "g.prepSeeds": [
+    "<strong>種子意見</strong>是討論開場時就存在的 8–15 句話，參與者一進來就有東西可投。要領：",
+    "<strong>Seed statements</strong> are the 8–15 sentences that exist when the conversation opens, so early participants have something to vote on. Guidelines:",
+  ],
+  "g.seed1": [
+    "<strong>一句一個想法</strong>。「應該增設腳踏車道，也要加強路燈」要拆成兩句。",
+    "<strong>One idea per statement</strong> — \"add bike lanes and improve streetlights\" should be two statements.",
+  ],
+  "g.seed2": [
+    "<strong>可以被同意或不同意</strong>：寫成立場句，不要寫問句或事實句。",
+    "<strong>Agreeable or disagreeable</strong> — write positions, not questions or facts.",
+  ],
+  "g.seed3": [
+    "<strong>涵蓋不同立場</strong>：刻意放進幾句你自己不同意、但社群裡確實有人這樣想的看法，地圖才照得出全部光譜。",
+    "<strong>Cover the spectrum</strong> — deliberately include views you disagree with but that exist in your community; the map should show the whole landscape.",
+  ],
+  "g.seed4": [
+    "<strong>放幾句你猜大家都會同意的</strong>：共識也需要被看見，這些句子之後會出現在共識清單。",
+    "<strong>Include a few likely-consensus statements</strong> — consensus needs to be made visible too; these will surface in the common-ground list.",
+  ],
+  "g.seed5": [
+    "口語、具體、280 字內。「改善溝通」太空泛；「重要決定應該提前一週公告」可以投。",
+    "Plain, concrete, under 280 characters. \"Improve communication\" is too vague; \"Major decisions should be announced a week in advance\" is votable.",
+  ],
+  "g.seedExamples": [
+    "範例（社區題）：「社區的公共空間應該優先給兒童活動使用」「管理費可以調漲，前提是帳目每月公開」「線上會議的參與品質不輸實體會議」⋯⋯",
+    "Examples (neighborhood topic): \"Shared spaces should go first to children's activities.\" \"Management fees can go up, as long as the accounts are published every month.\" \"Joining a meeting online is as good as being in the room.\" …",
+  ],
+  "g.settingsHeading": ["設定怎麼選", "Choosing the settings"],
+  "g.setAutoApprove": [
+    "<strong>新意見直接公開</strong>：信任圈內建議開著，討論才有活水；公開連結、或議題敏感時關掉，改由你逐句核准（手機就能按）。",
+    "<strong>New statements publish immediately</strong>: keep it on inside a trusted circle — it keeps the conversation alive. Turn it off for public links or sensitive topics and approve each statement yourself (works fine from a phone).",
+  ],
+  "g.setAllow": [
+    "<strong>開放參與者提意見</strong>：這是 Polis 方法的靈魂，盡量開著。只有在純粹「測試既定選項」時才關。",
+    "<strong>Participants can add statements</strong>: this is the soul of the Polis method — keep it on unless you are purely testing fixed options.",
+  ],
+  "g.setOpenData": [
+    "<strong>公開資料下載</strong>：學術、公民科技場合建議開，任何人都能驗證你的結論；組織內部討論通常關。",
+    "<strong>Public data export</strong>: recommended for academic and civic-tech settings so anyone can verify your conclusions; usually off for internal discussions.",
+  ],
+  "g.numbersHeading": ["人數與時間", "Numbers and timing"],
+  "g.number1": [
+    "<strong>4 人起</strong>會開始比對（每人要投滿門檻票數：意見少於 7 句時要全投，7 句以上投 7 句）。",
+    "<strong>From 4 participants</strong> comparing begins (each must vote past the threshold: all statements when there are fewer than 7, otherwise 7).",
+  ],
+  "g.number2": [
+    "只有分歧勝過運氣，地圖才會分群：<strong>40 人左右</strong>，鮮明的陣營幾乎都找得到；<strong>20 人以下</strong>多半只顯示一群。<strong>50 人以上</strong>代表性意見與共識清單開始可靠。",
+    "Groups appear only if the votes divide people more than luck would: with <strong>about 40</strong> people, clear camps are almost always found; with <strong>fewer than 20</strong>, you will mostly see one group. <strong>Above ~50</strong> the representative and consensus lists become reliable.",
+  ],
+  "g.number3": [
+    "現場工作坊抓 <strong>10–20 分鐘投票</strong>（20–40 句意見）；線上非同步跑 3–7 天，中途提醒一次。",
+    "Live workshops: <strong>10–20 minutes of voting</strong> (20–40 statements). Async online: run 3–7 days with one mid-way reminder.",
+  ],
+  "g.number4": [
+    "系統設計上支撐到數百至上千人、數百句意見。",
+    "The system is designed for hundreds to low thousands of participants and hundreds of statements.",
+  ],
+  "g.runHeading": ["現場怎麼帶（工作坊流程）", "Running the room (workshop flow)"],
+  "g.run1": [
+    "<strong>開場 3 分鐘</strong>：說明匿名（下面有一段可以直接照唸）、示範投一句、強調「略過」是正當選項。",
+    "<strong>3-minute opening</strong>: explain anonymity (script below), demo one vote, stress that \"Pass\" is a legitimate choice.",
+  ],
+  "g.run2": [
+    "<strong>投票 10–20 分鐘</strong>：把參與連結變成 QR code 投影（任何 QR 產生器貼上連結即可）。鼓勵大家投完後<strong>丟出自己的意見</strong>，新意見會優先出現在別人的投票序列裡。",
+    "<strong>10–20 minutes of voting</strong>: project the participation link as a QR code (any QR generator works). Encourage people to <strong>add their own statements</strong> after voting — new statements get shown to others first.",
+  ],
+  "g.run3": [
+    "<strong>你同時開著管理頁</strong>：核准新意見（若開了審核）、順手把明顯重複的下架。",
+    "<strong>Keep the host page open</strong>: approve new statements (if moderation is on) and unpublish obvious duplicates.",
+  ],
+  "g.run4": [
+    "<strong>一起讀地圖 10 分鐘</strong>：投影結果頁。<strong>先讀跨群共識</strong>（「原來這些我們都同意」），再讀各群代表意見（「我們的分歧到底在哪」）。不要急著辯論，先讓大家看見結構。",
+    "<strong>Read the map together, 10 minutes</strong>: project the results page. <strong>Common ground first</strong> (\"look what we all agree on\"), then each group's distinctive statements (\"here is where we actually differ\"). Don't rush to debate; let the structure sink in.",
+  ],
+  "g.run5": [
+    "<strong>接到下一步</strong>：把共識句變成行動清單；把最大的分歧句變成下一輪深談的題目。",
+    "<strong>Bridge to next steps</strong>: turn consensus statements into an action list; turn the deepest divides into the agenda for the next (deliberative) session.",
+  ],
+  "g.privacyHeading": ["向參與者說明隱私", "Explaining privacy to participants"],
+  "g.privacyScript": [
+    "「這個工具是匿名的：不用註冊、不留姓名 email，系統只在你的瀏覽器裡放一個隨機代號，避免同一個人重複計票。你投的每一票只會變成統計；結果頁上的每個點看得出『有一個人在這裡』，但看不出是誰。你提出的意見會公開顯示，但不會標示是誰寫的。」",
+    "\"This tool is anonymous: no registration, no name or email. The system keeps one random code in your browser so the same person isn't counted twice. Your votes become statistics only; each dot on the map shows that someone is there, not who they are. Statements you submit are shown publicly but never attributed.\"",
+  ],
+  "g.howHeading": ["地圖是怎麼算出來的", "How the map is computed"],
+  "g.how1": [
+    "想像把每個人的全部投票排成一列。投票模式越像的兩個人，就被放得越近；整體攤開成一張二維地圖後，系統自動把「靠在一起的人」圈成群（會自動嘗試 2 到 5 群，選分得最乾淨的那種）。",
+    "Imagine laying out each person's full voting record in a row. The more similarly two people voted, the closer they are placed; flattened into a two-dimensional map, people who voted alike sit together, and the system circles the clusters into groups (it tries 2 to 5 groups and keeps the cleanest split).",
+  ],
+  "g.how2": [
+    "人少時，純屬巧合也會讓一些人看起來立場相近。所以分群以前，系統先把每一句的票隨機重發給投過這句的人，重發 99 次。只要有一次和真實的票<strong>一樣分歧</strong>，就不分群，所有人畫在同一群。",
+    "In a small poll, luck alone makes some people look alike. So before drawing groups, the system deals the votes on every statement again, at random, among the people who answered it, 99 times. If one of these deals divides people <strong>as much as the real votes do</strong>, no groups are drawn and everybody is shown together.",
+  ],
+  "g.how3": [
+    "每一群的「代表性意見」是：這群人的投法和其他群<strong>差異最大</strong>、而且差異大到不是巧合（有統計檢定把關）的句子。「跨群共識」則是<strong>每一群都傾向同意</strong>的句子；只要有一群不買單，就上不了共識清單。",
+    "A group's \"distinctive statements\" are the ones where that group's voting differs <strong>most</strong> from everyone else — with a statistical test guarding against flukes. \"Common ground\" is the statements <strong>every group</strong> leans toward agreeing with; if even one group doesn't, it stays off the list.",
+  ],
+  "g.how4": [
+    "而在分歧一側，除了依群間落差排序外，本系統亦內建<strong>多元張力光譜</strong>：先把同一陳述的「同意」與「不同意」視為獨立立場，再於滿足比例代表配額的同時以 ε-鄰居排重，確保端出的 4–5 則代表立場彼此不重複、盡可能涵蓋不同立場群體，與「跨群共識／橋接排序」互補（方法源自 DiverseBJR，Hafid, Berriche & Cointet 2026, arXiv:2602.15439）。",
+    "On the tension side, Pocket Polis complements common ground and bridging rank with a <strong>Diverse tension spectrum</strong>: each contested statement's agree and disagree sides are treated as separate candidate stances, then selected with proportional representation budgets and ε-neighborhood deduplication so the surfaced 4–5 stances cover distinct viewpoints without redundancy (credit: DiverseBJR — Hafid, Berriche & Cointet 2026, arXiv:2602.15439).",
+  ],
+  "g.how5": [
+    "這套方法重新實作自 Polis 的公開文獻，並用官方公開的真實對話資料驗證過（分群結果與官方高度一致）。想看數學細節：<a1>演算法說明</a1>、<a2>驗證報告</a2>。",
+    "The method is reimplemented from the published Polis literature and validated against official open conversation data (our clustering closely matches the official runs). For the math: <a1>algorithm notes</a1>, <a2>validation report</a2>.",
+  ],
+  "g.wrapHeading": ["收尾與後續", "Wrapping up"],
+  "g.wrap1": [
+    "討論結束時到管理頁<strong>關閉投票</strong>（結果頁保持可看），下載兩個 CSV 留檔。",
+    "Close voting from the host page when done (the results stay viewable) and download both CSVs for the record.",
+  ],
+  "g.wrap2": [
+    "寫總結時的順序：參與規模 → 共識清單 → 群的樣貌與代表意見 → 下一步。共識放最前面，那是這個方法最有價值的產出。",
+    "Summary order: participation numbers → consensus list → the groups and their distinctive views → next steps. Lead with consensus — it is this method's most valuable output.",
+  ],
+  "g.wrap3": [
+    "把共識句直接變成提案或行動項；把分歧最深的句子帶進下一場（審議式）討論。",
+    "Turn consensus statements into proposals or action items; carry the deepest divides into the next deliberative session.",
+  ],
+  "g.limitsHeading": ["使用上的限制", "Honest limitations"],
+  "g.limit1": [
+    "匿名代號存在瀏覽器裡：換裝置＝新身分。擋得住誤按、擋不住刻意灌票。",
+    "The anonymous code lives in the browser: a new device means a new identity. It prevents accidents, not determined ballot-stuffing.",
+  ],
+  "g.limit2": [
+    "意見地圖呈現的是「投票行為的結構」，不是民調的代表性樣本；來參加的人不等於整個社會。",
+    "The map shows the structure of voting behavior — it is not a representative poll; participants are not the population.",
+  ],
+  "g.limit3": [
+    "分群是演算法的整理，不是標籤。讀地圖時談「這一群的投法」，不要談「這一群是什麼人」。",
+    "Groups are an algorithmic summary, not labels. Read the map as \"how this group voted\", never \"who these people are\".",
+  ],
+  "g.startButton": ["發起一場討論", "Start a conversation"],
+  "g.seeDemo": ["看示範結果", "See the demo results"],
+  "g.footerLinks": [
+    "<a1>回首頁</a1> · <a2>原始碼</a2> · <a3>English</a3>",
+    "<a1>Home</a1> · <a2>Source</a2> · <a3>中文</a3>",
+  ],
 };
 
 export function normalizeLocale(raw) {
@@ -860,6 +1045,13 @@ export function homeHref(code) {
   return `/?lang=${code}`;
 }
 
+/** 各語言的實務指南網址，規則與 homeHref 相同。 */
+export function guideHref(code) {
+  if (code === "zh-TW") return "/guide";
+  if (code === "en") return "/en/guide";
+  return `/guide?lang=${code}`;
+}
+
 /** 在指定節點掛上多語系下拉選單 */
 export function mountLangSwitch(node) {
   if (!node || typeof document === "undefined") return;
@@ -882,8 +1074,9 @@ export function mountLangSwitch(node) {
       /* ignore */
     }
     const url = new URL(location.href);
-    // /en 是固定的英文首頁；換成其他語言時回到共用的首頁
+    // /en 與 /en/guide 固定為英文；換成其他語言時回到共用的頁面
     if (url.pathname === "/en") url.pathname = "/";
+    if (url.pathname === "/en/guide") url.pathname = "/guide";
     url.searchParams.set("lang", next);
     location.href = url.toString();
   });

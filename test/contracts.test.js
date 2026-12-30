@@ -334,9 +334,9 @@ describe("雙語頁面", () => {
 
     // 中文預設 href 為 /guide#how-it-works
     expect(reportHtml).toContain('href="/guide#how-it-works" id="method-link"');
-    // 英文切換設置 href 為 /en/guide#how-it-works（非內部靜態檔名 /guide-en）
-    expect(reportJs).toContain('methodLink.href = "/en/guide#how-it-works"');
-    expect(reportJs).not.toContain('methodLink.href = "/guide-en#how-it-works"');
+    // 其餘語言由 guideHref 決定（英文為 /en/guide，非內部靜態檔名 /guide-en）
+    expect(reportJs).toContain('methodLink.href = `${guideHref(lang)}#how-it-works`');
+    expect(reportJs).not.toContain("/guide-en");
 
     // 路由對照與兩側錨點存在性
     expect(indexTs).toContain('[/^\\/en\\/guide$/, "/guide-en"]');

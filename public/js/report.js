@@ -11,7 +11,7 @@ import {
   show,
   statementRowAttrs,
 } from "./common.js";
-import { applyI18n, initI18n, lang, mountLangSwitch, t } from "./i18n.js";
+import { applyI18n, guideHref, initI18n, lang, mountLangSwitch, t } from "./i18n.js";
 import { createOpinionMapController } from "./opinion-map.js";
 
 const convId = conversationIdFromPath();
@@ -1804,10 +1804,8 @@ window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change"
   setPresentMode(params.get("present") === "1", { stage: initialStage });
   mountLangSwitch(document.getElementById("lang-switch"));
 
-  if (lang !== "zh-TW" && lang !== "zh-CN") {
-    const methodLink = document.getElementById("method-link");
-    if (methodLink) methodLink.href = "/en/guide#how-it-works";
-  }
+  const methodLink = document.getElementById("method-link");
+  if (methodLink) methodLink.href = `${guideHref(lang)}#how-it-works`;
 
   if (!convId) return fail(t("app.badUrl"));
   try {

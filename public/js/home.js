@@ -1,20 +1,31 @@
-// 首頁的語言：套用譯文、讓站內連結跟著語言走，並依譯文長度調整示意圖。
-import { initI18n, isRtl, mountLangSwitch, normalizeLocale } from "./i18n.js";
+// 首頁與實務指南的語言：套用譯文、讓站內連結跟著語言走，並依譯文長度調整首頁示意圖。
+import { guideHref, homeHref, initI18n, isRtl, mountLangSwitch, normalizeLocale } from "./i18n.js";
 
 const DEMO_ZH = { report: "/r/o56v53wbwv", vote: "/c/o56v53wbwv" };
 const DEMO_EN = { report: "/r/hc4jr84mya", vote: "/c/hc4jr84mya" };
 
-/** 首頁各連結在指定語言下的網址。示範與指南只有中英兩版，中文以外一律用英文版。 */
+/** 首頁各連結在指定語言下的網址。示範只有中英兩場，中文以外一律用英文那場。 */
 export function homeLinks(lang) {
   const chinese = lang === "zh-TW" || lang === "zh-CN";
   const demo = chinese ? DEMO_ZH : DEMO_EN;
   const query = lang === "zh-TW" ? "" : `?lang=${lang}`;
   return {
     explore: `/explore${query}`,
-    guide: chinese ? "/guide" : "/en/guide",
+    guide: guideHref(lang),
     demoReport: `${demo.report}${query}`,
     demoVote: `${demo.vote}${query}`,
     otherLanguage: lang === "en" ? "/?lang=zh-TW" : "/en",
+  };
+}
+
+/** 實務指南各連結在指定語言下的網址。 */
+export function guideLinks(lang) {
+  const home = homeHref(lang);
+  return {
+    home,
+    create: `${home}#create`,
+    demoReport: homeLinks(lang).demoReport,
+    otherLanguage: lang === "en" ? "/guide?lang=zh-TW" : "/en/guide",
   };
 }
 
@@ -60,12 +71,13 @@ function fitFigure(svg, rtl) {
   agree.setAttribute("x", String(FIGURE_WIDTH - Number(agree.getAttribute("x")) - Number(agree.getAttribute("width"))));
 }
 
-export async function startHome() {
-  // /en 沒有指定 ?lang= 時固定為英文；其餘依 ?lang=、上次選擇與瀏覽器語言決定
+/** 套用譯文、改寫站內連結並掛上語言選單；回傳實際使用的語言。 */
+export async function localizePage(linksFor) {
+  // /en 與 /en/guide 沒有指定 ?lang= 時固定為英文；其餘依 ?lang=、上次選擇與瀏覽器語言決定
   const requested = normalizeLocale(new URLSearchParams(location.search).get("lang"));
   const pinned = !requested && document.documentElement.lang === "en" ? "en" : undefined;
   const lang = await initI18n(pinned);
-  const links = homeLinks(lang);
+  const links = linksFor(lang);
   for (const node of document.querySelectorAll("a[data-link]")) {
     node.setAttribute("href", links[node.dataset.link]);
   }
@@ -73,5 +85,10 @@ export async function startHome() {
     node.hidden = node.dataset.langOnly !== lang;
   }
   mountLangSwitch(document.getElementById("lang-switch"));
+  return lang;
+}
+
+export async function startHome() {
+  const lang = await localizePage(homeLinks);
   fitFigure(document.querySelector(".hero-figure svg"), isRtl(lang));
 }
