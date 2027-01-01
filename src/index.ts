@@ -50,6 +50,7 @@ import {
 } from "./cache";
 import { formatVotesCsvRows, POLIS_VOTES_HEADER } from "./export";
 import { resolveCompanionReading } from "./companion-links";
+import { reportQrUrlPrefix } from "./report-qr";
 import { logEvent } from "./log";
 import { createPocketPolisMcpServer, isGlobalMcpAdmin } from "./mcp";
 import {
@@ -1148,6 +1149,9 @@ async function rewritePageMeta(response: Response, env: Env, url: URL): Promise<
 
   const conversationPage = url.pathname.match(/^\/(c|r)\/([a-z0-9]{10})$/);
   if (conversationPage) {
+    if (conversationPage[1] === "r") {
+      rewriter.on('meta[name="report-qr-url-prefix"]', setMetaContent(reportQrUrlPrefix(env.REPORT_QR_URL_PREFIX)));
+    }
     try {
       const stub = env.CONVERSATION.getByName(`conv:${conversationPage[2]}`);
       const lang = canonicalizeLocale(url.searchParams.get("lang"));

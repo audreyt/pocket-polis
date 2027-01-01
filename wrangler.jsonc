@@ -7,6 +7,8 @@
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
   "preview_urls": true,
+  // Optional: set in this environment or under env.production.vars.
+  // "vars": { "REPORT_QR_URL_PREFIX": "https://polis.example.org/" },
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
