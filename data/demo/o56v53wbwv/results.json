@@ -1,0 +1,1572 @@
+{
+  "nParticipantsTotal": 129,
+  "nParticipantsClustered": 123,
+  "nVotes": 2962,
+  "nStatements": 24,
+  "inclusionThreshold": 7,
+  "k": 2,
+  "silhouette": 0.5442,
+  "points": [
+    {
+      "x": 2.3491,
+      "y": -1.2429,
+      "group": 0
+    },
+    {
+      "x": 2.199,
+      "y": -2.0888,
+      "group": 0
+    },
+    {
+      "x": 2.2022,
+      "y": 0.2378,
+      "group": 0
+    },
+    {
+      "x": 2.5192,
+      "y": 0.3675,
+      "group": 0
+    },
+    {
+      "x": 2.2131,
+      "y": 0.4798,
+      "group": 0
+    },
+    {
+      "x": 2.2672,
+      "y": 0.3979,
+      "group": 0
+    },
+    {
+      "x": 2.4577,
+      "y": -0.0341,
+      "group": 0
+    },
+    {
+      "x": 1.9816,
+      "y": 0.9352,
+      "group": 0
+    },
+    {
+      "x": 2.888,
+      "y": 1.0596,
+      "group": 0
+    },
+    {
+      "x": 1.653,
+      "y": 0.5924,
+      "group": 0
+    },
+    {
+      "x": 3.655,
+      "y": -1.4806,
+      "group": 0
+    },
+    {
+      "x": 2.4532,
+      "y": -0.2131,
+      "group": 0
+    },
+    {
+      "x": 2.3042,
+      "y": -0.1959,
+      "group": 0
+    },
+    {
+      "x": 1.406,
+      "y": 1.0138,
+      "group": 0
+    },
+    {
+      "x": 2.2637,
+      "y": 0.5094,
+      "group": 0
+    },
+    {
+      "x": 2.0268,
+      "y": -0.941,
+      "group": 0
+    },
+    {
+      "x": 1.3973,
+      "y": -1.5381,
+      "group": 0
+    },
+    {
+      "x": 2.3557,
+      "y": 0.4515,
+      "group": 0
+    },
+    {
+      "x": 2.253,
+      "y": -0.6044,
+      "group": 0
+    },
+    {
+      "x": 2.2863,
+      "y": 0.3467,
+      "group": 0
+    },
+    {
+      "x": 2.2034,
+      "y": -2.2199,
+      "group": 0
+    },
+    {
+      "x": 1.1251,
+      "y": -0.2174,
+      "group": 0
+    },
+    {
+      "x": 1.0712,
+      "y": -0.6878,
+      "group": 0
+    },
+    {
+      "x": 1.6269,
+      "y": -0.5479,
+      "group": 0
+    },
+    {
+      "x": 0.5415,
+      "y": 0.1666,
+      "group": 0
+    },
+    {
+      "x": 1.9799,
+      "y": 1.0364,
+      "group": 0
+    },
+    {
+      "x": 2.506,
+      "y": 0.0507,
+      "group": 0
+    },
+    {
+      "x": 2.4279,
+      "y": -0.7297,
+      "group": 0
+    },
+    {
+      "x": 2.791,
+      "y": 0.1683,
+      "group": 0
+    },
+    {
+      "x": 2.5041,
+      "y": 0.9964,
+      "group": 0
+    },
+    {
+      "x": 2.5089,
+      "y": -1.291,
+      "group": 0
+    },
+    {
+      "x": 1.7736,
+      "y": 1.9345,
+      "group": 0
+    },
+    {
+      "x": -0.1974,
+      "y": -1.7433,
+      "group": 1
+    },
+    {
+      "x": 2.8172,
+      "y": -0.8243,
+      "group": 0
+    },
+    {
+      "x": 2.1785,
+      "y": 0.6465,
+      "group": 0
+    },
+    {
+      "x": 1.7957,
+      "y": 0.9033,
+      "group": 0
+    },
+    {
+      "x": 2.1326,
+      "y": 0.4025,
+      "group": 0
+    },
+    {
+      "x": 2.1834,
+      "y": 1.2811,
+      "group": 0
+    },
+    {
+      "x": 2.5943,
+      "y": 0.1003,
+      "group": 0
+    },
+    {
+      "x": 2.5273,
+      "y": -1.1206,
+      "group": 0
+    },
+    {
+      "x": 2.5272,
+      "y": 0.4843,
+      "group": 0
+    },
+    {
+      "x": 2.5542,
+      "y": 1.0139,
+      "group": 0
+    },
+    {
+      "x": 2.9108,
+      "y": -0.0066,
+      "group": 0
+    },
+    {
+      "x": 2.3625,
+      "y": -0.0359,
+      "group": 0
+    },
+    {
+      "x": 1.7414,
+      "y": -2.606,
+      "group": 0
+    },
+    {
+      "x": 2.6225,
+      "y": 1.7134,
+      "group": 0
+    },
+    {
+      "x": 1.9436,
+      "y": 1.275,
+      "group": 0
+    },
+    {
+      "x": 2.8377,
+      "y": 0.2563,
+      "group": 0
+    },
+    {
+      "x": 2.2537,
+      "y": 0.5477,
+      "group": 0
+    },
+    {
+      "x": 2.7163,
+      "y": -0.8884,
+      "group": 0
+    },
+    {
+      "x": 2.548,
+      "y": 0.4023,
+      "group": 0
+    },
+    {
+      "x": -2.4499,
+      "y": -0.602,
+      "group": 1
+    },
+    {
+      "x": -2.4413,
+      "y": -0.502,
+      "group": 1
+    },
+    {
+      "x": -2.1262,
+      "y": -0.8765,
+      "group": 1
+    },
+    {
+      "x": -2.7435,
+      "y": -1.0879,
+      "group": 1
+    },
+    {
+      "x": -2.7165,
+      "y": 0.418,
+      "group": 1
+    },
+    {
+      "x": -2.4868,
+      "y": -1.2107,
+      "group": 1
+    },
+    {
+      "x": -2.4245,
+      "y": -0.3925,
+      "group": 1
+    },
+    {
+      "x": -3.0198,
+      "y": -1.5174,
+      "group": 1
+    },
+    {
+      "x": -1.9006,
+      "y": -1.8746,
+      "group": 1
+    },
+    {
+      "x": -1.9765,
+      "y": -1.1935,
+      "group": 1
+    },
+    {
+      "x": -1.5833,
+      "y": 0.0232,
+      "group": 1
+    },
+    {
+      "x": -2.1758,
+      "y": 1.2884,
+      "group": 1
+    },
+    {
+      "x": -2.5555,
+      "y": 0.2791,
+      "group": 1
+    },
+    {
+      "x": -1.802,
+      "y": -1.8563,
+      "group": 1
+    },
+    {
+      "x": -1.963,
+      "y": 0.7853,
+      "group": 1
+    },
+    {
+      "x": -2.6209,
+      "y": -0.5731,
+      "group": 1
+    },
+    {
+      "x": -1.8824,
+      "y": 1.3076,
+      "group": 1
+    },
+    {
+      "x": -2.1592,
+      "y": 1.3246,
+      "group": 1
+    },
+    {
+      "x": -1.1248,
+      "y": 1.2681,
+      "group": 1
+    },
+    {
+      "x": -2.4125,
+      "y": 0.366,
+      "group": 1
+    },
+    {
+      "x": -2.7148,
+      "y": -1.3888,
+      "group": 1
+    },
+    {
+      "x": -2.7475,
+      "y": -0.5317,
+      "group": 1
+    },
+    {
+      "x": -3.3229,
+      "y": -0.1616,
+      "group": 1
+    },
+    {
+      "x": -2.9713,
+      "y": 0.5945,
+      "group": 1
+    },
+    {
+      "x": -1.8197,
+      "y": 1.7041,
+      "group": 1
+    },
+    {
+      "x": -2.5486,
+      "y": -0.2575,
+      "group": 1
+    },
+    {
+      "x": -3.3867,
+      "y": -0.3515,
+      "group": 1
+    },
+    {
+      "x": -2.1836,
+      "y": 0.6477,
+      "group": 1
+    },
+    {
+      "x": -2.8398,
+      "y": -1.7694,
+      "group": 1
+    },
+    {
+      "x": -2.5336,
+      "y": 0.2272,
+      "group": 1
+    },
+    {
+      "x": -2.5225,
+      "y": -2.2915,
+      "group": 1
+    },
+    {
+      "x": -1.4933,
+      "y": 1.7176,
+      "group": 1
+    },
+    {
+      "x": -2.6096,
+      "y": -1.144,
+      "group": 1
+    },
+    {
+      "x": -2.4466,
+      "y": -0.2675,
+      "group": 1
+    },
+    {
+      "x": -1.8757,
+      "y": 0.1998,
+      "group": 1
+    },
+    {
+      "x": -2.1931,
+      "y": 0.215,
+      "group": 1
+    },
+    {
+      "x": -2.5831,
+      "y": -0.3578,
+      "group": 1
+    },
+    {
+      "x": -1.8702,
+      "y": 1.2775,
+      "group": 1
+    },
+    {
+      "x": -0.787,
+      "y": 2.1255,
+      "group": 1
+    },
+    {
+      "x": -2.4058,
+      "y": 0.658,
+      "group": 1
+    },
+    {
+      "x": -1.4061,
+      "y": 1.3448,
+      "group": 1
+    },
+    {
+      "x": 0.1482,
+      "y": 1.9524,
+      "group": 0
+    },
+    {
+      "x": -2.4357,
+      "y": 1.0907,
+      "group": 1
+    },
+    {
+      "x": -1.8002,
+      "y": 0.5872,
+      "group": 1
+    },
+    {
+      "x": -2.1053,
+      "y": -0.785,
+      "group": 1
+    },
+    {
+      "x": -2.3469,
+      "y": 0.6036,
+      "group": 1
+    },
+    {
+      "x": -2.3199,
+      "y": -0.2221,
+      "group": 1
+    },
+    {
+      "x": -3.2578,
+      "y": 0.1688,
+      "group": 1
+    },
+    {
+      "x": -2.9719,
+      "y": 0.8884,
+      "group": 1
+    },
+    {
+      "x": -1.5984,
+      "y": -0.9749,
+      "group": 1
+    },
+    {
+      "x": -0.7933,
+      "y": 1.164,
+      "group": 1
+    },
+    {
+      "x": -2.5152,
+      "y": 0.8063,
+      "group": 1
+    },
+    {
+      "x": -0.2837,
+      "y": 0.9226,
+      "group": 1
+    },
+    {
+      "x": 0.1586,
+      "y": -0.544,
+      "group": 0
+    },
+    {
+      "x": 0.1808,
+      "y": 1.4255,
+      "group": 0
+    },
+    {
+      "x": -0.1115,
+      "y": 0.1046,
+      "group": 1
+    },
+    {
+      "x": -1.1807,
+      "y": -0.0746,
+      "group": 1
+    },
+    {
+      "x": -0.0661,
+      "y": 1.1668,
+      "group": 1
+    },
+    {
+      "x": -1.0044,
+      "y": 0.5627,
+      "group": 1
+    },
+    {
+      "x": -1.3623,
+      "y": 0.2838,
+      "group": 1
+    },
+    {
+      "x": -1.4091,
+      "y": -0.4446,
+      "group": 1
+    },
+    {
+      "x": -1.095,
+      "y": -2.1843,
+      "group": 1
+    },
+    {
+      "x": 0.4074,
+      "y": -2.9072,
+      "group": 0
+    },
+    {
+      "x": 0.0616,
+      "y": 2.5643,
+      "group": 0
+    },
+    {
+      "x": 0.3027,
+      "y": 0.8762,
+      "group": 0
+    },
+    {
+      "x": -1.7007,
+      "y": 0.8053,
+      "group": 1
+    },
+    {
+      "x": 2.5555,
+      "y": -0.9033,
+      "group": 0
+    },
+    {
+      "x": 0.0707,
+      "y": 0.0059,
+      "group": 0
+    },
+    {
+      "x": 1.4364,
+      "y": -2.0924,
+      "group": 0
+    },
+    {
+      "x": 1.0934,
+      "y": 0.4862,
+      "group": 0
+    },
+    {
+      "x": 3.8823,
+      "y": -1.89,
+      "group": 0
+    },
+    {
+      "x": 2.647,
+      "y": 0.479,
+      "group": 0
+    }
+  ],
+  "groups": [
+    {
+      "id": 0,
+      "label": "A",
+      "size": 62,
+      "center": [
+        2.0062,
+        -0.0047
+      ],
+      "representative": [
+        {
+          "sid": 7,
+          "direction": "agree",
+          "prob": 0.90625,
+          "probTest": 6.397631397634597,
+          "repness": 4.7578125,
+          "repnessTest": 8.04596928653169,
+          "metric": 221.94886444614684,
+          "nSuccess": 57,
+          "nSeen": 62
+        },
+        {
+          "sid": 12,
+          "direction": "disagree",
+          "prob": 0.71875,
+          "probTest": 3.4448784448801675,
+          "repness": 7.546875,
+          "repnessTest": 7.091937963655506,
+          "metric": 132.52073762598604,
+          "nSuccess": 45,
+          "nSeen": 62
+        },
+        {
+          "sid": 2,
+          "direction": "agree",
+          "prob": 0.734375,
+          "probTest": 3.6909411909430365,
+          "repness": 6.609375,
+          "repnessTest": 7.049996609328585,
+          "metric": 126.30027929802445,
+          "nSuccess": 46,
+          "nSeen": 62
+        },
+        {
+          "sid": 6,
+          "direction": "disagree",
+          "prob": 0.734375,
+          "probTest": 3.6909411909430365,
+          "repness": 5.140625,
+          "repnessTest": 6.661294295267756,
+          "metric": 92.81743329032848,
+          "nSuccess": 46,
+          "nSeen": 62
+        }
+      ],
+      "representativeTied": [],
+      "statementStats": [
+        {
+          "sid": 2,
+          "agrees": 46,
+          "disagrees": 5,
+          "passes": 11,
+          "seen": 62
+        },
+        {
+          "sid": 3,
+          "agrees": 44,
+          "disagrees": 8,
+          "passes": 10,
+          "seen": 62
+        },
+        {
+          "sid": 4,
+          "agrees": 40,
+          "disagrees": 13,
+          "passes": 9,
+          "seen": 62
+        },
+        {
+          "sid": 6,
+          "agrees": 5,
+          "disagrees": 46,
+          "passes": 11,
+          "seen": 62
+        },
+        {
+          "sid": 7,
+          "agrees": 57,
+          "disagrees": 3,
+          "passes": 2,
+          "seen": 62
+        },
+        {
+          "sid": 8,
+          "agrees": 13,
+          "disagrees": 32,
+          "passes": 17,
+          "seen": 62
+        },
+        {
+          "sid": 9,
+          "agrees": 45,
+          "disagrees": 7,
+          "passes": 10,
+          "seen": 62
+        },
+        {
+          "sid": 11,
+          "agrees": 51,
+          "disagrees": 9,
+          "passes": 2,
+          "seen": 62
+        },
+        {
+          "sid": 12,
+          "agrees": 9,
+          "disagrees": 45,
+          "passes": 8,
+          "seen": 62
+        },
+        {
+          "sid": 13,
+          "agrees": 6,
+          "disagrees": 47,
+          "passes": 9,
+          "seen": 62
+        },
+        {
+          "sid": 14,
+          "agrees": 26,
+          "disagrees": 19,
+          "passes": 17,
+          "seen": 62
+        },
+        {
+          "sid": 17,
+          "agrees": 34,
+          "disagrees": 15,
+          "passes": 13,
+          "seen": 62
+        },
+        {
+          "sid": 20,
+          "agrees": 44,
+          "disagrees": 8,
+          "passes": 10,
+          "seen": 62
+        },
+        {
+          "sid": 21,
+          "agrees": 38,
+          "disagrees": 11,
+          "passes": 13,
+          "seen": 62
+        },
+        {
+          "sid": 22,
+          "agrees": 48,
+          "disagrees": 3,
+          "passes": 11,
+          "seen": 62
+        },
+        {
+          "sid": 23,
+          "agrees": 42,
+          "disagrees": 9,
+          "passes": 11,
+          "seen": 62
+        }
+      ]
+    },
+    {
+      "id": 1,
+      "label": "B",
+      "size": 61,
+      "center": [
+        -2.039,
+        0.0048
+      ],
+      "representative": [
+        {
+          "sid": 2,
+          "direction": "disagree",
+          "prob": 0.8095238095238095,
+          "probTest": 4.834916466037453,
+          "repness": 8.634920634920634,
+          "repnessTest": 8.045969286531689,
+          "metric": 271.92887276382965,
+          "nSuccess": 50,
+          "nSeen": 61
+        },
+        {
+          "sid": 6,
+          "direction": "agree",
+          "prob": 0.7619047619047619,
+          "probTest": 4.0910831635701514,
+          "repness": 8.126984126984127,
+          "repnessTest": 7.557775911472825,
+          "metric": 191.45310681973473,
+          "nSuccess": 47,
+          "nSeen": 61
+        },
+        {
+          "sid": 8,
+          "direction": "agree",
+          "prob": 0.8888888888888888,
+          "probTest": 6.074638636816285,
+          "repness": 4.063492063492063,
+          "repnessTest": 7.532989955720244,
+          "metric": 165.28549008756826,
+          "nSuccess": 55,
+          "nSeen": 61
+        },
+        {
+          "sid": 12,
+          "direction": "agree",
+          "prob": 0.7936507936507936,
+          "probTest": 4.586972031881685,
+          "repness": 5.079365079365079,
+          "repnessTest": 7.137329591076466,
+          "metric": 131.97775244782784,
+          "nSuccess": 49,
+          "nSeen": 61
+        }
+      ],
+      "representativeTied": [],
+      "statementStats": [
+        {
+          "sid": 2,
+          "agrees": 6,
+          "disagrees": 50,
+          "passes": 5,
+          "seen": 61
+        },
+        {
+          "sid": 3,
+          "agrees": 11,
+          "disagrees": 38,
+          "passes": 12,
+          "seen": 61
+        },
+        {
+          "sid": 4,
+          "agrees": 45,
+          "disagrees": 7,
+          "passes": 9,
+          "seen": 61
+        },
+        {
+          "sid": 6,
+          "agrees": 47,
+          "disagrees": 8,
+          "passes": 6,
+          "seen": 61
+        },
+        {
+          "sid": 7,
+          "agrees": 11,
+          "disagrees": 33,
+          "passes": 17,
+          "seen": 61
+        },
+        {
+          "sid": 8,
+          "agrees": 55,
+          "disagrees": 1,
+          "passes": 5,
+          "seen": 61
+        },
+        {
+          "sid": 9,
+          "agrees": 55,
+          "disagrees": 3,
+          "passes": 3,
+          "seen": 61
+        },
+        {
+          "sid": 11,
+          "agrees": 44,
+          "disagrees": 10,
+          "passes": 7,
+          "seen": 61
+        },
+        {
+          "sid": 12,
+          "agrees": 49,
+          "disagrees": 5,
+          "passes": 7,
+          "seen": 61
+        },
+        {
+          "sid": 13,
+          "agrees": 33,
+          "disagrees": 11,
+          "passes": 17,
+          "seen": 61
+        },
+        {
+          "sid": 14,
+          "agrees": 50,
+          "disagrees": 7,
+          "passes": 4,
+          "seen": 61
+        },
+        {
+          "sid": 17,
+          "agrees": 50,
+          "disagrees": 3,
+          "passes": 8,
+          "seen": 61
+        },
+        {
+          "sid": 20,
+          "agrees": 33,
+          "disagrees": 13,
+          "passes": 15,
+          "seen": 61
+        },
+        {
+          "sid": 21,
+          "agrees": 50,
+          "disagrees": 5,
+          "passes": 6,
+          "seen": 61
+        },
+        {
+          "sid": 22,
+          "agrees": 41,
+          "disagrees": 2,
+          "passes": 18,
+          "seen": 61
+        },
+        {
+          "sid": 23,
+          "agrees": 45,
+          "disagrees": 8,
+          "passes": 8,
+          "seen": 61
+        }
+      ]
+    }
+  ],
+  "consensus": {
+    "agree": [
+      {
+        "sid": 9,
+        "direction": "agree",
+        "prob": 0.808,
+        "probTest": 6.831770487948202,
+        "metric": 0.6388888888888888,
+        "minGroupProb": 0.71875
+      },
+      {
+        "sid": 11,
+        "direction": "agree",
+        "prob": 0.768,
+        "probTest": 5.944527567435448,
+        "metric": 0.5803571428571429,
+        "minGroupProb": 0.7142857142857143
+      },
+      {
+        "sid": 22,
+        "direction": "agree",
+        "prob": 0.72,
+        "probTest": 4.879836062820143,
+        "metric": 0.5104166666666666,
+        "minGroupProb": 0.6666666666666666
+      },
+      {
+        "sid": 21,
+        "direction": "agree",
+        "prob": 0.712,
+        "probTest": 4.7023874787175926,
+        "metric": 0.49330357142857145,
+        "minGroupProb": 0.609375
+      },
+      {
+        "sid": 23,
+        "direction": "agree",
+        "prob": 0.704,
+        "probTest": 4.524938894615041,
+        "metric": 0.4905753968253968,
+        "minGroupProb": 0.671875
+      }
+    ],
+    "disagree": [],
+    "tied": {
+      "agree": [],
+      "disagree": []
+    }
+  },
+  "statementStats": [
+    {
+      "sid": 1,
+      "agrees": 84,
+      "disagrees": 25,
+      "passes": 15,
+      "seen": 124
+    },
+    {
+      "sid": 2,
+      "agrees": 52,
+      "disagrees": 55,
+      "passes": 16,
+      "seen": 123
+    },
+    {
+      "sid": 3,
+      "agrees": 55,
+      "disagrees": 46,
+      "passes": 22,
+      "seen": 123
+    },
+    {
+      "sid": 4,
+      "agrees": 85,
+      "disagrees": 20,
+      "passes": 18,
+      "seen": 123
+    },
+    {
+      "sid": 5,
+      "agrees": 77,
+      "disagrees": 27,
+      "passes": 21,
+      "seen": 125
+    },
+    {
+      "sid": 6,
+      "agrees": 52,
+      "disagrees": 54,
+      "passes": 17,
+      "seen": 123
+    },
+    {
+      "sid": 7,
+      "agrees": 68,
+      "disagrees": 36,
+      "passes": 19,
+      "seen": 123
+    },
+    {
+      "sid": 8,
+      "agrees": 68,
+      "disagrees": 33,
+      "passes": 22,
+      "seen": 123
+    },
+    {
+      "sid": 9,
+      "agrees": 100,
+      "disagrees": 10,
+      "passes": 13,
+      "seen": 123
+    },
+    {
+      "sid": 10,
+      "agrees": 86,
+      "disagrees": 21,
+      "passes": 17,
+      "seen": 124
+    },
+    {
+      "sid": 11,
+      "agrees": 95,
+      "disagrees": 19,
+      "passes": 9,
+      "seen": 123
+    },
+    {
+      "sid": 12,
+      "agrees": 58,
+      "disagrees": 50,
+      "passes": 15,
+      "seen": 123
+    },
+    {
+      "sid": 13,
+      "agrees": 39,
+      "disagrees": 58,
+      "passes": 26,
+      "seen": 123
+    },
+    {
+      "sid": 14,
+      "agrees": 76,
+      "disagrees": 26,
+      "passes": 21,
+      "seen": 123
+    },
+    {
+      "sid": 15,
+      "agrees": 57,
+      "disagrees": 41,
+      "passes": 26,
+      "seen": 124
+    },
+    {
+      "sid": 16,
+      "agrees": 77,
+      "disagrees": 28,
+      "passes": 19,
+      "seen": 124
+    },
+    {
+      "sid": 17,
+      "agrees": 84,
+      "disagrees": 18,
+      "passes": 21,
+      "seen": 123
+    },
+    {
+      "sid": 18,
+      "agrees": 68,
+      "disagrees": 33,
+      "passes": 24,
+      "seen": 125
+    },
+    {
+      "sid": 19,
+      "agrees": 70,
+      "disagrees": 27,
+      "passes": 27,
+      "seen": 124
+    },
+    {
+      "sid": 20,
+      "agrees": 77,
+      "disagrees": 21,
+      "passes": 25,
+      "seen": 123
+    },
+    {
+      "sid": 21,
+      "agrees": 88,
+      "disagrees": 16,
+      "passes": 19,
+      "seen": 123
+    },
+    {
+      "sid": 22,
+      "agrees": 89,
+      "disagrees": 5,
+      "passes": 29,
+      "seen": 123
+    },
+    {
+      "sid": 23,
+      "agrees": 87,
+      "disagrees": 17,
+      "passes": 19,
+      "seen": 123
+    },
+    {
+      "sid": 24,
+      "agrees": 52,
+      "disagrees": 56,
+      "passes": 16,
+      "seen": 124
+    }
+  ],
+  "pointsTotal": 123,
+  "pointsDownsampled": false,
+  "bridging": {
+    "method": "matrix-factorization-1d",
+    "nParticipants": 123,
+    "minSeen": 13,
+    "iterations": 40,
+    "statements": [
+      {
+        "sid": 9,
+        "score": 0.734,
+        "polarity": 0.175,
+        "seen": 123,
+        "agrees": 100,
+        "disagrees": 10
+      },
+      {
+        "sid": 22,
+        "score": 0.683,
+        "polarity": 0.014,
+        "seen": 123,
+        "agrees": 89,
+        "disagrees": 5
+      },
+      {
+        "sid": 11,
+        "score": 0.617,
+        "polarity": 0.04,
+        "seen": 123,
+        "agrees": 95,
+        "disagrees": 19
+      },
+      {
+        "sid": 21,
+        "score": 0.589,
+        "polarity": 0.298,
+        "seen": 123,
+        "agrees": 88,
+        "disagrees": 16
+      },
+      {
+        "sid": 23,
+        "score": 0.571,
+        "polarity": 0.125,
+        "seen": 123,
+        "agrees": 87,
+        "disagrees": 17
+      },
+      {
+        "sid": 17,
+        "score": 0.542,
+        "polarity": 0.403,
+        "seen": 123,
+        "agrees": 84,
+        "disagrees": 18
+      },
+      {
+        "sid": 4,
+        "score": 0.531,
+        "polarity": 0.218,
+        "seen": 123,
+        "agrees": 85,
+        "disagrees": 20
+      },
+      {
+        "sid": 10,
+        "score": 0.525,
+        "polarity": 0.372,
+        "seen": 124,
+        "agrees": 86,
+        "disagrees": 21
+      },
+      {
+        "sid": 1,
+        "score": 0.469,
+        "polarity": 0.189,
+        "seen": 124,
+        "agrees": 84,
+        "disagrees": 25
+      },
+      {
+        "sid": 20,
+        "score": 0.454,
+        "polarity": 0.073,
+        "seen": 123,
+        "agrees": 77,
+        "disagrees": 21
+      },
+      {
+        "sid": 14,
+        "score": 0.412,
+        "polarity": 0.483,
+        "seen": 123,
+        "agrees": 76,
+        "disagrees": 26
+      },
+      {
+        "sid": 16,
+        "score": 0.397,
+        "polarity": 0.543,
+        "seen": 124,
+        "agrees": 77,
+        "disagrees": 28
+      },
+      {
+        "sid": 5,
+        "score": 0.384,
+        "polarity": 0.464,
+        "seen": 125,
+        "agrees": 77,
+        "disagrees": 27
+      },
+      {
+        "sid": 19,
+        "score": 0.348,
+        "polarity": 0.534,
+        "seen": 124,
+        "agrees": 70,
+        "disagrees": 27
+      },
+      {
+        "sid": 8,
+        "score": 0.295,
+        "polarity": 0.877,
+        "seen": 123,
+        "agrees": 68,
+        "disagrees": 33
+      },
+      {
+        "sid": 18,
+        "score": 0.265,
+        "polarity": 0.274,
+        "seen": 125,
+        "agrees": 68,
+        "disagrees": 33
+      },
+      {
+        "sid": 7,
+        "score": 0.251,
+        "polarity": 0.741,
+        "seen": 123,
+        "agrees": 68,
+        "disagrees": 36
+      },
+      {
+        "sid": 15,
+        "score": 0.131,
+        "polarity": 0.594,
+        "seen": 124,
+        "agrees": 57,
+        "disagrees": 41
+      },
+      {
+        "sid": 12,
+        "score": 0.078,
+        "polarity": 1,
+        "seen": 123,
+        "agrees": 58,
+        "disagrees": 50
+      },
+      {
+        "sid": 3,
+        "score": 0.065,
+        "polarity": 0.622,
+        "seen": 123,
+        "agrees": 55,
+        "disagrees": 46
+      },
+      {
+        "sid": 6,
+        "score": -0.004,
+        "polarity": 0.955,
+        "seen": 123,
+        "agrees": 52,
+        "disagrees": 54
+      },
+      {
+        "sid": 2,
+        "score": -0.035,
+        "polarity": 0.832,
+        "seen": 123,
+        "agrees": 52,
+        "disagrees": 55
+      },
+      {
+        "sid": 24,
+        "score": -0.044,
+        "polarity": 0.948,
+        "seen": 124,
+        "agrees": 52,
+        "disagrees": 56
+      },
+      {
+        "sid": 13,
+        "score": -0.145,
+        "polarity": 0.783,
+        "seen": 123,
+        "agrees": 39,
+        "disagrees": 58
+      }
+    ]
+  },
+  "diverseTensions": {
+    "method": "diverse-bjr-bipolar",
+    "targetK": 5,
+    "epsilon": 0.55,
+    "nParticipants": 123,
+    "minSeen": 13,
+    "coveredCount": 123,
+    "coverageRatio": 1,
+    "minPairwiseDistance": 0.3929,
+    "stances": [
+      {
+        "sid": 11,
+        "direction": "agree",
+        "supportCount": 95,
+        "supportShare": 0.7724,
+        "newlyCovered": 95,
+        "seen": 123,
+        "agrees": 95,
+        "disagrees": 19,
+        "passes": 9
+      },
+      {
+        "sid": 4,
+        "direction": "agree",
+        "supportCount": 85,
+        "supportShare": 0.6911,
+        "newlyCovered": 17,
+        "seen": 123,
+        "agrees": 85,
+        "disagrees": 20,
+        "passes": 18
+      },
+      {
+        "sid": 14,
+        "direction": "agree",
+        "supportCount": 76,
+        "supportShare": 0.6179,
+        "newlyCovered": 7,
+        "seen": 123,
+        "agrees": 76,
+        "disagrees": 26,
+        "passes": 21
+      },
+      {
+        "sid": 20,
+        "direction": "agree",
+        "supportCount": 77,
+        "supportShare": 0.626,
+        "newlyCovered": 2,
+        "seen": 123,
+        "agrees": 77,
+        "disagrees": 21,
+        "passes": 25
+      },
+      {
+        "sid": 12,
+        "direction": "agree",
+        "supportCount": 58,
+        "supportShare": 0.4715,
+        "newlyCovered": 2,
+        "seen": 123,
+        "agrees": 58,
+        "disagrees": 50,
+        "passes": 15
+      }
+    ]
+  },
+  "pcaModel": {
+    "sids": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24
+    ],
+    "colMeans": [
+      0.4715447154471545,
+      -0.024390243902439025,
+      0.07317073170731707,
+      0.5284552845528455,
+      0.3902439024390244,
+      -0.016260162601626018,
+      0.2601626016260163,
+      0.2845528455284553,
+      0.7317073170731707,
+      0.5203252032520326,
+      0.6178861788617886,
+      0.06504065040650407,
+      -0.15447154471544716,
+      0.4065040650406504,
+      0.13821138211382114,
+      0.3902439024390244,
+      0.5365853658536586,
+      0.2682926829268293,
+      0.34146341463414637,
+      0.45528455284552843,
+      0.5853658536585366,
+      0.6829268292682927,
+      0.5691056910569106,
+      -0.032520325203252036
+    ],
+    "comp1": [
+      0.0933354847814718,
+      0.3257690223544456,
+      0.24975040161137896,
+      -0.05381222508381989,
+      0.19234941580948184,
+      -0.3200641880190891,
+      0.2935969677689485,
+      -0.29217503143823453,
+      -0.03814054007416745,
+      -0.10976863537013415,
+      0.039302408162628366,
+      -0.3360571762410647,
+      -0.25809404142124903,
+      -0.15041533123478074,
+      0.23965510243133314,
+      -0.17147776525782446,
+      -0.12072389531435607,
+      0.1240534523820016,
+      -0.168157766525602,
+      0.05160846674035957,
+      -0.08244205023075435,
+      0.030603761075532684,
+      -0.020039886014155545,
+      0.3684954268408278
+    ],
+    "comp2": [
+      0.25555511602949554,
+      0.21004786597935876,
+      0.1853785271295969,
+      0.21275438365803065,
+      0.350193752412463,
+      0.09449157186761914,
+      0.0661541929860674,
+      0.18377967065665024,
+      0.11453214201705153,
+      0.21277863593630153,
+      0.21868108807004294,
+      0.024192219043337404,
+      0.13712859341185313,
+      0.3906440910104534,
+      0.1928565170115435,
+      0.25044084692592783,
+      0.27199411307062044,
+      0.2969303249862083,
+      0.1731423185501364,
+      0.15236068463398045,
+      0.07014415161879439,
+      0.027895489689347425,
+      0.20135469106367188,
+      0.03902953188293801
+    ],
+    "groupCenters": [
+      [
+        2.0062,
+        -0.0047
+      ],
+      [
+        -2.039,
+        0.0048
+      ]
+    ]
+  }
+}
