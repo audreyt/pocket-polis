@@ -92,6 +92,19 @@ npm run deploy     # 部署到你的 Cloudflare 帳號
 npx --yes github:audreyt/pocket-polis install-skill
 ```
 
+### 列印報告
+
+在議題報告頁進入 **列印模式**，選擇 QR code 要指向投票頁或報告頁，再按
+**列印／另存 PDF**。報告中的引用可用意見編號對照全文。
+
+即使從本機預覽，QR code 也預設使用 `https://polis.tw/`。若為自架站，可在
+`wrangler.jsonc` 對應環境的 `vars` 設定 `REPORT_QR_URL_PREFIX`，或用
+`npx wrangler secret put REPORT_QR_URL_PREFIX` 設定同名綁定（正式環境加
+`--env production`）。同一環境擇一設定。網址會公開印在報告上，請使用掃描者
+能連線且不含帳密、查詢字串或片段的完整 HTTP(S) 網址。支援路徑前綴，例如
+`https://polis.example.org/survey/` 的投票網址會是
+`https://polis.example.org/survey/c/<id>`。
+
 ## 演算法忠實度
 
 純數學 Polis 運算管線（PCA、k-means 分群、共識檢定與代表性意見分析）依 Polis 公開文獻（[compdemocracy.org/algorithms](https://compdemocracy.org/algorithms/)、Small et al. 2021）clean-room 重新實作，未使用官方 AGPL 程式碼。原生 AI 審議綜整管線設計概念參考了 [g0v/sensemaker-frontend](https://github.com/g0v/sensemaker-frontend/tree/6303d8)（鎖定 commit `6303d8`）、[bestian/sensemaker-backend](https://github.com/bestian/sensemaker-backend/tree/164a71)（鎖定 commit `164a71`）以及 [bestian/sensemaking-tools](https://github.com/bestian/sensemaking-tools/tree/b5fb897b13c3f25aaffb8fb0d453b4defde1962a)（鎖定 commit `b5fb897b13c3f25aaffb8fb0d453b4defde1962a`），並針對 Serverless 邊緣運行進行了完整重構。已用官方開放資料（CC BY 4.0）驗證（[docs/validation-opendata.md](docs/validation-opendata.md)）：vTaiwan UberX、Brexit、Bowling Green 三個資料集的群數與官方相同，ARI 0.75–0.88、purity 0.94–0.97；第四個資料集很稀疏，會分得更細。已知偏差：[docs/algorithm.md](docs/algorithm.md)。

@@ -13,8 +13,12 @@ import {
 } from "./common.js";
 import { applyI18n, guideHref, initI18n, lang, mountLangSwitch, t } from "./i18n.js";
 import { createOpinionMapController } from "./opinion-map.js";
+import { qrSvgString } from "./qr.js";
 
 const convId = conversationIdFromPath();
+const printToggle = document.getElementById("print-mode-toggle");
+const printControls = document.getElementById("print-controls");
+const printQr = document.getElementById("print-qr");
 
 let statementIndex = new Map();
 let currentMathResult = null;
@@ -22,6 +26,8 @@ let currentSynthesis = null;
 let activeThemeFilter = null;
 let infoLoaded = false;
 let presentMode = false;
+let printMode = false;
+let analysisWasOpen = false;
 let presentStage = "map";
 let presentTheme = "light";
 let tensionPage = 0;
@@ -109,6 +115,43 @@ function fail(message) {
   }
 }
 
+function renderPrintQr() {
+  const route = printControls.querySelector("input:checked").value === "r" ? "r" : "c";
+  const prefix = document.querySelector('meta[name="report-qr-url-prefix"]').content;
+  const url = new URL(`${route}/${convId}`, prefix).href;
+  const svg = new DOMParser().parseFromString(qrSvgString(url), "image/svg+xml").documentElement;
+  printQr.querySelector(".report-print-qr-image").replaceChildren(svg);
+  printQr.querySelector("strong").textContent = t(route === "r" ? "r.printQrReport" : "r.printQrVote");
+  const link = printQr.querySelector("a");
+  link.href = url;
+  link.textContent = url;
+}
+
+function setPrintMode(enabled) {
+  const analysis = document.getElementById("deep-analysis");
+  if (enabled) {
+    analysisWasOpen = analysis.open;
+    analysis.open = true;
+    renderPrintQr();
+  } else {
+    analysis.open = analysisWasOpen;
+  }
+  printMode = enabled;
+  document.body.classList.toggle("report-print-mode", enabled);
+  printToggle.setAttribute("aria-expanded", String(enabled));
+  printControls.hidden = !enabled;
+  printQr.hidden = !enabled;
+  renderStatements(currentMathResult);
+  renderConsensus(currentMathResult);
+  renderGroups(currentMathResult);
+  if (enabled) {
+    window.scrollTo(0, 0);
+    document.getElementById("print-exit").focus({ preventScroll: true });
+  } else {
+    printToggle.focus();
+  }
+}
+
 function renderStats(result) {
   const row = document.getElementById("stats-row");
   row.replaceChildren();
@@ -143,7 +186,7 @@ function jumpToStatement(sid) {
     openSpotlight(sid);
     return;
   }
-  if (activeThemeFilter !== null) {
+  if (!printMode && activeThemeFilter !== null) {
     activeThemeFilter = null;
     renderThemes(currentSynthesis?.themes || []);
     renderStatements(currentMathResult);
@@ -834,8 +877,9 @@ function shortListNodes(key, shown, tied, toLine) {
       el("p", { class: "muted", text: t("r.tiedHint") }),
       ...more,
     ]);
-    details.open = openTies.has(key);
+    details.open = printMode || openTies.has(key);
     details.addEventListener("toggle", () => {
+      if (printMode || !details.isConnected) return;
       if (details.open) openTies.add(key);
       else openTies.delete(key);
     });
@@ -1079,7 +1123,7 @@ function renderStatements(result) {
 
   let stats = [...result.statementStats].sort((a, b) => b.agrees - a.agrees);
 
-  if (activeThemeFilter !== null && currentSynthesis && currentSynthesis.themes) {
+  if (!printMode && activeThemeFilter !== null && currentSynthesis && currentSynthesis.themes) {
     const activeTheme = currentSynthesis.themes.find((th) => th.id === activeThemeFilter);
     if (activeTheme) {
       const unionSids = activeTheme.statementIds && activeTheme.statementIds.length > 0
@@ -1411,6 +1455,7 @@ async function refresh(options = {}) {
   if (spotlightSid !== null) {
     renderSpotlight();
   }
+  printToggle.disabled = false;
 }
 
 document.getElementById("clear-theme-filter")?.addEventListener("click", () => {
@@ -1699,6 +1744,11 @@ function closeSpotlight() {
   spotlightSid = null;
   renderSpotlight();
 }
+
+printToggle.addEventListener("click", () => setPrintMode(true));
+document.getElementById("print-exit").addEventListener("click", () => setPrintMode(false));
+printControls.addEventListener("change", renderPrintQr);
+document.getElementById("print-report").addEventListener("click", () => window.print());
 
 document.getElementById("present-mode-toggle")?.addEventListener("click", () => {
   setPresentMode(!presentMode);

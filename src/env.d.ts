@@ -5,6 +5,8 @@ interface Env {
   MCP_ADMIN_TOKEN_NEXT?: string;
   /** Optional canonical production hostname (e.g. "polis.tw"); rejects non-canonical Host headers when set. */
   CANONICAL_HOST?: string;
+  /** Optional public URL prefix printed in report QR codes; defaults to https://polis.tw/. */
+  REPORT_QR_URL_PREFIX?: string;
   /** Optional Cloudflare Turnstile site key exposed to browsers for participant admission. */
   TURNSTILE_SITE_KEY?: string;
   /** Optional Cloudflare Turnstile secret key used server-side to verify admission tokens. */

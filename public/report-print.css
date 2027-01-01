@@ -1,0 +1,242 @@
+.report-nav-controls,
+.report-nav-print {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: 100%;
+}
+
+.report-nav-controls {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-inline-start: auto;
+}
+
+.report-nav-print > .lang-switch {
+  min-width: 0;
+}
+
+.report-nav-print select {
+  max-width: min(11.5rem, 36vw);
+}
+
+.report-nav-controls button {
+  min-height: 24px;
+}
+
+.report-nav-controls button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.print-controls:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding-block-end: 0.75rem;
+  margin-block-end: 1.4rem;
+  border-block-end: 1px solid var(--border);
+}
+
+.print-controls fieldset {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.print-controls legend {
+  padding: 0;
+  font-size: 0.85rem;
+  font-weight: 650;
+}
+
+.print-controls label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 0.35rem;
+  margin-inline-end: 0.6rem;
+  cursor: pointer;
+}
+
+.print-controls input {
+  accent-color: var(--accent);
+}
+
+.print-controls :focus-visible,
+.report-nav-controls button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.report-print-mode .report-cover {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 11rem);
+  align-items: start;
+  gap: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.report-print-qr {
+  margin: 0;
+  font-size: 0.8em;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.report-print-qr svg {
+  display: block;
+  width: min(100%, 150px);
+  height: auto;
+  margin: 0 auto 0.3rem;
+}
+
+.report-print-mode :is(
+  .site-nav, #alt-banner, #companion-banner, #participate-link, #refresh,
+  #themes-section, #clear-theme-filter, #export-section, .inline-toggle,
+  .live-map-hint, #map-inspector, #deep-analysis > summary, .tied-more > summary,
+  #portraits-sub:has(#group-portraits-container:empty),
+  #tensions-sub:has(#tensions-container:empty):has(#diverse-tensions-present:empty)
+) {
+  display: none;
+}
+
+@media screen and (max-width: 520px) {
+  .report-print-mode .report-cover {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (pointer: coarse) {
+  .report-nav-controls button {
+    min-height: 44px;
+  }
+}
+
+@page polis-report {
+  size: A4;
+  margin: 16mm;
+}
+
+@media print {
+  body.report-print-mode {
+    color-scheme: light;
+    color: #111;
+    background: #fff;
+    --text: #111;
+    --muted: #333;
+    --border: #aaa;
+    --surface: #fff;
+    --surface-2: #fff;
+    --accent: #111;
+    --shadow: none;
+    font-size: 10.5pt;
+    line-height: 1.4;
+  }
+
+  .report-print-mode main.report-main {
+    page: polis-report;
+    max-width: none;
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .report-print-mode .print-controls:not([hidden]) {
+    display: none;
+  }
+
+  .report-print-mode :is(footer, .ai-status-badge) {
+    display: none;
+  }
+
+  .report-print-mode .report-cover {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 45mm);
+  }
+
+  .report-print-mode .report-print-qr {
+    break-inside: avoid;
+  }
+
+  .report-print-mode .report-print-qr svg {
+    width: 36mm;
+  }
+
+  .report-print-mode :is(h1, h2, h3, h4, h5) {
+    color: #111;
+    break-after: avoid;
+  }
+
+  .report-print-mode h2 {
+    margin-block: 5mm 2mm;
+  }
+
+  .report-print-mode :is(p, li) {
+    orphans: 3;
+    widows: 3;
+  }
+
+  /* Leave long sections free to flow; only short rows and illustrations stay together. */
+  .report-print-mode :is(.card, #deep-analysis) {
+    break-inside: auto;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .report-print-mode :is(.map-and-groups, .tension-perspectives, .portrait-grid) {
+    display: block;
+  }
+
+  .report-print-mode :is(.map-visual-col, .statement-row, .stats-row) {
+    break-inside: avoid;
+  }
+
+  .report-print-mode .map-panel {
+    position: static;
+    width: min(100%, 130mm);
+  }
+
+  .report-print-mode :is(.map-stage, .map-svg, .vote-bar) {
+    print-color-adjust: exact;
+  }
+
+  .report-print-mode .map-svg .dot {
+    animation: none;
+  }
+
+  .report-print-mode .interactive-legend .legend-pill {
+    display: inline-flex !important;
+    min-height: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    print-color-adjust: exact;
+  }
+
+  .report-print-mode .interactive-legend .legend-pill[data-group-id=""] {
+    display: none !important;
+  }
+
+  .report-print-mode .statement-row {
+    padding-block: 1.5mm;
+  }
+
+  .report-print-mode .vote-bar {
+    height: 1.25mm;
+  }
+
+  .report-print-mode :is(.sid-chip, .tag) {
+    min-height: 0;
+    min-width: 0;
+    white-space: normal;
+  }
+
+  .report-print-mode .sid-chip {
+    border: 0 !important;
+    padding: 0;
+  }
+}

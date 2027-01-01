@@ -96,6 +96,22 @@ The full agent manual is [AGENT.md](AGENT.md). Claude Code users can install the
 npx --yes github:audreyt/pocket-polis install-skill
 ```
 
+### Print a report
+
+On a conversation report, choose **Print mode**, select whether the QR code
+opens the voting page or the report, then choose **Print or save as PDF**.
+Statement numbers match the references in the report.
+
+QR codes default to `https://polis.tw/`, even in local preview. For a
+self-hosted deployment, set `REPORT_QR_URL_PREFIX` in the target environment's
+`vars` in `wrangler.jsonc`, or set the same binding with
+`npx wrangler secret put REPORT_QR_URL_PREFIX` (add `--env production` for
+production). Use one method per environment. The URL is printed publicly:
+use an absolute, remotely reachable HTTP(S) base URL with no credentials,
+query or fragment. A path prefix is supported, e.g.
+`https://polis.example.org/survey/` yields
+`https://polis.example.org/survey/c/<id>` for voting.
+
 ## Algorithm fidelity
 
 The mathematical Polis pipeline (PCA, k-means clustering, consensus detection, and representativeness) is a clean-room reimplementation from the published Polis literature ([compdemocracy.org/algorithms](https://compdemocracy.org/algorithms/), Small et al. 2021); no code from the AGPL upstream is used. The native sensemaking pipeline draws design concepts from [g0v/sensemaker-frontend](https://github.com/g0v/sensemaker-frontend/tree/6303d8), [bestian/sensemaker-backend](https://github.com/bestian/sensemaker-backend/tree/164a71), and [bestian/sensemaking-tools](https://github.com/bestian/sensemaking-tools/tree/b5fb897b13c3f25aaffb8fb0d453b4defde1962a), re-architected for serverless execution. Validated against the official Polis open datasets (CC BY 4.0): on vTaiwan UberX, Brexit and Bowling Green the number of groups is the official one, with an adjusted Rand index of 0.75 to 0.88 and a purity of 0.94 to 0.97. The sparse fourth dataset splits further. [docs/validation-opendata.md](docs/validation-opendata.md) has the figures and the command that reproduces them. Known deviations: [docs/algorithm.md](docs/algorithm.md).
